@@ -167,31 +167,50 @@ type Strings struct {
 	TileLaunchConfigTipFmt   string
 
 	// Software Settings Modal
-	SwSetTitleFmt           string
-	SwSetPathSection        string
-	SwSetPathDesc           string
-	SwSetPathRegistered     string
-	SwSetPathOutOfSync      string
-	SwSetPathUnregistered   string
-	SwSetPathRootTag        string
-	SwSetPathExeDirTag      string
-	SwSetPathMissingTag     string
-	SwSetPathAddSubdir      string
-	SwSetPathRegisterBtn    string
-	SwSetPathUpdateBtn      string
-	SwSetPathUnregisterBtn  string
-	SwSetPathSelectAtLeast1 string
-	SwSetPathRegisteredFmt  string
-	SwSetPathRemovedFmt     string
-	SwSetArgsSection        string
-	SwSetArgsPlaceholder    string
-	SwSetArgsHint           string
-	SwSetEnvSection         string
-	SwSetEnvPlaceholder     string
-	SwSetEnvHint            string
-	SwSetClearLaunchConfig  string
-	SwSetViewHelpBtn        string
-	SwSetSavedToast         string
+	SwSetTitleFmt              string
+	SwSetPathSection           string
+	SwSetPathDesc              string
+	SwSetPathRegistered        string
+	SwSetPathOutOfSync         string
+	SwSetPathUnregistered      string
+	SwSetPathRootTag           string
+	SwSetPathExeDirTag         string
+	SwSetPathMissingTag        string
+	SwSetPathAddSubdir         string
+	SwSetPathRegisterBtn       string
+	SwSetPathUpdateBtn         string
+	SwSetPathUnregisterBtn     string
+	SwSetPathSelectAtLeast1    string
+	SwSetPathRegisteredFmt     string
+	SwSetPathRemovedFmt        string
+	SwSetArgsSection           string
+	SwSetArgsPlaceholder       string
+	SwSetArgsHint              string
+	SwSetEnvSection            string
+	SwSetEnvPlaceholder        string
+	SwSetEnvHint               string
+	SwSetClearLaunchConfig     string
+	SwSetViewHelpBtn           string
+	SwSetSavedToast            string
+	SwSetNavPath               string
+	SwSetNavArgs               string
+	SwSetNavPresets            string
+	SwSetNavEnv                string
+	SwSetArgsPreviewLabel      string
+	SwSetPresetsSection        string
+	SwSetPresetsDesc           string
+	SwSetPresetNameLabel       string
+	SwSetPresetArgsLabel       string
+	SwSetPresetNamePlaceholder string
+	SwSetPresetArgsPlaceholder string
+	SwSetPresetAddBtn          string
+	SwSetPresetUpdateBtn       string
+	SwSetPresetEdit            string
+	SwSetPresetMoveUp          string
+	SwSetPresetMoveDown        string
+	SwSetPresetNameRequired    string
+	SwSetPresetNoArgs          string
+	SwSetPresetEmpty           string
 
 	// Program Help Modal
 	HelpTitleFmt        string
@@ -607,31 +626,50 @@ var zhStrings = Strings{
 	TilePathTooltipFmt:       "已注册到系统用户 Path：\n%s",
 	TileLaunchConfigTipFmt:   "启动配置：%s",
 
-	SwSetTitleFmt:           "软件设置 — %s",
-	SwSetPathSection:        "系统用户 Path",
-	SwSetPathDesc:           "将 CLI 工具目录写入当前 Windows 用户 Path（新开终端生效）；移除托管时将自动清理失效条目。",
-	SwSetPathRegistered:     "已注册",
-	SwSetPathOutOfSync:      "需同步",
-	SwSetPathUnregistered:   "未注册",
-	SwSetPathRootTag:        "根目录",
-	SwSetPathExeDirTag:      "主程序目录",
-	SwSetPathMissingTag:     "目录不存在",
-	SwSetPathAddSubdir:      "添加子目录...",
-	SwSetPathRegisterBtn:    "一键注册到用户 Path",
-	SwSetPathUpdateBtn:      "更新用户 Path",
-	SwSetPathUnregisterBtn:  "从用户 Path 移除",
-	SwSetPathSelectAtLeast1: "请至少勾选一个要注册的目录。",
-	SwSetPathRegisteredFmt:  "已将 %d 个目录同步至系统用户 Path（新终端生效）。",
-	SwSetPathRemovedFmt:     "已从系统用户 Path 移除 %s。",
-	SwSetArgsSection:        "自定义命令行启动参数",
-	SwSetArgsPlaceholder:    "例如：--port 8080 --profile dev",
-	SwSetArgsHint:           "启动主程序（及添加到开始菜单的快捷方式）时将自动附加以上参数。",
-	SwSetEnvSection:         "临时注入环境变量",
-	SwSetEnvPlaceholder:     "每行一条 KEY=VALUE（支持 # 注释及 %INSTALL_DIR% / %EXE_DIR% / %PATH%）\n例如：JAVA_HOME=%INSTALL_DIR%",
-	SwSetEnvHint:            "仅对通过 CarryDock 启动的子进程临时生效，不会污染系统或 CarryDock 自身环境。",
-	SwSetClearLaunchConfig:  "清空启动配置",
-	SwSetViewHelpBtn:        "查看帮助 (--help)",
-	SwSetSavedToast:         "软件启动配置已保存。",
+	SwSetTitleFmt:              "软件设置 — %s",
+	SwSetPathSection:           "系统用户 Path",
+	SwSetPathDesc:              "将 CLI 工具目录写入当前 Windows 用户 Path（新开终端生效）；移除托管时将自动清理失效条目。",
+	SwSetPathRegistered:        "已注册",
+	SwSetPathOutOfSync:         "需同步",
+	SwSetPathUnregistered:      "未注册",
+	SwSetPathRootTag:           "根目录",
+	SwSetPathExeDirTag:         "主程序目录",
+	SwSetPathMissingTag:        "目录不存在",
+	SwSetPathAddSubdir:         "添加子目录...",
+	SwSetPathRegisterBtn:       "一键注册到用户 Path",
+	SwSetPathUpdateBtn:         "更新用户 Path",
+	SwSetPathUnregisterBtn:     "从用户 Path 移除",
+	SwSetPathSelectAtLeast1:    "请至少勾选一个要注册的目录。",
+	SwSetPathRegisteredFmt:     "已将 %d 个目录同步至系统用户 Path（新终端生效）。",
+	SwSetPathRemovedFmt:        "已从系统用户 Path 移除 %s。",
+	SwSetArgsSection:           "自定义命令行启动参数",
+	SwSetArgsPlaceholder:       "例如：--port 8080 --profile dev",
+	SwSetArgsHint:              "启动主程序（及添加到开始菜单的快捷方式）时将自动附加以上参数。",
+	SwSetEnvSection:            "临时注入环境变量",
+	SwSetEnvPlaceholder:        "每行一条 KEY=VALUE（支持 # 注释及 %INSTALL_DIR% / %EXE_DIR% / %PATH%）\n例如：JAVA_HOME=%INSTALL_DIR%",
+	SwSetEnvHint:               "仅对通过 CarryDock 启动的子进程临时生效，不会污染系统或 CarryDock 自身环境。",
+	SwSetClearLaunchConfig:     "清空启动配置",
+	SwSetViewHelpBtn:           "查看帮助 (--help)",
+	SwSetSavedToast:            "软件启动配置已保存。",
+	SwSetNavPath:               "系统用户 Path",
+	SwSetNavArgs:               "启动参数",
+	SwSetNavPresets:            "快捷启动方式",
+	SwSetNavEnv:                "临时环境变量",
+	SwSetArgsPreviewLabel:      "启动命令预览",
+	SwSetPresetsSection:        "快捷启动方式（启动其他程序菜单）",
+	SwSetPresetsDesc:           "为不同的命令行参数配置快捷启动项，保存后将展示在主页「启动其他程序」菜单中；启动时自动继承临时环境变量。",
+	SwSetPresetNameLabel:       "快捷启动名称",
+	SwSetPresetArgsLabel:       "命令行启动参数",
+	SwSetPresetNamePlaceholder: "例如：开发模式、无痕模式",
+	SwSetPresetArgsPlaceholder: "例如：--port 8080 --dev（留空则无参数）",
+	SwSetPresetAddBtn:          "添加到菜单",
+	SwSetPresetUpdateBtn:       "更新",
+	SwSetPresetEdit:            "编辑快捷启动",
+	SwSetPresetMoveUp:          "上移",
+	SwSetPresetMoveDown:        "下移",
+	SwSetPresetNameRequired:    "请输入快捷启动名称。",
+	SwSetPresetNoArgs:          "（无参数）",
+	SwSetPresetEmpty:           "尚未添加快捷启动方式。",
 
 	HelpTitleFmt:        "程序帮助 — %s",
 	HelpTargetExe:       "目标程序",
@@ -1038,31 +1076,50 @@ var enStrings = Strings{
 	TilePathTooltipFmt:       "Registered in Windows User Path:\n%s",
 	TileLaunchConfigTipFmt:   "Launch config: %s",
 
-	SwSetTitleFmt:           "Software Settings — %s",
-	SwSetPathSection:        "Windows User Path",
-	SwSetPathDesc:           "Register CLI directories to HKCU User Path (effective in new terminals). Automatically cleaned up when removing management.",
-	SwSetPathRegistered:     "Registered",
-	SwSetPathOutOfSync:      "Out of Sync",
-	SwSetPathUnregistered:   "Not Registered",
-	SwSetPathRootTag:        "Root",
-	SwSetPathExeDirTag:      "Exe Dir",
-	SwSetPathMissingTag:     "Missing",
-	SwSetPathAddSubdir:      "Add Subdir...",
-	SwSetPathRegisterBtn:    "Add to User Path",
-	SwSetPathUpdateBtn:      "Update User Path",
-	SwSetPathUnregisterBtn:  "Remove from User Path",
-	SwSetPathSelectAtLeast1: "Select at least one directory to register.",
-	SwSetPathRegisteredFmt:  "Synced %d directory(s) to User Path (open a new terminal to use).",
-	SwSetPathRemovedFmt:     "Removed %s from User Path.",
-	SwSetArgsSection:        "Custom Launch Arguments",
-	SwSetArgsPlaceholder:    "e.g. --port 8080 --profile dev",
-	SwSetArgsHint:           "Appended automatically when launching the main executable or creating Start Menu shortcuts.",
-	SwSetEnvSection:         "Temporary Environment Variables",
-	SwSetEnvPlaceholder:     "One KEY=VALUE per line (# comments and %INSTALL_DIR% / %EXE_DIR% / %PATH% supported)\ne.g. JAVA_HOME=%INSTALL_DIR%",
-	SwSetEnvHint:            "Injected only into the launched child process without polluting system or CarryDock environment.",
-	SwSetClearLaunchConfig:  "Clear Launch Config",
-	SwSetViewHelpBtn:        "View Help (--help)",
-	SwSetSavedToast:         "Launch settings saved.",
+	SwSetTitleFmt:              "Software Settings — %s",
+	SwSetPathSection:           "Windows User Path",
+	SwSetPathDesc:              "Register CLI directories to HKCU User Path (effective in new terminals). Automatically cleaned up when removing management.",
+	SwSetPathRegistered:        "Registered",
+	SwSetPathOutOfSync:         "Out of Sync",
+	SwSetPathUnregistered:      "Not Registered",
+	SwSetPathRootTag:           "Root",
+	SwSetPathExeDirTag:         "Exe Dir",
+	SwSetPathMissingTag:        "Missing",
+	SwSetPathAddSubdir:         "Add Subdir...",
+	SwSetPathRegisterBtn:       "Add to User Path",
+	SwSetPathUpdateBtn:         "Update User Path",
+	SwSetPathUnregisterBtn:     "Remove from User Path",
+	SwSetPathSelectAtLeast1:    "Select at least one directory to register.",
+	SwSetPathRegisteredFmt:     "Synced %d directory(s) to User Path (open a new terminal to use).",
+	SwSetPathRemovedFmt:        "Removed %s from User Path.",
+	SwSetArgsSection:           "Custom Launch Arguments",
+	SwSetArgsPlaceholder:       "e.g. --port 8080 --profile dev",
+	SwSetArgsHint:              "Appended automatically when launching the main executable or creating Start Menu shortcuts.",
+	SwSetEnvSection:            "Temporary Environment Variables",
+	SwSetEnvPlaceholder:        "One KEY=VALUE per line (# comments and %INSTALL_DIR% / %EXE_DIR% / %PATH% supported)\ne.g. JAVA_HOME=%INSTALL_DIR%",
+	SwSetEnvHint:               "Injected only into the launched child process without polluting system or CarryDock environment.",
+	SwSetClearLaunchConfig:     "Clear Launch Config",
+	SwSetViewHelpBtn:           "View Help (--help)",
+	SwSetSavedToast:            "Launch settings saved.",
+	SwSetNavPath:               "User Path",
+	SwSetNavArgs:               "Launch Args",
+	SwSetNavPresets:            "Quick Launch",
+	SwSetNavEnv:                "Environment",
+	SwSetArgsPreviewLabel:      "Command Preview",
+	SwSetPresetsSection:        "Quick Launch Presets (Launch Other Menu)",
+	SwSetPresetsDesc:           "Add named argument presets to appear in the 'Launch Other Program' menu. Temporary environment variables are inherited.",
+	SwSetPresetNameLabel:       "Preset Name",
+	SwSetPresetArgsLabel:       "Command Arguments",
+	SwSetPresetNamePlaceholder: "e.g. Dev Mode, Incognito",
+	SwSetPresetArgsPlaceholder: "e.g. --port 8080 --dev (leave empty for none)",
+	SwSetPresetAddBtn:          "Add Preset",
+	SwSetPresetUpdateBtn:       "Update",
+	SwSetPresetEdit:            "Edit Preset",
+	SwSetPresetMoveUp:          "Move Up",
+	SwSetPresetMoveDown:        "Move Down",
+	SwSetPresetNameRequired:    "Please enter a preset name.",
+	SwSetPresetNoArgs:          "(no arguments)",
+	SwSetPresetEmpty:           "No quick launch presets yet.",
 
 	HelpTitleFmt:        "Program Help — %s",
 	HelpTargetExe:       "Executable",

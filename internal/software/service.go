@@ -63,11 +63,12 @@ type PendingAddition struct {
 	ExistingSoftwareID string
 	// CreatedArchive 标记本次操作是否新复制生成了 ArchivePath，
 	// 取消选择主程序时仅在为 true 时清理，避免误删归档目录中原本已有的归档文件。
-	CreatedArchive       bool
-	PreservedLaunchArgs  string
-	PreservedLaunchEnv   map[string]string
-	PreservedPathEntries []string
-	PreservedInstallPath string
+	CreatedArchive         bool
+	PreservedLaunchArgs    string
+	PreservedLaunchEnv     map[string]string
+	PreservedLaunchPresets []model.LaunchPreset
+	PreservedPathEntries   []string
+	PreservedInstallPath   string
 }
 
 // DuplicateInfo 描述添加或还原时检测到的重复冲突或版本更新信息。
@@ -1008,16 +1009,17 @@ func (s *Service) addFromArchiveFile(
 
 	if selectedExe != "" {
 		if err := s.CompleteSoftwareAddition(PendingAddition{
-			SoftwareName:         softwareName,
-			InstallPath:          destDir,
-			ArchivePath:          finalArchivePath,
-			BackupPath:           backupPath,
-			PreferredSortOrder:   carryover.preferredOrder,
-			CreatedArchive:       createdArchive,
-			PreservedLaunchArgs:  carryover.launchArgs,
-			PreservedLaunchEnv:   carryover.launchEnv,
-			PreservedPathEntries: carryover.pathEntries,
-			PreservedInstallPath: carryover.oldInstallPath,
+			SoftwareName:           softwareName,
+			InstallPath:            destDir,
+			ArchivePath:            finalArchivePath,
+			BackupPath:             backupPath,
+			PreferredSortOrder:     carryover.preferredOrder,
+			CreatedArchive:         createdArchive,
+			PreservedLaunchArgs:    carryover.launchArgs,
+			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedLaunchPresets: carryover.launchPresets,
+			PreservedPathEntries:   carryover.pathEntries,
+			PreservedInstallPath:   carryover.oldInstallPath,
 		}, selectedExe); err != nil {
 			return AddResult{Type: AddError, Err: err}
 		}
@@ -1027,17 +1029,18 @@ func (s *Service) addFromArchiveFile(
 	return AddResult{
 		Type: AddNeedsSelection,
 		PendingAddition: &PendingAddition{
-			SoftwareName:         softwareName,
-			InstallPath:          destDir,
-			ArchivePath:          finalArchivePath,
-			BackupPath:           backupPath,
-			ExecutablePaths:      mappedExecs,
-			PreferredSortOrder:   carryover.preferredOrder,
-			CreatedArchive:       createdArchive,
-			PreservedLaunchArgs:  carryover.launchArgs,
-			PreservedLaunchEnv:   carryover.launchEnv,
-			PreservedPathEntries: carryover.pathEntries,
-			PreservedInstallPath: carryover.oldInstallPath,
+			SoftwareName:           softwareName,
+			InstallPath:            destDir,
+			ArchivePath:            finalArchivePath,
+			BackupPath:             backupPath,
+			ExecutablePaths:        mappedExecs,
+			PreferredSortOrder:     carryover.preferredOrder,
+			CreatedArchive:         createdArchive,
+			PreservedLaunchArgs:    carryover.launchArgs,
+			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedLaunchPresets: carryover.launchPresets,
+			PreservedPathEntries:   carryover.pathEntries,
+			PreservedInstallPath:   carryover.oldInstallPath,
 		},
 	}
 }
@@ -1178,16 +1181,17 @@ func (s *Service) addFromExecutableFile(
 	}
 
 	if err := s.CompleteSoftwareAddition(PendingAddition{
-		SoftwareName:         softwareName,
-		InstallPath:          destDir,
-		ArchivePath:          targetArchivePath,
-		BackupPath:           backupPath,
-		PreferredSortOrder:   carryover.preferredOrder,
-		CreatedArchive:       createdArchive,
-		PreservedLaunchArgs:  carryover.launchArgs,
-		PreservedLaunchEnv:   carryover.launchEnv,
-		PreservedPathEntries: carryover.pathEntries,
-		PreservedInstallPath: carryover.oldInstallPath,
+		SoftwareName:           softwareName,
+		InstallPath:            destDir,
+		ArchivePath:            targetArchivePath,
+		BackupPath:             backupPath,
+		PreferredSortOrder:     carryover.preferredOrder,
+		CreatedArchive:         createdArchive,
+		PreservedLaunchArgs:    carryover.launchArgs,
+		PreservedLaunchEnv:     carryover.launchEnv,
+		PreservedLaunchPresets: carryover.launchPresets,
+		PreservedPathEntries:   carryover.pathEntries,
+		PreservedInstallPath:   carryover.oldInstallPath,
 	}, destExe); err != nil {
 		return AddResult{Type: AddError, Err: err}
 	}
@@ -1204,6 +1208,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	// 去重：若同安装路径已存在记录，先移除避免重复条目，并继承未显式覆盖的关联路径与启动配置。
 	var prevBackupPath, prevArchivePath, prevLaunchArgs string
 	var prevLaunchEnv map[string]string
+	var prevLaunchPresets []model.LaunchPreset
 	var prevPathEntries []string
 	var prevInstallPath string
 	filtered := make([]model.Software, 0, len(list))
@@ -1213,6 +1218,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 			prevArchivePath = item.ArchivePath
 			prevLaunchArgs = item.LaunchArgs
 			prevLaunchEnv = cloneStringMap(item.LaunchEnv)
+			prevLaunchPresets = cloneLaunchPresets(item.LaunchPresets)
 			prevPathEntries = slices.Clone(item.PathEntries)
 			prevInstallPath = item.InstallPath
 			continue
@@ -1255,6 +1261,10 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	if len(launchEnv) == 0 {
 		launchEnv = prevLaunchEnv
 	}
+	launchPresets := normalizeLaunchPresets(pending.PreservedLaunchPresets)
+	if len(launchPresets) == 0 {
+		launchPresets = normalizeLaunchPresets(prevLaunchPresets)
+	}
 	rawPathEntries := pending.PreservedPathEntries
 	oldRoot := pending.PreservedInstallPath
 	if len(rawPathEntries) == 0 {
@@ -1285,6 +1295,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 		BackupPath:     backupPath,
 		LaunchArgs:     launchArgs,
 		LaunchEnv:      launchEnv,
+		LaunchPresets:  launchPresets,
 		PathEntries:    finalPathEntries,
 		Status:         model.StatusManaged,
 		SortOrder:      order,
@@ -1580,8 +1591,8 @@ func (s *Service) UpdateSoftwareExecutable(softwareID, newExePath string) error 
 	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
 }
 
-// UpdateSoftwareLaunchConfig 更新已托管软件的自定义命令行启动参数与临时注入环境变量。
-func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, launchEnv map[string]string) error {
+// UpdateSoftwareLaunchConfig 更新已托管软件的自定义命令行启动参数、临时注入环境变量及快捷启动参数预设。
+func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, launchEnv map[string]string, launchPresets []model.LaunchPreset) error {
 	list, err := s.LoadManagedSoftware()
 	if err != nil {
 		return err
@@ -1590,7 +1601,8 @@ func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, laun
 		if list[i].ID == softwareID {
 			list[i].LaunchArgs = strings.TrimSpace(launchArgs)
 			list[i].LaunchEnv = cloneStringMap(launchEnv)
-			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 环境变量=%d项)", list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].LaunchEnv))
+			list[i].LaunchPresets = normalizeLaunchPresets(launchPresets)
+			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 环境变量=%d项, 快捷启动=%d项)", list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].LaunchEnv), len(list[i].LaunchPresets))
 			return s.saveManagedSoftware(list)
 		}
 	}
@@ -2256,6 +2268,7 @@ type overrideCarryover struct {
 	preferredOrder *int
 	launchArgs     string
 	launchEnv      map[string]string
+	launchPresets  []model.LaunchPreset
 	pathEntries    []string
 	oldInstallPath string
 }
@@ -2282,6 +2295,7 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 				targetOrder = &order
 				carryover.launchArgs = item.LaunchArgs
 				carryover.launchEnv = cloneStringMap(item.LaunchEnv)
+				carryover.launchPresets = cloneLaunchPresets(item.LaunchPresets)
 				carryover.pathEntries = slices.Clone(item.PathEntries)
 				carryover.oldInstallPath = item.InstallPath
 			} else if removedOrder == nil {
@@ -2296,10 +2310,11 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 	if targetOrder != nil {
 		removedOrder = targetOrder
 	}
-	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && len(carryover.pathEntries) == 0 {
+	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && len(carryover.launchPresets) == 0 && len(carryover.pathEntries) == 0 {
 		first := removedItems[0]
 		carryover.launchArgs = first.LaunchArgs
 		carryover.launchEnv = cloneStringMap(first.LaunchEnv)
+		carryover.launchPresets = cloneLaunchPresets(first.LaunchPresets)
 		carryover.pathEntries = slices.Clone(first.PathEntries)
 		carryover.oldInstallPath = first.InstallPath
 	}
@@ -3142,4 +3157,39 @@ func hasDirectExecutableInDir(dir string, exts []string) bool {
 		}
 	}
 	return false
+}
+
+func cloneLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
+	if len(src) == 0 {
+		return nil
+	}
+	return slices.Clone(src)
+}
+
+func normalizeLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]model.LaunchPreset, 0, len(src))
+	seenIDs := make(map[string]bool, len(src))
+	for _, p := range src {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			continue
+		}
+		id := strings.TrimSpace(p.ID)
+		if id == "" || strings.HasPrefix(id, "draft-") || seenIDs[id] {
+			id = newUUID()
+		}
+		seenIDs[id] = true
+		out = append(out, model.LaunchPreset{
+			ID:   id,
+			Name: name,
+			Args: strings.TrimSpace(p.Args),
+		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

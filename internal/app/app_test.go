@@ -1658,6 +1658,7 @@ func TestProgramHelpModalFlow(t *testing.T) {
 	}
 
 	a.openSoftwareSettingsModal(a.managed[0])
+	a.swSetTab = swSetTabArgs
 	a.swSetArgs = "--custom-draft"
 	tt.Frame()
 	clickLabel(t, tt, "查看帮助 (--help)")
@@ -1668,7 +1669,233 @@ func TestProgramHelpModalFlow(t *testing.T) {
 	}
 
 	clickLabel(t, tt, "关闭")
-	if a.helpModalOpen || !a.swSettingsModalOpen || a.swSetArgs != "--custom-draft" {
-		t.Fatalf("expected return to software settings with draft intact, help=%v sw=%v args=%q", a.helpModalOpen, a.swSettingsModalOpen, a.swSetArgs)
+	if a.helpModalOpen || !a.swSettingsModalOpen || a.swSetTab != swSetTabArgs || a.swSetArgs != "--custom-draft" {
+		t.Fatalf("expected return to software settings with tab & draft intact, help=%v sw=%v tab=%v args=%q", a.helpModalOpen, a.swSettingsModalOpen, a.swSetTab, a.swSetArgs)
+	}
+}
+
+func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	installDir := filepath.Join(tmp, "Portable")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+
+	toolDir := filepath.Join(installDir, "MyCLI")
+	if err := os.MkdirAll(toolDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mainExe := filepath.Join(toolDir, "cli.exe")
+	altExe := filepath.Join(toolDir, "alt.exe")
+	if err := os.WriteFile(mainExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(altExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	swSvc := software.NewService(setSvc)
+	if err := swSvc.CompleteSoftwareAddition(software.PendingAddition{
+		SoftwareName: "MyCLI",
+		InstallPath:  toolDir,
+	}, mainExe); err != nil {
+		t.Fatal(err)
+	}
+	list, err := swSvc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("LoadManagedSoftware failed: %v len=%d", err, len(list))
+	}
+
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.homeNotConfigured = false
+	a.homeLoading = false
+	a.managed = list
+	a.exeCache[strings.ToLower(mainExe)] = &exeMeta{desc: "MyCLI"}
+	// 初始模拟单可执行文件且无预设：不应出现「启动其他程序」按钮
+	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe}}
+
+	type launchCall struct {
+		exePath string
+		opts    winutil.LaunchOptions
+	}
+	var (
+		mu       sync.Mutex
+		launches []launchCall
+	)
+	a.launchFunc = func(exePath, _ string, opts winutil.LaunchOptions) error {
+		mu.Lock()
+		launches = append(launches, launchCall{exePath: exePath, opts: opts})
+		mu.Unlock()
+		return nil
+	}
+
+	tt := ui.NewTester(a.View, 1020, 760)
+	if _, ok := tt.Access("启动其他程序"); ok {
+		t.Fatalf("did not expect Launch Other Program button when single exe has no presets")
+	}
+
+	// 1. 打开软件设置：验证左侧导航切换、输入框全宽纵向布局、空名称校验、添加两个预设、编辑与调整顺序并保存
+	a.openSoftwareSettingsModal(a.managed[0])
+	a.swSetArgs = "--default-arg"
+	a.swSetEnvText = "CLI_MODE=test"
+	tt.Frame()
+
+	for _, navLabel := range []string{"系统用户 Path", "启动参数", "快捷启动方式", "临时环境变量"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, navLabel); !ok {
+			t.Fatalf("expected left nav tab %q in software settings modal", navLabel)
+		}
+	}
+
+	clickLabel(t, tt, "启动参数")
+	if a.swSetTab != swSetTabArgs || !tt.HasText("启动命令预览") {
+		t.Fatalf("expected switch to args tab with preview, tab=%v texts=%q", a.swSetTab, tt.Texts())
+	}
+
+	clickLabel(t, tt, "快捷启动方式")
+	if a.swSetTab != swSetTabPresets {
+		t.Fatalf("expected switch to presets tab, got %v", a.swSetTab)
+	}
+
+	var presetFields []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleTextField && info.Bounds.Y > 150 {
+			presetFields = append(presetFields, info)
+		}
+	}
+	if len(presetFields) != 2 {
+		t.Fatalf("expected 2 preset text fields in modal, got %+v", presetFields)
+	}
+	nameRect := presetFields[0].Bounds
+	argsRect := presetFields[1].Bounds
+	if nameRect.W < 360 || argsRect.W < 360 || argsRect.Y <= nameRect.Y {
+		t.Fatalf("expected stacked full-width preset inputs without truncation, name=%+v args=%+v", nameRect, argsRect)
+	}
+
+	// 先测试空名称校验
+	a.swSetPresetArgs = "--oops"
+	tt.Frame()
+	clickLabel(t, tt, "添加到菜单")
+	if a.swSetPresetError == "" || !tt.HasText("请输入快捷启动名称。") {
+		t.Fatalf("expected preset name validation error, err=%q texts=%q", a.swSetPresetError, tt.Texts())
+	}
+
+	// 添加第一个预设「开发模式」
+	a.swSetPresetName = "开发模式"
+	a.swSetPresetArgs = "--port 8080 --dev"
+	tt.Frame()
+	clickLabel(t, tt, "添加到菜单")
+	if len(a.swSetPresets) != 1 {
+		t.Fatalf("expected 1 preset after add, got %d", len(a.swSetPresets))
+	}
+
+	// 添加第二个预设「纯净启动」（无参数）
+	a.swSetPresetName = "纯净启动"
+	a.swSetPresetArgs = ""
+	tt.Frame()
+	clickLabel(t, tt, "添加到菜单")
+	if len(a.swSetPresets) != 2 {
+		t.Fatalf("expected 2 presets after add, got %d", len(a.swSetPresets))
+	}
+
+	// 点击第二个预设的上移按钮，将其移至首位
+	secondID := a.swSetPresets[1].ID
+	allBtns := tt.AccessAll()
+	var upBtns []ui.AccessInfo
+	for _, info := range allBtns {
+		if info.Role == ui.RoleButton && info.Name == "上移" {
+			upBtns = append(upBtns, info)
+		}
+	}
+	if len(upBtns) != 2 || !upBtns[0].Disabled || upBtns[1].Disabled {
+		t.Fatalf("expected 2 move-up buttons with first disabled and second enabled, got %+v", upBtns)
+	}
+	tt.ClickAt(upBtns[1].Bounds.X+upBtns[1].Bounds.W/2, upBtns[1].Bounds.Y+upBtns[1].Bounds.H/2)
+	tt.Frame()
+	if a.swSetPresets[0].ID != secondID {
+		t.Fatalf("expected second preset moved to index 0, got %+v", a.swSetPresets)
+	}
+
+	// 编辑首位预设为「安全模式」
+	editBtn, ok := tt.AccessByRole(ui.RoleButton, "编辑快捷启动")
+	if !ok {
+		t.Fatalf("expected edit preset button")
+	}
+	tt.ClickAt(editBtn.Bounds.X+editBtn.Bounds.W/2, editBtn.Bounds.Y+editBtn.Bounds.H/2)
+	tt.Frame()
+	a.swSetPresetName = "安全模式"
+	tt.Frame()
+	clickLabel(t, tt, "更新")
+	if a.swSetPresets[0].Name != "安全模式" {
+		t.Fatalf("expected updated preset name 安全模式, got %+v", a.swSetPresets)
+	}
+
+	// 保存配置并同步内存列表
+	clickLabel(t, tt, "保存")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := swSvc.LoadManagedSoftware()
+		if len(cur) == 1 && len(cur[0].LaunchPresets) == 2 {
+			a.managed = cur
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(a.managed[0].LaunchPresets) != 2 {
+		t.Fatalf("expected 2 persisted LaunchPresets, got %+v", a.managed[0].LaunchPresets)
+	}
+	tt.Frame()
+
+	// 2. 单可执行文件下因存在预设，应展示「启动其他程序」按钮；点击应列出预设并触发带预设参数的启动
+	launchOtherBtn, ok := tt.Access("启动其他程序")
+	if !ok {
+		t.Fatalf("expected Launch Other Program button when presets exist")
+	}
+	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("安全模式") || !tt.HasText("开发模式") || !tt.HasText("--port 8080 --dev") {
+		t.Fatalf("expected presets inside Launch Other Program menu, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "开发模式")
+	mu.Lock()
+	gotCount := len(launches)
+	firstLaunch := launches[0]
+	mu.Unlock()
+	if gotCount != 1 || !winutil.SamePath(firstLaunch.exePath, mainExe) ||
+		firstLaunch.opts.Args != "--port 8080 --dev" || firstLaunch.opts.Env["CLI_MODE"] != "test" {
+		t.Fatalf("unexpected preset launch call: count=%d call=%+v", gotCount, firstLaunch)
+	}
+
+	// 3. 同时存在备选可执行文件 alt.exe 时，菜单中应同时展示预设与备选程序
+	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe, altExe}}
+	tt.Frame()
+	launchOtherBtn, ok = tt.Access("启动其他程序")
+	if !ok {
+		t.Fatalf("expected Launch Other Program button")
+	}
+	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("开发模式") || !tt.HasText("alt.exe") {
+		t.Fatalf("expected both preset and alt.exe in menu, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "alt.exe")
+	mu.Lock()
+	secondLaunch := launches[1]
+	mu.Unlock()
+	if !winutil.SamePath(secondLaunch.exePath, altExe) || secondLaunch.opts.Args != "" {
+		t.Fatalf("unexpected alt.exe launch call: %+v", secondLaunch)
+	}
+
+	// 4. 右键菜单中也应出现「启动其他程序」子菜单
+	if err := tt.RightClick("MyCLI"); err != nil {
+		t.Fatalf("right click MyCLI failed: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("启动其他程序") {
+		t.Fatalf("expected Launch Other Program submenu in context menu, texts: %q", tt.Texts())
 	}
 }

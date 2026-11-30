@@ -1056,17 +1056,65 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 		}
 	}
 
+	tab := a.swSetTab
+	if tab == "" {
+		tab = swSetTabPath
+	}
+
+	monoFont := "Cascadia Mono, Consolas, JetBrains Mono, monospace"
+	if t.Font != "" {
+		monoFont += ", " + t.Font
+	}
+
+	commitPresetDraft := func() bool {
+		name := strings.TrimSpace(a.swSetPresetName)
+		args := strings.TrimSpace(a.swSetPresetArgs)
+		if name == "" {
+			a.swSetPresetError = tr.SwSetPresetNameRequired
+			return false
+		}
+		a.swSetPresetError = ""
+		if a.swSetPresetEditID != "" {
+			for i := range a.swSetPresets {
+				if a.swSetPresets[i].ID == a.swSetPresetEditID {
+					a.swSetPresets[i].Name = name
+					a.swSetPresets[i].Args = args
+					break
+				}
+			}
+			a.swSetPresetEditID = ""
+		} else {
+			a.swSetPresetSeq++
+			a.swSetPresets = append(a.swSetPresets, model.LaunchPreset{
+				ID:   fmt.Sprintf("draft-%d", a.swSetPresetSeq),
+				Name: name,
+				Args: args,
+			})
+		}
+		a.swSetPresetName = ""
+		a.swSetPresetArgs = ""
+		return true
+	}
+
 	saveLaunchConfig := func() {
+		if strings.TrimSpace(a.swSetPresetName) != "" || strings.TrimSpace(a.swSetPresetArgs) != "" {
+			if !commitPresetDraft() {
+				a.swSetTab = swSetTabPresets
+				return
+			}
+		}
 		envMap, err := winutil.ParseEnvText(a.swSetEnvText)
 		if err != nil {
 			a.swSetEnvError = err.Error()
+			a.swSetTab = swSetTabEnv
 			return
 		}
 		a.swSetEnvError = ""
 		args := strings.TrimSpace(a.swSetArgs)
+		presets := slices.Clone(a.swSetPresets)
 		a.swSettingsModalOpen = false
 		go func() {
-			if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap); updateErr != nil {
+			if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap, presets); updateErr != nil {
 				a.update(func() {
 					a.showInfo(a.tr().Error, updateErr.Error())
 				})
@@ -1080,170 +1128,368 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 	}
 
 	ui.Modal(c.Key("modal-sw-settings"), &a.swSettingsModalOpen, func() {
-		ui.Column(c).Width(560).Gap(12).Children(func() {
-			ui.Text(c, i18n.Fmt(tr.SwSetTitleFmt, a.displayNameFor(target))).FontSize(16).Bold()
+		ui.Column(c).Width(680).Gap(10).Children(func() {
+			// 顶部标题栏：软件图标、标题/路径副标题与查看帮助快捷按钮
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Box(c).Size(34, 34).Radius(8).Background(p.subtleBg).
+					Border(1, p.cardBorder).Center().Shrink(0).Children(func() {
+					a.renderSoftwareIcon(c, target, 22)
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, i18n.Fmt(tr.SwSetTitleFmt, a.displayNameFor(target))).
+						FontSize(16).Bold().SingleLine()
+					sub := target.InstallPath
+					if target.ExecutablePath != "" {
+						sub = filepath.Base(target.ExecutablePath) + " · " + target.InstallPath
+					}
+					if sub != "" {
+						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).
+							SingleLine().TruncateMiddle()
+					}
+				})
+				if ui.Button(c.Key("sw-set-view-help"), tr.SwSetViewHelpBtn).
+					Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
+					a.swSettingsModalOpen = false
+					a.openProgramHelpModal(target, "", true)
+				}
+			})
 
-			ui.Scroll(c.Key("sw-set-scroll")).MaxHeight(500).Children(func() {
-				ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
-					// 1. 系统用户 Path 卡片
-					ui.Column(c).Padding(14).Radius(10).Background(p.subtleBg).
-						Border(1, p.cardBorder).Gap(10).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Height(1).FillWidth().Background(p.cardBorder)
+
+			// 主体双栏：左侧导航 + 右侧可滚动配置面板
+			ui.Row(c).Height(370).Gap(14).Children(func() {
+				// 左侧导航栏
+				ui.Column(c).Width(164).Shrink(0).Padding(6).Radius(10).
+					Background(p.subtleBg).Border(1, p.cardBorder).Gap(4).Children(func() {
+					var pathDot *ui.Color
+					if len(target.PathEntries) > 0 && !a.swSetPathLoading {
+						if inSystemCount == len(target.PathEntries) {
+							col := t.Success
+							pathDot = &col
+						} else {
+							col := t.Warning
+							pathDot = &col
+						}
+					}
+					if swSetNavItem(c, tab == swSetTabPath, "sw-nav-path", iconPathEnv, tr.SwSetNavPath, "", pathDot).Clicked() {
+						a.swSetTab = swSetTabPath
+					}
+
+					var argsDot *ui.Color
+					if strings.TrimSpace(a.swSetArgs) != "" {
+						col := t.Accent
+						argsDot = &col
+					}
+					if swSetNavItem(c, tab == swSetTabArgs, "sw-nav-args", iconSliders, tr.SwSetNavArgs, "", argsDot).Clicked() {
+						a.swSetTab = swSetTabArgs
+					}
+
+					presetBadge := ""
+					if len(a.swSetPresets) > 0 {
+						presetBadge = fmt.Sprintf("%d", len(a.swSetPresets))
+					}
+					var presetDot *ui.Color
+					if a.swSetPresetError != "" {
+						col := t.Danger
+						presetDot = &col
+					}
+					if swSetNavItem(c, tab == swSetTabPresets, "sw-nav-presets", iconTerminal, tr.SwSetNavPresets, presetBadge, presetDot).Clicked() {
+						a.swSetTab = swSetTabPresets
+					}
+
+					var envDot *ui.Color
+					if a.swSetEnvError != "" {
+						col := t.Danger
+						envDot = &col
+					} else if strings.TrimSpace(a.swSetEnvText) != "" {
+						col := t.Accent
+						envDot = &col
+					}
+					if swSetNavItem(c, tab == swSetTabEnv, "sw-nav-env", iconCode, tr.SwSetNavEnv, "", envDot).Clicked() {
+						a.swSetTab = swSetTabEnv
+					}
+				})
+
+				// 右侧内容区（右侧预留滚动条间距，避免遮挡卡片或按钮）
+				ui.Scroll(c.Key("sw-set-scroll")).Grow(1).MinWidth(0).Height(370).Children(func() {
+					ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(12).Children(func() {
+						switch tab {
+						case swSetTabPath:
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 								ui.Icon(c, iconPathEnv).FontSize(15).TextColor(t.Accent)
-								ui.Text(c, tr.SwSetPathSection).FontSize(13).Bold()
-							})
-							ui.Spacer(c)
-							if a.swSetPathLoading {
-								ui.Spinner(c).Size(14, 14)
-							} else if len(target.PathEntries) > 0 {
-								if inSystemCount == len(target.PathEntries) {
-									pillBadge(c, tr.SwSetPathRegistered, p.successTint, t.Success)
+								ui.Text(c, tr.SwSetPathSection).FontSize(14).Bold()
+								ui.Spacer(c)
+								if a.swSetPathLoading {
+									ui.Spinner(c).Size(14, 14)
+								} else if len(target.PathEntries) > 0 {
+									if inSystemCount == len(target.PathEntries) {
+										pillBadge(c, tr.SwSetPathRegistered, p.successTint, t.Success)
+									} else {
+										pillBadge(c, tr.SwSetPathOutOfSync, p.warningTint, t.Warning)
+									}
 								} else {
-									pillBadge(c, tr.SwSetPathOutOfSync, p.warningTint, t.Warning)
+									pillBadge(c, tr.SwSetPathUnregistered, p.subtleBg, t.TextMuted)
 								}
-							} else {
-								pillBadge(c, tr.SwSetPathUnregistered, p.card, t.TextMuted)
-							}
-						})
+							})
 
-						ui.Text(c, tr.SwSetPathDesc).FontSize(12).TextColor(t.TextMuted)
+							ui.Text(c, tr.SwSetPathDesc).FontSize(12).TextColor(t.TextMuted).FillWidth()
 
-						ui.Column(c).Gap(6).Children(func() {
-							for _, dir := range a.swSetPathCandidates {
-								norm := winutil.NormalizePathEntry(dir)
-								key := strings.ToLower(norm)
-								checked := a.swSetPathChecked[key]
-								exists := false
-								if st, err := os.Stat(norm); err == nil && st.IsDir() {
-									exists = true
+							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+								Border(1, p.cardBorder).Gap(8).Children(func() {
+								for _, dir := range a.swSetPathCandidates {
+									norm := winutil.NormalizePathEntry(dir)
+									key := strings.ToLower(norm)
+									checked := a.swSetPathChecked[key]
+									exists := false
+									if st, err := os.Stat(norm); err == nil && st.IsDir() {
+										exists = true
+									}
+									label := formatPathCandidateLabel(norm, target.InstallPath, target.ExecutablePath, tr, exists)
+									ui.Column(c).Gap(2).Children(func() {
+										if ui.Checkbox(c.Key("sw-path-cb-"+key), &checked, label).Changed() {
+											a.swSetPathChecked[key] = checked
+										}
+										txtColor := t.TextMuted
+										if !exists {
+											txtColor = t.Warning
+										}
+										ui.Text(c, norm).FontSize(11).TextColor(txtColor).PaddingStart(24).Selectable()
+									})
 								}
-								label := formatPathCandidateLabel(norm, target.InstallPath, target.ExecutablePath, tr, exists)
-								ui.Column(c).Gap(2).Children(func() {
-									if ui.Checkbox(c.Key("sw-path-cb-"+key), &checked, label).Changed() {
-										a.swSetPathChecked[key] = checked
-									}
-									txtColor := t.TextMuted
-									if !exists {
-										txtColor = t.Warning
-									}
-									ui.Text(c, norm).FontSize(11).TextColor(txtColor).PaddingStart(24).Selectable()
+							})
+
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								if ui.Button(c.Key("sw-path-add-sub"), tr.SwSetPathAddSubdir).
+									Disabled(a.swSetPathBusy || !target.InstallExists).Clicked() {
+									win := a.win
+									title := tr.SwSetPathAddSubdir
+									defaultDir := target.InstallPath
+									go func() {
+										paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+											Parent:      win,
+											Title:       title,
+											DefaultPath: defaultDir,
+											Directory:   true,
+										})
+										if err != nil || len(paths) == 0 {
+											return
+										}
+										picked := winutil.NormalizePathEntry(paths[0])
+										if picked == "" {
+											return
+										}
+										a.update(func() {
+											if !winutil.PathListContains(a.swSetPathCandidates, picked) {
+												a.swSetPathCandidates = append(a.swSetPathCandidates, picked)
+											}
+											a.swSetPathChecked[strings.ToLower(picked)] = true
+											a.refreshSoftwareUserPathPresence()
+										})
+									}()
+								}
+
+								regLabel := tr.SwSetPathRegisterBtn
+								if len(target.PathEntries) > 0 {
+									regLabel = tr.SwSetPathUpdateBtn
+								}
+								if ui.PrimaryButton(c.Key("sw-path-register"), regLabel).
+									Disabled(a.swSetPathBusy || len(checkedDirs) == 0).Clicked() {
+									dirs := slices.Clone(checkedDirs)
+									a.swSetPathBusy = true
+									go func() {
+										synced, err := a.softwareSvc.RegisterSoftwarePath(target.ID, dirs)
+										a.update(func() {
+											a.swSetPathBusy = false
+											if err != nil {
+												a.showInfo(a.tr().Error, err.Error())
+												return
+											}
+											a.swSetTarget.PathEntries = slices.Clone(synced)
+											a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRegisteredFmt, len(synced)))
+											a.refreshSoftwareUserPathPresence()
+											a.reloadHome()
+										})
+									}()
+								}
+
+								if ui.Button(c.Key("sw-path-remove"), tr.SwSetPathUnregisterBtn).
+									Disabled(a.swSetPathBusy || len(target.PathEntries) == 0).Clicked() {
+									a.swSetPathBusy = true
+									go func() {
+										_, err := a.softwareSvc.UnregisterSoftwarePath(target.ID)
+										a.update(func() {
+											a.swSetPathBusy = false
+											if err != nil {
+												a.showInfo(a.tr().Error, err.Error())
+												return
+											}
+											a.swSetTarget.PathEntries = nil
+											a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRemovedFmt, a.displayNameFor(target)))
+											a.refreshSoftwareUserPathPresence()
+											a.reloadHome()
+										})
+									}()
+								}
+							})
+
+						case swSetTabArgs:
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Icon(c, iconSliders).FontSize(15).TextColor(t.Accent)
+								ui.Text(c, tr.SwSetArgsSection).FontSize(14).Bold()
+							})
+							ui.Text(c, tr.SwSetArgsHint).FontSize(12).TextColor(t.TextMuted).FillWidth()
+							ui.TextInput(c.Key("sw-set-args"), &a.swSetArgs).
+								Placeholder(tr.SwSetArgsPlaceholder).FillWidth()
+
+							preview := winutil.FormatHelpCommandLine(target.ExecutablePath, a.swSetArgs)
+							if preview != "" {
+								ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+									Border(1, p.cardBorder).Gap(6).FillWidth().Children(func() {
+									ui.Text(c, tr.SwSetArgsPreviewLabel).FontSize(11).TextColor(t.TextMuted)
+									ui.Text(c, preview).Font(monoFont).FontSize(12).Selectable().FillWidth()
 								})
 							}
-						})
 
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							if ui.Button(c.Key("sw-path-add-sub"), tr.SwSetPathAddSubdir).
-								Disabled(a.swSetPathBusy || !target.InstallExists).Clicked() {
-								win := a.win
-								title := tr.SwSetPathAddSubdir
-								defaultDir := target.InstallPath
-								go func() {
-									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-										Parent:      win,
-										Title:       title,
-										DefaultPath: defaultDir,
-										Directory:   true,
-									})
-									if err != nil || len(paths) == 0 {
-										return
+						case swSetTabPresets:
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Icon(c, iconTerminal).FontSize(15).TextColor(t.Accent)
+								ui.Text(c, tr.SwSetPresetsSection).FontSize(14).Bold()
+								if len(a.swSetPresets) > 0 {
+									pillBadge(c, fmt.Sprintf("%d", len(a.swSetPresets)), p.accentTint, t.Accent)
+								}
+							})
+							ui.Text(c, tr.SwSetPresetsDesc).FontSize(12).TextColor(t.TextMuted).FillWidth()
+
+							// 纵向双行表单卡片：名称与参数各自占满整行宽度，避免窄输入框截断占位提示
+							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
+								ui.Column(c).Gap(4).FillWidth().Children(func() {
+									ui.Text(c, tr.SwSetPresetNameLabel).FontSize(12).Bold()
+									if ui.TextInput(c.Key("sw-preset-name"), &a.swSetPresetName).
+										Placeholder(tr.SwSetPresetNamePlaceholder).FillWidth().Changed() {
+										a.swSetPresetError = ""
 									}
-									picked := winutil.NormalizePathEntry(paths[0])
-									if picked == "" {
-										return
+								})
+								ui.Column(c).Gap(4).FillWidth().Children(func() {
+									ui.Text(c, tr.SwSetPresetArgsLabel).FontSize(12).Bold()
+									argsIn := ui.TextInput(c.Key("sw-preset-args"), &a.swSetPresetArgs).
+										Placeholder(tr.SwSetPresetArgsPlaceholder).FillWidth()
+									if argsIn.Changed() {
+										a.swSetPresetError = ""
 									}
-									a.update(func() {
-										if !winutil.PathListContains(a.swSetPathCandidates, picked) {
-											a.swSetPathCandidates = append(a.swSetPathCandidates, picked)
+									if argsIn.Submitted() {
+										commitPresetDraft()
+									}
+								})
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									if a.swSetPresetError != "" {
+										ui.Text(c, a.swSetPresetError).FontSize(12).TextColor(t.Danger)
+									}
+									ui.Spacer(c)
+									if a.swSetPresetEditID != "" {
+										if ui.Button(c.Key("sw-preset-cancel"), tr.Cancel).Clicked() {
+											a.swSetPresetEditID = ""
+											a.swSetPresetName = ""
+											a.swSetPresetArgs = ""
+											a.swSetPresetError = ""
 										}
-										a.swSetPathChecked[strings.ToLower(picked)] = true
-										a.refreshSoftwareUserPathPresence()
-									})
-								}()
-							}
+									}
+									submitLabel := tr.SwSetPresetAddBtn
+									if a.swSetPresetEditID != "" {
+										submitLabel = tr.SwSetPresetUpdateBtn
+									}
+									if ui.PrimaryButton(c.Key("sw-preset-add"), submitLabel).Clicked() {
+										commitPresetDraft()
+									}
+								})
+							})
 
-							regLabel := tr.SwSetPathRegisterBtn
-							if len(target.PathEntries) > 0 {
-								regLabel = tr.SwSetPathUpdateBtn
-							}
-							if ui.PrimaryButton(c.Key("sw-path-register"), regLabel).
-								Disabled(a.swSetPathBusy || len(checkedDirs) == 0).Clicked() {
-								dirs := slices.Clone(checkedDirs)
-								a.swSetPathBusy = true
-								go func() {
-									synced, err := a.softwareSvc.RegisterSoftwarePath(target.ID, dirs)
-									a.update(func() {
-										a.swSetPathBusy = false
-										if err != nil {
-											a.showInfo(a.tr().Error, err.Error())
-											return
+							if len(a.swSetPresets) == 0 {
+								ui.Text(c, tr.SwSetPresetEmpty).FontSize(12).TextColor(t.TextMuted)
+							} else {
+								ui.Column(c).Gap(6).FillWidth().Children(func() {
+									for i := 0; i < len(a.swSetPresets); i++ {
+										preset := a.swSetPresets[i]
+										borderCol := p.cardBorder
+										if preset.ID == a.swSetPresetEditID {
+											borderCol = t.Accent.Alpha(0.55)
 										}
-										a.swSetTarget.PathEntries = slices.Clone(synced)
-										a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRegisteredFmt, len(synced)))
-										a.refreshSoftwareUserPathPresence()
-										a.reloadHome()
-									})
-								}()
+										ui.Row(c.Key("sw-preset-row-"+preset.ID)).Padding(8, 10).Radius(8).
+											Background(p.card).Border(1, borderCol).Gap(8).AlignItems(ui.Center).Children(func() {
+											ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+												ui.Text(c, preset.Name).FontSize(12).Bold().SingleLine()
+												if preset.Args != "" {
+													ui.Text(c, preset.Args).Font(monoFont).FontSize(11).
+														TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+												} else {
+													ui.Text(c, tr.SwSetPresetNoArgs).FontSize(11).
+														TextColor(t.TextMuted).SingleLine()
+												}
+											})
+											ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
+												if iconButton(c, "sw-preset-up-"+preset.ID, iconUp, tr.SwSetPresetMoveUp, i == 0, false, nil).Clicked() {
+													a.swSetPresets[i-1], a.swSetPresets[i] = a.swSetPresets[i], a.swSetPresets[i-1]
+												}
+												if iconButton(c, "sw-preset-down-"+preset.ID, iconDown, tr.SwSetPresetMoveDown, i == len(a.swSetPresets)-1, false, nil).Clicked() {
+													a.swSetPresets[i], a.swSetPresets[i+1] = a.swSetPresets[i+1], a.swSetPresets[i]
+												}
+												if iconButton(c, "sw-preset-edit-"+preset.ID, iconEdit, tr.SwSetPresetEdit, false, false, nil).Clicked() {
+													a.swSetPresetEditID = preset.ID
+													a.swSetPresetName = preset.Name
+													a.swSetPresetArgs = preset.Args
+													a.swSetPresetError = ""
+												}
+												if iconButton(c, "sw-preset-del-"+preset.ID, iconTrash, tr.Delete, false, true, nil).Clicked() {
+													a.swSetPresets = append(a.swSetPresets[:i], a.swSetPresets[i+1:]...)
+													if a.swSetPresetEditID == preset.ID {
+														a.swSetPresetEditID = ""
+														a.swSetPresetName = ""
+														a.swSetPresetArgs = ""
+														a.swSetPresetError = ""
+													}
+												}
+											})
+										})
+									}
+								})
 							}
 
-							if ui.Button(c.Key("sw-path-remove"), tr.SwSetPathUnregisterBtn).
-								Disabled(a.swSetPathBusy || len(target.PathEntries) == 0).Clicked() {
-								a.swSetPathBusy = true
-								go func() {
-									_, err := a.softwareSvc.UnregisterSoftwarePath(target.ID)
-									a.update(func() {
-										a.swSetPathBusy = false
-										if err != nil {
-											a.showInfo(a.tr().Error, err.Error())
-											return
-										}
-										a.swSetTarget.PathEntries = nil
-										a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRemovedFmt, a.displayNameFor(target)))
-										a.refreshSoftwareUserPathPresence()
-										a.reloadHome()
-									})
-								}()
+						case swSetTabEnv:
+							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Icon(c, iconCode).FontSize(15).TextColor(t.Accent)
+								ui.Text(c, tr.SwSetEnvSection).FontSize(14).Bold()
+							})
+							ui.Text(c, tr.SwSetEnvHint).FontSize(12).TextColor(t.TextMuted).FillWidth()
+							if ui.TextArea(c.Key("sw-set-env"), &a.swSetEnvText).
+								Placeholder(tr.SwSetEnvPlaceholder).Height(210).FillWidth().Changed() {
+								a.swSetEnvError = ""
 							}
-						})
-					})
-
-					// 2. 自定义命令行启动参数
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, tr.SwSetArgsSection).FontSize(13).Bold()
-							ui.Spacer(c)
-							if ui.Button(c.Key("sw-set-view-help"), tr.SwSetViewHelpBtn).
-								Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
-								a.swSettingsModalOpen = false
-								a.openProgramHelpModal(target, "", true)
+							if a.swSetEnvError != "" {
+								ui.Text(c, a.swSetEnvError).FontSize(12).TextColor(t.Danger)
 							}
-						})
-						ui.TextInput(c.Key("sw-set-args"), &a.swSetArgs).
-							Placeholder(tr.SwSetArgsPlaceholder).FillWidth()
-						ui.Text(c, tr.SwSetArgsHint).FontSize(11).TextColor(t.TextMuted)
-					})
-
-					// 3. 临时注入环境变量
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Text(c, tr.SwSetEnvSection).FontSize(13).Bold()
-						if ui.TextArea(c.Key("sw-set-env"), &a.swSetEnvText).
-							Placeholder(tr.SwSetEnvPlaceholder).Height(110).FillWidth().Changed() {
-							a.swSetEnvError = ""
 						}
-						if a.swSetEnvError != "" {
-							ui.Text(c, a.swSetEnvError).FontSize(12).TextColor(t.Danger)
-						}
-						ui.Text(c, tr.SwSetEnvHint).FontSize(11).TextColor(t.TextMuted)
 					})
 				})
 			})
 
+			ui.Box(c).Height(1).FillWidth().Background(p.cardBorder)
+
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				clearDisabled := strings.TrimSpace(a.swSetArgs) == "" &&
+					strings.TrimSpace(a.swSetEnvText) == "" &&
+					len(a.swSetPresets) == 0 &&
+					strings.TrimSpace(a.swSetPresetName) == "" &&
+					strings.TrimSpace(a.swSetPresetArgs) == ""
 				if ui.Button(c.Key("sw-set-clear"), tr.SwSetClearLaunchConfig).
-					Disabled(strings.TrimSpace(a.swSetArgs) == "" && strings.TrimSpace(a.swSetEnvText) == "").Clicked() {
+					Disabled(clearDisabled).Clicked() {
 					a.swSetArgs = ""
 					a.swSetEnvText = ""
 					a.swSetEnvError = ""
+					a.swSetPresets = nil
+					a.swSetPresetEditID = ""
+					a.swSetPresetName = ""
+					a.swSetPresetArgs = ""
+					a.swSetPresetError = ""
 				}
 				ui.Spacer(c)
 				ui.Row(c).Gap(8).Children(func() {
@@ -1257,6 +1503,59 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func swSetNavItem(c *ui.Context, active bool, key string, ico *ui.SVG, label, badgeText string, dotColor *ui.Color) ui.Element {
+	t := c.Theme()
+	p := paletteOf(t)
+
+	btn := ui.ButtonBase(c.Key(key)).Height(36).FillWidth().Radius(8).
+		Justify(ui.Start).AlignItems(ui.Center).Padding(0, 10).Gap(8).
+		Cursor(ui.CursorPointer).Label(label)
+	switch {
+	case active:
+		btn.Background(p.accentTint)
+		accent := t.Accent
+		btn.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+			barH := float32(14)
+			painter.Fill(ui.Rect{
+				X: r.X + 2,
+				Y: r.Y + (r.H-barH)/2,
+				W: 3,
+				H: barH,
+			}, accent, 1.5)
+		})
+	case btn.Hovered():
+		btn.Background(t.SurfaceHover)
+	}
+
+	btn.Children(func() {
+		fg := t.Text
+		iconColor := t.TextMuted
+		if active {
+			fg = t.Accent
+			iconColor = t.Accent
+		}
+		ui.Icon(c, ico).FontSize(14).TextColor(iconColor).Shrink(0)
+		txt := ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
+		if active {
+			txt.Bold()
+		}
+		if badgeText != "" {
+			bg := p.card
+			badgeFg := t.TextMuted
+			if active {
+				bg = t.Accent.Alpha(0.18)
+				badgeFg = t.Accent
+			}
+			ui.Row(c).Padding(1, 6).Radius(999).Background(bg).Center().Shrink(0).Children(func() {
+				ui.Text(c, badgeText).FontSize(10).TextColor(badgeFg).SingleLine()
+			})
+		} else if dotColor != nil {
+			ui.Box(c).Size(6, 6).Radius(999).Background(*dotColor).Shrink(0)
+		}
+	})
+	return btn
 }
 
 func (a *App) programHelpModalView(c *ui.Context) {

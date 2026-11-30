@@ -46,6 +46,15 @@ const (
 	archiveFilterUnlinked archiveFilterMode = "unlinked"
 )
 
+type swSetTabID string
+
+const (
+	swSetTabPath    swSetTabID = "path"
+	swSetTabArgs    swSetTabID = "args"
+	swSetTabPresets swSetTabID = "presets"
+	swSetTabEnv     swSetTabID = "env"
+)
+
 type exeMeta struct {
 	loading bool
 	desc    string
@@ -188,12 +197,19 @@ type App struct {
 	renameTarget    model.Software
 	renameInput     string
 
-	// 软件设置弹窗（启动参数 / 环境变量 / 系统用户 Path）
+	// 软件设置弹窗（启动参数 / 环境变量 / 快捷启动预设 / 系统用户 Path）
 	swSettingsModalOpen bool
+	swSetTab            swSetTabID
 	swSetTarget         model.Software
 	swSetArgs           string
 	swSetEnvText        string
 	swSetEnvError       string
+	swSetPresets        []model.LaunchPreset
+	swSetPresetEditID   string
+	swSetPresetName     string
+	swSetPresetArgs     string
+	swSetPresetError    string
+	swSetPresetSeq      uint64
 	swSetPathCandidates []string
 	swSetPathChecked    map[string]bool
 	swSetPathInSystem   map[string]bool
@@ -220,6 +236,7 @@ type App struct {
 	helpCancel             context.CancelFunc
 	helpScrollState        ui.ScrollState
 	helpRunner             func(context.Context, string, string, winutil.HelpCommandOptions) winutil.HelpCommandResult
+	launchFunc             func(exePath, fallbackWorkDir string, opts winutil.LaunchOptions) error
 	clipboardWriter        func(string)
 
 	// 批量扫描与统一关联弹窗

@@ -715,11 +715,12 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 						}
 					}
 				}
+				hasPresets := sw.InstallExists && sw.ExecutablePath != "" && len(sw.LaunchPresets) > 0
 				if altLoading {
 					ui.Box(c).Size(30, 30).Center().Children(func() {
 						ui.Spinner(c).Size(14, 14)
 					})
-				} else if len(alternatives) > 0 {
+				} else if len(alternatives) > 0 || hasPresets {
 					altBtn := ui.ButtonBase(c.Key("alt-"+sw.ID)).Size(30, 30).Radius(6).Center().
 						Label(tr.TileLaunchOther).Tooltip(tr.TileLaunchOther)
 					altColor := applyHoverIconStyle(altBtn, t, false, false, nil)
@@ -727,13 +728,10 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 						ui.Icon(c, iconTerminal).FontSize(15).TextColor(altColor)
 					})
 					altsCopy := slices.Clone(alternatives)
+					presetsCopy := slices.Clone(sw.LaunchPresets)
 					swCopy := sw
 					altBtn.PopoverMenuButton(func(m *ui.Menu) {
-						for _, altPath := range altsCopy {
-							if m.Item(filepath.Base(altPath)).Icon(menuIconTerminal).ID(altPath).Chosen() {
-								a.launchSoftware(swCopy, altPath)
-							}
-						}
+						a.populateLaunchOtherMenu(m, swCopy, presetsCopy, altsCopy)
 					}, ui.PopoverMenuButtonOptions{
 						At:   ui.AnchorBottomEnd,
 						Self: ui.AnchorTopEnd,
@@ -913,6 +911,20 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 	if swCopy.Status == model.StatusManaged && swCopy.InstallExists && swCopy.ExecutablePath != "" {
 		if m.Item(tr.Open).Icon(menuIconPlay).Chosen() {
 			a.launchSoftware(swCopy, "")
+		}
+		if len(swCopy.LaunchPresets) > 0 {
+			presetsCopy := slices.Clone(swCopy.LaunchPresets)
+			var cachedAlts []string
+			if alt := a.altCache[strings.ToLower(swCopy.InstallPath)]; alt != nil && !alt.loading {
+				for _, p := range alt.paths {
+					if !winutil.SamePath(p, swCopy.ExecutablePath) {
+						cachedAlts = append(cachedAlts, p)
+					}
+				}
+			}
+			m.Submenu(tr.TileLaunchOther, func(sub *ui.Menu) {
+				a.populateLaunchOtherMenu(sub, swCopy, presetsCopy, cachedAlts)
+			}).Icon(menuIconTerminal)
 		}
 		if m.Item(tr.TileViewHelp).Icon(menuIconHelp).Chosen() {
 			a.openProgramHelpModal(swCopy, "", false)
@@ -1149,12 +1161,45 @@ func (a *App) openChangeExecutableModal(sw model.Software) {
 	a.selectExeOpen = true
 }
 
-func (a *App) launchSoftware(sw model.Software, altExePath string) {
+func (a *App) populateLaunchOtherMenu(m *ui.Menu, sw model.Software, presets []model.LaunchPreset, alternatives []string) {
 	tr := a.tr()
+	for _, preset := range presets {
+		item := m.Item(preset.Name).Icon(menuIconPlay).ID("preset:" + preset.ID)
+		if preset.Args != "" {
+			item.Subtitle(preset.Args).Tooltip(preset.Args)
+		} else {
+			item.Subtitle(tr.SwSetPresetNoArgs)
+		}
+		if item.Chosen() {
+			a.launchSoftwareWithPreset(sw, preset)
+		}
+	}
+	if len(presets) > 0 && len(alternatives) > 0 {
+		m.Separator()
+	}
+	for _, altPath := range alternatives {
+		if m.Item(filepath.Base(altPath)).Icon(menuIconTerminal).ID(altPath).Chosen() {
+			a.launchSoftware(sw, altPath)
+		}
+	}
+}
+
+func (a *App) launchSoftware(sw model.Software, altExePath string) {
 	target := sw.ExecutablePath
+	args := sw.LaunchArgs
 	if altExePath != "" {
 		target = altExePath
+		args = ""
 	}
+	a.launchSoftwareWithArgs(sw, target, args, "")
+}
+
+func (a *App) launchSoftwareWithPreset(sw model.Software, preset model.LaunchPreset) {
+	a.launchSoftwareWithArgs(sw, sw.ExecutablePath, preset.Args, preset.Name)
+}
+
+func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName string) {
+	tr := a.tr()
 	if st, err := os.Stat(sw.InstallPath); err != nil || !st.IsDir() {
 		if sw.ArchiveExists || sw.IsBackupArchive {
 			a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchMissingDir)
@@ -1167,15 +1212,21 @@ func (a *App) launchSoftware(sw model.Software, altExePath string) {
 		a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchNoExe)
 		return
 	}
-	logger.Info("启动软件: %s -> %s (参数=%q, 环境变量=%d项)", sw.Name, target, sw.LaunchArgs, len(sw.LaunchEnv))
+	if presetName != "" {
+		logger.Info("快捷启动软件: %s [%s] -> %s (参数=%q, 环境变量=%d项)", sw.Name, presetName, target, args, len(sw.LaunchEnv))
+	} else {
+		logger.Info("启动软件: %s -> %s (参数=%q, 环境变量=%d项)", sw.Name, target, args, len(sw.LaunchEnv))
+	}
 	opts := winutil.LaunchOptions{
 		InstallDir: sw.InstallPath,
 		Env:        sw.LaunchEnv,
+		Args:       args,
 	}
-	if altExePath == "" {
-		opts.Args = sw.LaunchArgs
+	launchFn := a.launchFunc
+	if launchFn == nil {
+		launchFn = winutil.LaunchExecutableWithOptions
 	}
-	if err := winutil.LaunchExecutableWithOptions(target, sw.InstallPath, opts); err != nil {
+	if err := launchFn(target, sw.InstallPath, opts); err != nil {
 		logger.Error("启动软件失败 (%s): %v", sw.Name, err)
 		a.showInfo(tr.HomeLaunchFailedTitle, err.Error())
 	}
@@ -1244,9 +1295,15 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 		}
 	}
 	a.swSetTarget = sw
+	a.swSetTab = swSetTabPath
 	a.swSetArgs = sw.LaunchArgs
 	a.swSetEnvText = winutil.FormatEnvText(sw.LaunchEnv)
 	a.swSetEnvError = ""
+	a.swSetPresets = slices.Clone(sw.LaunchPresets)
+	a.swSetPresetEditID = ""
+	a.swSetPresetName = ""
+	a.swSetPresetArgs = ""
+	a.swSetPresetError = ""
 	a.swSetPathCandidates = candidates
 	a.swSetPathChecked = checked
 	a.swSetPathInSystem = make(map[string]bool)

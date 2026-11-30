@@ -9,6 +9,13 @@ const (
 	StatusUnknownArchive
 )
 
+// LaunchPreset 表示用户配置的自定义命令行参数快捷启动项，展示在「启动其他程序」菜单中。
+type LaunchPreset struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Args string `json:"args"`
+}
+
 // Software 表示一个绿色软件或未托管目录/归档条目。
 // JSON 字段与旧版 Flutter CarryDock 的 software_list.json 保持完全兼容。
 type Software struct {
@@ -22,6 +29,7 @@ type Software struct {
 	SortOrder      int               `json:"sortOrder"`
 	LaunchArgs     string            `json:"launchArgs,omitempty"`
 	LaunchEnv      map[string]string `json:"launchEnv,omitempty"`
+	LaunchPresets  []LaunchPreset    `json:"launchPresets,omitempty"`
 	PathEntries    []string          `json:"pathEntries,omitempty"`
 
 	// 以下为运行时状态字段，不持久化到 software_list.json。
