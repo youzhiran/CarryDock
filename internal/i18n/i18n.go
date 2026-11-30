@@ -192,13 +192,28 @@ type Strings struct {
 	SwSetClearLaunchConfig     string
 	SwSetViewHelpBtn           string
 	SwSetSavedToast            string
+	SwSetNavGeneral            string
 	SwSetNavPath               string
 	SwSetNavArgs               string
 	SwSetNavPresets            string
 	SwSetNavEnv                string
+	SwSetGeneralOverview       string
+	SwSetInstallPathLabel      string
+	SwSetArchivePathLabel      string
+	SwSetMainExeSection        string
+	SwSetMainExeApplyBtn       string
+	SwSetMainExeUpdatedToast   string
+	SwSetRenameApplyBtn        string
+	SwSetDangerSection         string
+	SwSetDangerDesc            string
+	SwSetArgsTargetExe         string
+	SwSetArgsMainTag           string
+	SwSetArgsAltSummary        string
 	SwSetArgsPreviewLabel      string
 	SwSetPresetsSection        string
 	SwSetPresetsDesc           string
+	SwSetPresetTargetExe       string
+	SwSetPresetFollowMainFmt   string
 	SwSetPresetNameLabel       string
 	SwSetPresetArgsLabel       string
 	SwSetPresetNamePlaceholder string
@@ -651,13 +666,28 @@ var zhStrings = Strings{
 	SwSetClearLaunchConfig:     "清空启动配置",
 	SwSetViewHelpBtn:           "查看帮助 (--help)",
 	SwSetSavedToast:            "软件启动配置已保存。",
+	SwSetNavGeneral:            "常规管理",
 	SwSetNavPath:               "系统用户 Path",
 	SwSetNavArgs:               "启动参数",
 	SwSetNavPresets:            "快捷启动方式",
 	SwSetNavEnv:                "临时环境变量",
+	SwSetGeneralOverview:       "状态与快捷操作",
+	SwSetInstallPathLabel:      "安装目录",
+	SwSetArchivePathLabel:      "归档文件",
+	SwSetMainExeSection:        "主程序设置",
+	SwSetMainExeApplyBtn:       "设为默认主程序",
+	SwSetMainExeUpdatedToast:   "主程序已更新。",
+	SwSetRenameApplyBtn:        "重命名并迁移",
+	SwSetDangerSection:         "移除或删除软件",
+	SwSetDangerDesc:            "从托管列表中移除此软件，可在确认弹窗中选择是否同步删除安装目录或归档文件。",
+	SwSetArgsTargetExe:         "目标程序",
+	SwSetArgsMainTag:           "主程序",
+	SwSetArgsAltSummary:        "已配置参数的其他程序",
 	SwSetArgsPreviewLabel:      "启动命令预览",
 	SwSetPresetsSection:        "快捷启动方式（启动其他程序菜单）",
 	SwSetPresetsDesc:           "为不同的命令行参数配置快捷启动项，保存后将展示在主页「启动其他程序」菜单中；启动时自动继承临时环境变量。",
+	SwSetPresetTargetExe:       "目标程序",
+	SwSetPresetFollowMainFmt:   "跟随主程序（%s）",
 	SwSetPresetNameLabel:       "快捷启动名称",
 	SwSetPresetArgsLabel:       "命令行启动参数",
 	SwSetPresetNamePlaceholder: "例如：开发模式、无痕模式",
@@ -1101,13 +1131,28 @@ var enStrings = Strings{
 	SwSetClearLaunchConfig:     "Clear Launch Config",
 	SwSetViewHelpBtn:           "View Help (--help)",
 	SwSetSavedToast:            "Launch settings saved.",
+	SwSetNavGeneral:            "General",
 	SwSetNavPath:               "User Path",
 	SwSetNavArgs:               "Launch Args",
 	SwSetNavPresets:            "Quick Launch",
 	SwSetNavEnv:                "Environment",
+	SwSetGeneralOverview:       "Overview & Actions",
+	SwSetInstallPathLabel:      "Install Directory",
+	SwSetArchivePathLabel:      "Archive File",
+	SwSetMainExeSection:        "Main Executable",
+	SwSetMainExeApplyBtn:       "Set as Main",
+	SwSetMainExeUpdatedToast:   "Main executable updated.",
+	SwSetRenameApplyBtn:        "Rename & Migrate",
+	SwSetDangerSection:         "Remove or Delete",
+	SwSetDangerDesc:            "Remove from managed list; you can choose whether to delete files in the confirmation dialog.",
+	SwSetArgsTargetExe:         "Target Executable",
+	SwSetArgsMainTag:           "Main",
+	SwSetArgsAltSummary:        "Configured Arguments for Other Executables",
 	SwSetArgsPreviewLabel:      "Command Preview",
 	SwSetPresetsSection:        "Quick Launch Presets (Launch Other Menu)",
 	SwSetPresetsDesc:           "Add named argument presets to appear in the 'Launch Other Program' menu. Temporary environment variables are inherited.",
+	SwSetPresetTargetExe:       "Target Executable",
+	SwSetPresetFollowMainFmt:   "Follow Main (%s)",
 	SwSetPresetNameLabel:       "Preset Name",
 	SwSetPresetArgsLabel:       "Command Arguments",
 	SwSetPresetNamePlaceholder: "e.g. Dev Mode, Incognito",

@@ -49,6 +49,7 @@ const (
 type swSetTabID string
 
 const (
+	swSetTabGeneral swSetTabID = "general"
 	swSetTabPath    swSetTabID = "path"
 	swSetTabArgs    swSetTabID = "args"
 	swSetTabPresets swSetTabID = "presets"
@@ -197,17 +198,25 @@ type App struct {
 	renameTarget    model.Software
 	renameInput     string
 
-	// 软件设置弹窗（启动参数 / 环境变量 / 快捷启动预设 / 系统用户 Path）
+	// 软件设置弹窗（常规管理 / 系统用户 Path / 启动参数 / 快捷启动预设 / 环境变量）
 	swSettingsModalOpen bool
 	swSetTab            swSetTabID
 	swSetTarget         model.Software
+	swSetExecChoices    []string
+	swSetMainExeChoice  string
+	swSetRenameInput    string
+	swSetRenameError    string
+	swSetRenameBusy     bool
 	swSetArgs           string
+	swSetArgsExe        string
+	swSetAltArgs        map[string]string
 	swSetEnvText        string
 	swSetEnvError       string
 	swSetPresets        []model.LaunchPreset
 	swSetPresetEditID   string
 	swSetPresetName     string
 	swSetPresetArgs     string
+	swSetPresetExe      string
 	swSetPresetError    string
 	swSetPresetSeq      uint64
 	swSetPathCandidates []string

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"carrydock/internal/i18n"
@@ -1058,7 +1059,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 	tab := a.swSetTab
 	if tab == "" {
-		tab = swSetTabPath
+		tab = swSetTabGeneral
 	}
 
 	monoFont := "Cascadia Mono, Consolas, JetBrains Mono, monospace"
@@ -1074,11 +1075,19 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			return false
 		}
 		a.swSetPresetError = ""
+		targetExe := software.NormalizeRelativeExecutablePath(target.InstallPath, a.swSetPresetExe)
+		if targetExe != "" && target.ExecutablePath != "" {
+			resolved := software.ResolveSoftwareExecutablePath(target, targetExe)
+			if winutil.SamePath(resolved, target.ExecutablePath) {
+				targetExe = ""
+			}
+		}
 		if a.swSetPresetEditID != "" {
 			for i := range a.swSetPresets {
 				if a.swSetPresets[i].ID == a.swSetPresetEditID {
 					a.swSetPresets[i].Name = name
 					a.swSetPresets[i].Args = args
+					a.swSetPresets[i].ExecutablePath = targetExe
 					break
 				}
 			}
@@ -1086,13 +1095,15 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 		} else {
 			a.swSetPresetSeq++
 			a.swSetPresets = append(a.swSetPresets, model.LaunchPreset{
-				ID:   fmt.Sprintf("draft-%d", a.swSetPresetSeq),
-				Name: name,
-				Args: args,
+				ID:             fmt.Sprintf("draft-%d", a.swSetPresetSeq),
+				Name:           name,
+				Args:           args,
+				ExecutablePath: targetExe,
 			})
 		}
 		a.swSetPresetName = ""
 		a.swSetPresetArgs = ""
+		a.swSetPresetExe = ""
 		return true
 	}
 
@@ -1111,10 +1122,11 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 		}
 		a.swSetEnvError = ""
 		args := strings.TrimSpace(a.swSetArgs)
+		altArgs := cloneAltLaunchArgs(a.swSetAltArgs)
 		presets := slices.Clone(a.swSetPresets)
 		a.swSettingsModalOpen = false
 		go func() {
-			if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap, presets); updateErr != nil {
+			if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap, altArgs, presets); updateErr != nil {
 				a.update(func() {
 					a.showInfo(a.tr().Error, updateErr.Error())
 				})
@@ -1122,6 +1134,79 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			}
 			a.update(func() {
 				a.toast(a.tr().Success, a.tr().SwSetSavedToast)
+				a.reloadHome()
+			})
+		}()
+	}
+
+	applyMainExecutable := func(newExe string) {
+		if newExe == "" || winutil.SamePath(newExe, target.ExecutablePath) {
+			return
+		}
+		go func() {
+			if err := a.softwareSvc.UpdateSoftwareExecutable(target.ID, newExe); err != nil {
+				a.update(func() {
+					a.showInfo(a.tr().Error, err.Error())
+				})
+				return
+			}
+			a.update(func() {
+				a.swSetTarget.ExecutablePath = newExe
+				a.swSetMainExeChoice = newExe
+				a.swSetExecChoices = a.collectSoftwareExecutables(a.swSetTarget)
+				a.clearSoftwareCaches()
+				a.toast(a.tr().Success, a.tr().SwSetMainExeUpdatedToast)
+				a.reloadHome()
+			})
+		}()
+	}
+
+	applyFolderRename := func() {
+		newName := strings.TrimSpace(a.swSetRenameInput)
+		if newName == "" || !target.InstallExists || newName == filepath.Base(target.InstallPath) || a.swSetRenameBusy {
+			return
+		}
+		a.swSetRenameError = ""
+		a.swSetRenameBusy = true
+		go func() {
+			err := a.softwareSvc.RenameSoftwareFolder(target, newName)
+			if err != nil {
+				a.update(func() {
+					a.swSetRenameBusy = false
+					a.swSetRenameError = err.Error()
+				})
+				return
+			}
+			updatedList, _ := a.softwareSvc.LoadManagedSoftware()
+			var updated *model.Software
+			for i := range updatedList {
+				if updatedList[i].ID == target.ID {
+					swCopy := updatedList[i]
+					updated = &swCopy
+					break
+				}
+			}
+			a.update(func() {
+				a.swSetRenameBusy = false
+				if updated != nil {
+					updated.InstallExists = true
+					a.swSetTarget = *updated
+					a.swSetExecChoices = a.collectSoftwareExecutables(*updated)
+					a.swSetMainExeChoice = updated.ExecutablePath
+					a.swSetRenameInput = filepath.Base(updated.InstallPath)
+					cands, defs := a.softwareSvc.SuggestPathCandidates(*updated)
+					checked := make(map[string]bool, len(cands))
+					for _, d := range defs {
+						if norm := winutil.NormalizePathEntry(d); norm != "" {
+							checked[strings.ToLower(norm)] = true
+						}
+					}
+					a.swSetPathCandidates = cands
+					a.swSetPathChecked = checked
+					a.refreshSoftwareUserPathPresence()
+				}
+				a.clearSoftwareCaches()
+				a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
 				a.reloadHome()
 			})
 		}()
@@ -1156,11 +1241,15 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 			ui.Box(c).Height(1).FillWidth().Background(p.cardBorder)
 
-			// 主体双栏：左侧导航 + 右侧可滚动配置面板
-			ui.Row(c).Height(370).Gap(14).Children(func() {
-				// 左侧导航栏
-				ui.Column(c).Width(164).Shrink(0).Padding(6).Radius(10).
+			// 主体双栏：显式顶对齐（AlignItems(ui.Start)）确保左侧导航吸顶展示
+			ui.Row(c).Height(380).Gap(14).AlignItems(ui.Start).Children(func() {
+				// 左侧吸顶导航栏
+				ui.Column(c).Width(168).Height(380).Shrink(0).Padding(6).Radius(10).
 					Background(p.subtleBg).Border(1, p.cardBorder).Gap(4).Children(func() {
+					if swSetNavItem(c, tab == swSetTabGeneral, "sw-nav-general", iconAppDefault, tr.SwSetNavGeneral, "", nil).Clicked() {
+						a.swSetTab = swSetTabGeneral
+					}
+
 					var pathDot *ui.Color
 					if len(target.PathEntries) > 0 && !a.swSetPathLoading {
 						if inSystemCount == len(target.PathEntries) {
@@ -1176,7 +1265,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 					}
 
 					var argsDot *ui.Color
-					if strings.TrimSpace(a.swSetArgs) != "" {
+					if strings.TrimSpace(a.swSetArgs) != "" || len(a.swSetAltArgs) > 0 {
 						col := t.Accent
 						argsDot = &col
 					}
@@ -1208,12 +1297,156 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 					if swSetNavItem(c, tab == swSetTabEnv, "sw-nav-env", iconCode, tr.SwSetNavEnv, "", envDot).Clicked() {
 						a.swSetTab = swSetTabEnv
 					}
+
+					ui.Spacer(c)
 				})
 
 				// 右侧内容区（右侧预留滚动条间距，避免遮挡卡片或按钮）
-				ui.Scroll(c.Key("sw-set-scroll")).Grow(1).MinWidth(0).Height(370).Children(func() {
+				ui.Scroll(c.Key("sw-set-scroll")).Grow(1).MinWidth(0).Height(380).Children(func() {
 					ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(12).Children(func() {
 						switch tab {
+						case swSetTabGeneral:
+							// 1. 状态与快捷操作卡片
+							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+								Border(1, p.cardBorder).Gap(10).FillWidth().Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+									ui.Icon(c, iconAppDefault).FontSize(15).TextColor(t.Accent)
+									ui.Text(c, tr.SwSetGeneralOverview).FontSize(13).Bold()
+									ui.Spacer(c)
+									if ver := formatVersionBadge(a.versionFor(target)); ver != "" {
+										versionPillBadge(c, ver, i18n.Fmt(tr.HomeVersionTooltipFmt, a.versionFor(target)))
+									}
+									if target.ArchiveExists {
+										pillBadge(c, tr.TileArchiveExists, p.successTint, t.Success)
+									} else {
+										pillBadge(c, tr.TileArchiveNotExists, p.dangerTint, t.Danger)
+									}
+									if target.IsBackupArchive {
+										pillBadge(c, tr.TileBackupDetected, p.accentTint, t.Accent)
+									}
+								})
+
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									if !target.InstallExists && (target.ArchiveExists || target.IsBackupArchive) {
+										if ui.PrimaryButton(c.Key("sw-gen-rehost"), tr.HomeRehost).Clicked() {
+											a.swSettingsModalOpen = false
+											a.startRehostSoftware(target)
+										}
+									} else {
+										if ui.PrimaryButton(c.Key("sw-gen-open"), tr.Open).
+											Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
+											a.launchSoftware(target, "")
+										}
+									}
+									if ui.Button(c.Key("sw-gen-backup"), tr.TileCreateBackup).
+										Disabled(!target.InstallExists).Clicked() {
+										a.swSettingsModalOpen = false
+										a.runCreateBackupForSoftware(target)
+									}
+									if ui.Button(c.Key("sw-gen-startmenu"), tr.TileAddToStartMenu).
+										Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
+										a.runAddToStartMenu(target)
+									}
+								})
+
+								if target.InstallPath != "" {
+									ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+											ui.Text(c, tr.SwSetInstallPathLabel).FontSize(11).TextColor(t.TextMuted)
+											ui.Text(c, target.InstallPath).Font(monoFont).FontSize(11).
+												SingleLine().TruncateMiddle().Selectable()
+										})
+										if ui.Button(c.Key("sw-gen-open-dir"), tr.TileOpenFolder).Clicked() {
+											a.openSoftwareInstallDir(target)
+										}
+									})
+								}
+								if target.ArchivePath != "" {
+									ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+											ui.Text(c, tr.SwSetArchivePathLabel).FontSize(11).TextColor(t.TextMuted)
+											ui.Text(c, target.ArchivePath).Font(monoFont).FontSize(11).
+												SingleLine().TruncateMiddle().Selectable()
+										})
+										if ui.Button(c.Key("sw-gen-open-arch"), tr.TileOpenArchiveFolder).Clicked() {
+											a.openSoftwareArchiveDir(target)
+										}
+									})
+								}
+							})
+
+							// 2. 主程序设置卡片
+							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+									ui.Icon(c, iconTerminal).FontSize(15).TextColor(t.Accent)
+									ui.Text(c, tr.SwSetMainExeSection).FontSize(13).Bold()
+								})
+								if len(a.swSetExecChoices) > 1 {
+									labels, labelToPath, selectedLabel := buildHelpExecChoices(a.swSetExecChoices, target.InstallPath, a.swSetMainExeChoice)
+									ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+										if ui.Select(c.Key("sw-main-exe-sel"), &selectedLabel, labels).Grow(1).Changed() {
+											if next, ok := labelToPath[selectedLabel]; ok {
+												a.swSetMainExeChoice = next
+											}
+										}
+										if ui.Button(c.Key("sw-main-exe-apply"), tr.SwSetMainExeApplyBtn).
+											Disabled(a.swSetMainExeChoice == "" || winutil.SamePath(a.swSetMainExeChoice, target.ExecutablePath)).Clicked() {
+											applyMainExecutable(a.swSetMainExeChoice)
+										}
+									})
+								} else {
+									exeText := target.ExecutablePath
+									if exeText == "" {
+										exeText = tr.TileNoExecutable
+									}
+									ui.Text(c, exeText).Font(monoFont).FontSize(11).
+										TextColor(t.TextMuted).SingleLine().TruncateMiddle().Selectable()
+								}
+							})
+
+							// 3. 修改软件文件夹卡片
+							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
+								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+									ui.Icon(c, iconEdit).FontSize(15).TextColor(t.Accent)
+									ui.Text(c, tr.TileChangeFolderTitle).FontSize(13).Bold()
+								})
+								renameTrimmed := strings.TrimSpace(a.swSetRenameInput)
+								renameDisabled := !target.InstallExists || a.swSetRenameBusy || renameTrimmed == "" || renameTrimmed == filepath.Base(target.InstallPath)
+								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+									in := ui.TextInput(c.Key("sw-rename-input"), &a.swSetRenameInput).
+										Placeholder(tr.TileNewFolderPlaceholder).
+										Disabled(!target.InstallExists || a.swSetRenameBusy).Grow(1)
+									if in.Changed() {
+										a.swSetRenameError = ""
+									}
+									if in.Submitted() && !renameDisabled {
+										applyFolderRename()
+									}
+									if ui.Button(c.Key("sw-rename-apply"), tr.SwSetRenameApplyBtn).
+										Disabled(renameDisabled).Clicked() {
+										applyFolderRename()
+									}
+								})
+								if a.swSetRenameError != "" {
+									ui.Text(c, a.swSetRenameError).FontSize(12).TextColor(t.Danger)
+								}
+							})
+
+							// 4. 移除或删除危险操作区
+							ui.Row(c).Padding(12).Radius(10).Background(p.dangerTint).
+								Border(1, t.Danger.Alpha(0.28)).Gap(10).AlignItems(ui.Center).FillWidth().Children(func() {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									ui.Text(c, tr.SwSetDangerSection).FontSize(13).Bold().TextColor(t.Danger)
+									ui.Text(c, tr.SwSetDangerDesc).FontSize(11).TextColor(t.TextMuted).FillWidth()
+								})
+								if ui.Button(c.Key("sw-set-delete"), tr.Delete).TextColor(t.Danger).Clicked() {
+									a.swSettingsModalOpen = false
+									a.openDeleteSoftwareModal(target)
+								}
+							})
+
 						case swSetTabPath:
 							ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 								ui.Icon(c, iconPathEnv).FontSize(15).TextColor(t.Accent)
@@ -1338,16 +1571,78 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 								ui.Text(c, tr.SwSetArgsSection).FontSize(14).Bold()
 							})
 							ui.Text(c, tr.SwSetArgsHint).FontSize(12).TextColor(t.TextMuted).FillWidth()
-							ui.TextInput(c.Key("sw-set-args"), &a.swSetArgs).
-								Placeholder(tr.SwSetArgsPlaceholder).FillWidth()
 
-							preview := winutil.FormatHelpCommandLine(target.ExecutablePath, a.swSetArgs)
+							if len(a.swSetExecChoices) > 1 {
+								labels, labelToKey, selectedLabel := buildArgsExecOptions(a.swSetExecChoices, target, a.swSetArgsExe, tr)
+								ui.Column(c).Gap(4).FillWidth().Children(func() {
+									ui.Text(c, tr.SwSetArgsTargetExe).FontSize(12).Bold()
+									if ui.Select(c.Key("sw-args-exe-sel"), &selectedLabel, labels).FillWidth().Changed() {
+										if nextKey, ok := labelToKey[selectedLabel]; ok {
+											a.swSetArgsExe = nextKey
+										}
+									}
+								})
+							}
+
+							var preview string
+							if a.swSetArgsExe == "" {
+								ui.TextInput(c.Key("sw-set-args-main"), &a.swSetArgs).
+									Placeholder(tr.SwSetArgsPlaceholder).FillWidth()
+								preview = winutil.FormatHelpCommandLine(target.ExecutablePath, a.swSetArgs)
+							} else {
+								altVal := a.swSetAltArgs[a.swSetArgsExe]
+								if ui.TextInput(c.Key("sw-set-args-alt-"+a.swSetArgsExe), &altVal).
+									Placeholder(tr.SwSetArgsPlaceholder).FillWidth().Changed() {
+									if strings.TrimSpace(altVal) == "" {
+										delete(a.swSetAltArgs, a.swSetArgsExe)
+									} else {
+										if a.swSetAltArgs == nil {
+											a.swSetAltArgs = make(map[string]string)
+										}
+										a.swSetAltArgs[a.swSetArgsExe] = altVal
+									}
+								}
+								resolvedExe := software.ResolveSoftwareExecutablePath(target, a.swSetArgsExe)
+								preview = winutil.FormatHelpCommandLine(resolvedExe, altVal)
+							}
+
 							if preview != "" {
 								ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
 									Border(1, p.cardBorder).Gap(6).FillWidth().Children(func() {
 									ui.Text(c, tr.SwSetArgsPreviewLabel).FontSize(11).TextColor(t.TextMuted)
 									ui.Text(c, preview).Font(monoFont).FontSize(12).Selectable().FillWidth()
 								})
+							}
+
+							if len(a.swSetAltArgs) > 0 {
+								altKeys := make([]string, 0, len(a.swSetAltArgs))
+								for k, v := range a.swSetAltArgs {
+									if strings.TrimSpace(v) != "" {
+										altKeys = append(altKeys, k)
+									}
+								}
+								sort.Strings(altKeys)
+								if len(altKeys) > 0 {
+									ui.Column(c).Gap(6).FillWidth().Children(func() {
+										ui.Text(c, tr.SwSetArgsAltSummary).FontSize(12).Bold()
+										for _, k := range altKeys {
+											val := a.swSetAltArgs[k]
+											ui.Row(c.Key("sw-alt-arg-row-"+k)).Padding(8, 10).Radius(8).
+												Background(p.subtleBg).Border(1, p.cardBorder).Gap(8).AlignItems(ui.Center).Children(func() {
+												ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+													ui.Text(c, k).FontSize(12).Bold().SingleLine()
+													ui.Text(c, val).Font(monoFont).FontSize(11).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+												})
+												if iconButton(c, "sw-alt-arg-edit-"+k, iconEdit, tr.SwSetPresetEdit, false, false, nil).Clicked() {
+													a.swSetArgsExe = k
+												}
+												if iconButton(c, "sw-alt-arg-del-"+k, iconX, tr.Delete, false, true, nil).Clicked() {
+													delete(a.swSetAltArgs, k)
+												}
+											})
+										}
+									})
+								}
 							}
 
 						case swSetTabPresets:
@@ -1360,7 +1655,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 							})
 							ui.Text(c, tr.SwSetPresetsDesc).FontSize(12).TextColor(t.TextMuted).FillWidth()
 
-							// 纵向双行表单卡片：名称与参数各自占满整行宽度，避免窄输入框截断占位提示
+							// 纵向全宽表单卡片：支持指定目标可执行文件
 							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
 								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
 								ui.Column(c).Gap(4).FillWidth().Children(func() {
@@ -1370,6 +1665,17 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 										a.swSetPresetError = ""
 									}
 								})
+								if len(a.swSetExecChoices) > 1 {
+									labels, labelToKey, selectedLabel := buildPresetExecOptions(a.swSetExecChoices, target, a.swSetPresetExe, tr)
+									ui.Column(c).Gap(4).FillWidth().Children(func() {
+										ui.Text(c, tr.SwSetPresetTargetExe).FontSize(12).Bold()
+										if ui.Select(c.Key("sw-preset-exe-sel"), &selectedLabel, labels).FillWidth().Changed() {
+											if nextKey, ok := labelToKey[selectedLabel]; ok {
+												a.swSetPresetExe = nextKey
+											}
+										}
+									})
+								}
 								ui.Column(c).Gap(4).FillWidth().Children(func() {
 									ui.Text(c, tr.SwSetPresetArgsLabel).FontSize(12).Bold()
 									argsIn := ui.TextInput(c.Key("sw-preset-args"), &a.swSetPresetArgs).
@@ -1391,6 +1697,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											a.swSetPresetEditID = ""
 											a.swSetPresetName = ""
 											a.swSetPresetArgs = ""
+											a.swSetPresetExe = ""
 											a.swSetPresetError = ""
 										}
 									}
@@ -1417,7 +1724,12 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 										ui.Row(c.Key("sw-preset-row-"+preset.ID)).Padding(8, 10).Radius(8).
 											Background(p.card).Border(1, borderCol).Gap(8).AlignItems(ui.Center).Children(func() {
 											ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-												ui.Text(c, preset.Name).FontSize(12).Bold().SingleLine()
+												ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+													ui.Text(c, preset.Name).FontSize(12).Bold().SingleLine()
+													if preset.ExecutablePath != "" {
+														pillBadge(c, filepath.Base(preset.ExecutablePath), p.subtleBg, t.TextMuted)
+													}
+												})
 												if preset.Args != "" {
 													ui.Text(c, preset.Args).Font(monoFont).FontSize(11).
 														TextColor(t.TextMuted).SingleLine().TruncateMiddle()
@@ -1437,6 +1749,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 													a.swSetPresetEditID = preset.ID
 													a.swSetPresetName = preset.Name
 													a.swSetPresetArgs = preset.Args
+													a.swSetPresetExe = preset.ExecutablePath
 													a.swSetPresetError = ""
 												}
 												if iconButton(c, "sw-preset-del-"+preset.ID, iconTrash, tr.Delete, false, true, nil).Clicked() {
@@ -1445,6 +1758,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 														a.swSetPresetEditID = ""
 														a.swSetPresetName = ""
 														a.swSetPresetArgs = ""
+														a.swSetPresetExe = ""
 														a.swSetPresetError = ""
 													}
 												}
@@ -1476,6 +1790,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				clearDisabled := strings.TrimSpace(a.swSetArgs) == "" &&
+					len(a.swSetAltArgs) == 0 &&
 					strings.TrimSpace(a.swSetEnvText) == "" &&
 					len(a.swSetPresets) == 0 &&
 					strings.TrimSpace(a.swSetPresetName) == "" &&
@@ -1483,12 +1798,14 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 				if ui.Button(c.Key("sw-set-clear"), tr.SwSetClearLaunchConfig).
 					Disabled(clearDisabled).Clicked() {
 					a.swSetArgs = ""
+					a.swSetAltArgs = nil
 					a.swSetEnvText = ""
 					a.swSetEnvError = ""
 					a.swSetPresets = nil
 					a.swSetPresetEditID = ""
 					a.swSetPresetName = ""
 					a.swSetPresetArgs = ""
+					a.swSetPresetExe = ""
 					a.swSetPresetError = ""
 				}
 				ui.Spacer(c)
@@ -1503,6 +1820,61 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func buildArgsExecOptions(choices []string, target model.Software, selectedKey string, tr i18n.Strings) ([]string, map[string]string, string) {
+	labels := make([]string, 0, len(choices))
+	labelToKey := make(map[string]string, len(choices))
+	var selectedLabel string
+
+	for _, p := range choices {
+		rel := software.NormalizeRelativeExecutablePath(target.InstallPath, p)
+		isMain := target.ExecutablePath != "" && winutil.SamePath(p, target.ExecutablePath)
+		key := rel
+		lbl := rel
+		if isMain {
+			key = ""
+			lbl = rel + " (" + tr.SwSetArgsMainTag + ")"
+		}
+		if _, exists := labelToKey[lbl]; exists {
+			lbl = p
+		}
+		labels = append(labels, lbl)
+		labelToKey[lbl] = key
+		if key == "" && selectedKey == "" {
+			selectedLabel = lbl
+		} else if key != "" && strings.EqualFold(key, selectedKey) {
+			selectedLabel = lbl
+		}
+	}
+	if selectedLabel == "" && len(labels) > 0 {
+		selectedLabel = labels[0]
+	}
+	return labels, labelToKey, selectedLabel
+}
+
+func buildPresetExecOptions(choices []string, target model.Software, selectedKey string, tr i18n.Strings) ([]string, map[string]string, string) {
+	followLabel := i18n.Fmt(tr.SwSetPresetFollowMainFmt, filepath.Base(target.ExecutablePath))
+	labels := []string{followLabel}
+	labelToKey := map[string]string{followLabel: ""}
+	selectedLabel := followLabel
+
+	for _, p := range choices {
+		if target.ExecutablePath != "" && winutil.SamePath(p, target.ExecutablePath) {
+			continue
+		}
+		rel := software.NormalizeRelativeExecutablePath(target.InstallPath, p)
+		lbl := rel
+		if _, exists := labelToKey[lbl]; exists {
+			lbl = p
+		}
+		labels = append(labels, lbl)
+		labelToKey[lbl] = rel
+		if selectedKey != "" && strings.EqualFold(rel, selectedKey) {
+			selectedLabel = lbl
+		}
+	}
+	return labels, labelToKey, selectedLabel
 }
 
 func swSetNavItem(c *ui.Context, active bool, key string, ico *ui.SVG, label, badgeText string, dotColor *ui.Color) ui.Element {

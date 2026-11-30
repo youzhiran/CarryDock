@@ -887,13 +887,18 @@ func TestDeveloperLaunchConfigAndUserPathLifecycle(t *testing.T) {
 		t.Fatalf("unexpected Git path suggestion: cands=%v def=%v", gitCands, gitDef)
 	}
 
-	// 3. 保存启动参数、环境变量与快捷启动预设（空名称应被忽略，draft- ID 应归一化为 UUID）
+	// 3. 保存启动参数、备选程序参数、环境变量与快捷启动预设（空名称应被忽略，draft- ID 应归一化为 UUID，主程序路径归一为相对/跟随）
+	javacExe := filepath.Join(jdk.InstallPath, "bin", "javac.exe")
 	if err := svc.UpdateSoftwareLaunchConfig(jdk.ID, "-Xmx2g -jar app.jar", map[string]string{
 		"JAVA_HOME": "%INSTALL_DIR%",
+	}, map[string]string{
+		javacExe:           " -verbose ",
+		jdk.ExecutablePath: " --ignored-main ",
+		"bin/empty.exe":    "   ",
 	}, []model.LaunchPreset{
-		{ID: "draft-1", Name: " 调试模式 ", Args: " -Xdebug --port 5005 "},
+		{ID: "draft-1", Name: " 调试模式 ", Args: " -Xdebug --port 5005 ", ExecutablePath: jdk.ExecutablePath},
 		{ID: "draft-2", Name: "   ", Args: "--ignored"},
-		{ID: "", Name: "纯净模式", Args: ""},
+		{ID: "", Name: "编译模式", Args: "--release 21", ExecutablePath: javacExe},
 	}); err != nil {
 		t.Fatalf("UpdateSoftwareLaunchConfig failed: %v", err)
 	}
@@ -936,13 +941,22 @@ func TestDeveloperLaunchConfigAndUserPathLifecycle(t *testing.T) {
 	if jdkReloaded.LaunchArgs != "-Xmx2g -jar app.jar" || jdkReloaded.LaunchEnv["JAVA_HOME"] != "%INSTALL_DIR%" {
 		t.Fatalf("launch config lost after reload: %+v", jdkReloaded)
 	}
+	wantRelJavac := filepath.Join("bin", "javac.exe")
+	if len(jdkReloaded.AltLaunchArgs) != 1 || LookupAltLaunchArgs(jdkReloaded, filepath.Join(jdkReloaded.InstallPath, "bin", "javac.exe")) != "-verbose" {
+		t.Fatalf("unexpected AltLaunchArgs after reload: %+v", jdkReloaded.AltLaunchArgs)
+	}
+	if gotPath := ResolveSoftwareExecutablePath(jdkReloaded, wantRelJavac); !winutil.SamePath(gotPath, filepath.Join(jdkReloaded.InstallPath, "bin", "javac.exe")) {
+		t.Fatalf("ResolveSoftwareExecutablePath mismatch: %q", gotPath)
+	}
 	if len(jdkReloaded.LaunchPresets) != 2 ||
 		jdkReloaded.LaunchPresets[0].Name != "调试模式" ||
 		jdkReloaded.LaunchPresets[0].Args != "-Xdebug --port 5005" ||
+		jdkReloaded.LaunchPresets[0].ExecutablePath != "" ||
 		strings.HasPrefix(jdkReloaded.LaunchPresets[0].ID, "draft-") ||
 		jdkReloaded.LaunchPresets[0].ID == "" ||
-		jdkReloaded.LaunchPresets[1].Name != "纯净模式" ||
-		jdkReloaded.LaunchPresets[1].Args != "" ||
+		jdkReloaded.LaunchPresets[1].Name != "编译模式" ||
+		jdkReloaded.LaunchPresets[1].Args != "--release 21" ||
+		jdkReloaded.LaunchPresets[1].ExecutablePath != wantRelJavac ||
 		jdkReloaded.LaunchPresets[1].ID == "" {
 		t.Fatalf("unexpected LaunchPresets after reload: %+v", jdkReloaded.LaunchPresets)
 	}
@@ -976,8 +990,10 @@ func TestOverridePreservesLaunchConfigAndUpdatesPath(t *testing.T) {
 	}
 	list, _ := svc.LoadManagedSoftware()
 	v1 := list[0]
-	if err := svc.UpdateSoftwareLaunchConfig(v1.ID, "--inspect", map[string]string{"NODE_ENV": "development"}, []model.LaunchPreset{
-		{ID: "p1", Name: "监听模式", Args: "--watch"},
+	if err := svc.UpdateSoftwareLaunchConfig(v1.ID, "--inspect", map[string]string{"NODE_ENV": "development"}, map[string]string{
+		"npm.cmd": "--quiet",
+	}, []model.LaunchPreset{
+		{ID: "p1", Name: "监听模式", Args: "--watch", ExecutablePath: "npm.cmd"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1006,7 +1022,10 @@ func TestOverridePreservesLaunchConfigAndUpdatesPath(t *testing.T) {
 	if v2.LaunchArgs != "--inspect" || v2.LaunchEnv["NODE_ENV"] != "development" {
 		t.Fatalf("expected launch config preserved on override, got %+v", v2)
 	}
-	if len(v2.LaunchPresets) != 1 || v2.LaunchPresets[0].Name != "监听模式" || v2.LaunchPresets[0].Args != "--watch" {
+	if v2.AltLaunchArgs["npm.cmd"] != "--quiet" {
+		t.Fatalf("expected AltLaunchArgs preserved on override, got %+v", v2.AltLaunchArgs)
+	}
+	if len(v2.LaunchPresets) != 1 || v2.LaunchPresets[0].Name != "监听模式" || v2.LaunchPresets[0].Args != "--watch" || v2.LaunchPresets[0].ExecutablePath != "npm.cmd" {
 		t.Fatalf("expected LaunchPresets preserved on override, got %+v", v2.LaunchPresets)
 	}
 	if len(v2.PathEntries) != 1 || !winutil.SamePath(v2.PathEntries[0], wantV2Dir) {

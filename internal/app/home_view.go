@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -673,9 +674,9 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 						pillBadgeWithTip(c, tr.TilePathBadge, p.successTint, t.Success,
 							i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
 					}
-					if strings.TrimSpace(sw.LaunchArgs) != "" {
-						pillBadgeWithTip(c, tr.TileArgsBadge, p.accentTint, t.Accent,
-							i18n.Fmt(tr.TileLaunchConfigTipFmt, sw.LaunchArgs))
+					if strings.TrimSpace(sw.LaunchArgs) != "" || len(sw.AltLaunchArgs) > 0 {
+						tip := formatLaunchArgsBadgeTip(sw, tr)
+						pillBadgeWithTip(c, tr.TileArgsBadge, p.accentTint, t.Accent, tip)
 					}
 					if len(sw.LaunchEnv) > 0 {
 						pillBadgeWithTip(c, tr.TileEnvBadge, p.accentTint, t.Accent,
@@ -1165,10 +1166,20 @@ func (a *App) populateLaunchOtherMenu(m *ui.Menu, sw model.Software, presets []m
 	tr := a.tr()
 	for _, preset := range presets {
 		item := m.Item(preset.Name).Icon(menuIconPlay).ID("preset:" + preset.ID)
-		if preset.Args != "" {
-			item.Subtitle(preset.Args).Tooltip(preset.Args)
+		var sub string
+		if preset.ExecutablePath != "" {
+			sub = filepath.Base(preset.ExecutablePath)
+			if preset.Args != "" {
+				sub += " " + preset.Args
+			}
+		} else if preset.Args != "" {
+			sub = preset.Args
 		} else {
-			item.Subtitle(tr.SwSetPresetNoArgs)
+			sub = tr.SwSetPresetNoArgs
+		}
+		item.Subtitle(sub)
+		if preset.Args != "" || preset.ExecutablePath != "" {
+			item.Tooltip(sub)
 		}
 		if item.Chosen() {
 			a.launchSoftwareWithPreset(sw, preset)
@@ -1178,7 +1189,11 @@ func (a *App) populateLaunchOtherMenu(m *ui.Menu, sw model.Software, presets []m
 		m.Separator()
 	}
 	for _, altPath := range alternatives {
-		if m.Item(filepath.Base(altPath)).Icon(menuIconTerminal).ID(altPath).Chosen() {
+		item := m.Item(filepath.Base(altPath)).Icon(menuIconTerminal).ID(altPath)
+		if altArgs := software.LookupAltLaunchArgs(sw, altPath); altArgs != "" {
+			item.Subtitle(altArgs).Tooltip(altArgs)
+		}
+		if item.Chosen() {
 			a.launchSoftware(sw, altPath)
 		}
 	}
@@ -1189,13 +1204,14 @@ func (a *App) launchSoftware(sw model.Software, altExePath string) {
 	args := sw.LaunchArgs
 	if altExePath != "" {
 		target = altExePath
-		args = ""
+		args = software.LookupAltLaunchArgs(sw, altExePath)
 	}
 	a.launchSoftwareWithArgs(sw, target, args, "")
 }
 
 func (a *App) launchSoftwareWithPreset(sw model.Software, preset model.LaunchPreset) {
-	a.launchSoftwareWithArgs(sw, sw.ExecutablePath, preset.Args, preset.Name)
+	targetExe := software.ResolveSoftwareExecutablePath(sw, preset.ExecutablePath)
+	a.launchSoftwareWithArgs(sw, targetExe, preset.Args, preset.Name)
 }
 
 func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName string) {
@@ -1295,14 +1311,26 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 		}
 	}
 	a.swSetTarget = sw
-	a.swSetTab = swSetTabPath
+	a.swSetTab = swSetTabGeneral
+	a.swSetExecChoices = a.collectSoftwareExecutables(sw)
+	a.swSetMainExeChoice = sw.ExecutablePath
+	if sw.InstallPath != "" {
+		a.swSetRenameInput = filepath.Base(sw.InstallPath)
+	} else {
+		a.swSetRenameInput = ""
+	}
+	a.swSetRenameError = ""
+	a.swSetRenameBusy = false
 	a.swSetArgs = sw.LaunchArgs
+	a.swSetArgsExe = ""
+	a.swSetAltArgs = cloneAltLaunchArgs(sw.AltLaunchArgs)
 	a.swSetEnvText = winutil.FormatEnvText(sw.LaunchEnv)
 	a.swSetEnvError = ""
 	a.swSetPresets = slices.Clone(sw.LaunchPresets)
 	a.swSetPresetEditID = ""
 	a.swSetPresetName = ""
 	a.swSetPresetArgs = ""
+	a.swSetPresetExe = ""
 	a.swSetPresetError = ""
 	a.swSetPathCandidates = candidates
 	a.swSetPathChecked = checked
@@ -1310,6 +1338,58 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetPathBusy = false
 	a.swSettingsModalOpen = true
 	a.refreshSoftwareUserPathPresence()
+}
+
+func (a *App) collectSoftwareExecutables(sw model.Software) []string {
+	var choices []string
+	if sw.InstallExists && sw.InstallPath != "" {
+		choices = a.softwareSvc.FindExecutablesInDirectory(sw.InstallPath)
+	}
+	if sw.ExecutablePath != "" {
+		hasMain := false
+		for i, p := range choices {
+			if winutil.SamePath(p, sw.ExecutablePath) {
+				if i > 0 {
+					choices = append([]string{p}, append(choices[:i], choices[i+1:]...)...)
+				}
+				hasMain = true
+				break
+			}
+		}
+		if !hasMain {
+			choices = append([]string{sw.ExecutablePath}, choices...)
+		}
+	}
+	return choices
+}
+
+func cloneAltLaunchArgs(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func formatLaunchArgsBadgeTip(sw model.Software, tr i18n.Strings) string {
+	var lines []string
+	if strings.TrimSpace(sw.LaunchArgs) != "" {
+		lines = append(lines, i18n.Fmt(tr.TileLaunchConfigTipFmt, sw.LaunchArgs))
+	}
+	if len(sw.AltLaunchArgs) > 0 {
+		keys := make([]string, 0, len(sw.AltLaunchArgs))
+		for k := range sw.AltLaunchArgs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			lines = append(lines, fmt.Sprintf("%s: %s", k, sw.AltLaunchArgs[k]))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (a *App) openProgramHelpModal(sw model.Software, exePath string, returnToSwSettings bool) {

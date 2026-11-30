@@ -1422,9 +1422,10 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 		t.Fatalf("expected ARGS and ENV badges on software row, texts: %q", tt.Texts())
 	}
 
-	// 3. 再次打开设置弹窗，一键注册到用户 Path
+	// 3. 再次打开设置弹窗，切换到「系统用户 Path」标签页并一键注册到用户 Path
 	a.openSoftwareSettingsModal(a.managed[0])
 	tt.Frame()
+	clickLabel(t, tt, "系统用户 Path")
 	clickLabel(t, tt, "一键注册到用户 Path")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1739,23 +1740,55 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 		t.Fatalf("did not expect Launch Other Program button when single exe has no presets")
 	}
 
-	// 1. 打开软件设置：验证左侧导航切换、输入框全宽纵向布局、空名称校验、添加两个预设、编辑与调整顺序并保存
+	// 1. 打开软件设置：验证左侧 5 项导航吸顶排列、常规管理整合功能、多程序启动参数、快捷启动预设与保存
 	a.openSoftwareSettingsModal(a.managed[0])
 	a.swSetArgs = "--default-arg"
 	a.swSetEnvText = "CLI_MODE=test"
 	tt.Frame()
 
-	for _, navLabel := range []string{"系统用户 Path", "启动参数", "快捷启动方式", "临时环境变量"} {
+	for _, navLabel := range []string{"常规管理", "系统用户 Path", "启动参数", "快捷启动方式", "临时环境变量"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, navLabel); !ok {
 			t.Fatalf("expected left nav tab %q in software settings modal", navLabel)
 		}
 	}
+	genNav, _ := tt.AccessByRole(ui.RoleButton, "常规管理")
+	envNav, _ := tt.AccessByRole(ui.RoleButton, "临时环境变量")
+	if genNav.Bounds.Y > 250 || envNav.Bounds.Y <= genNav.Bounds.Y {
+		t.Fatalf("expected top-aligned left nav items, gen=%+v env=%+v", genNav.Bounds, envNav.Bounds)
+	}
+	for _, wantGen := range []string{"状态与快捷操作", "打开", "创建备份", "添加到开始菜单", "打开软件文件夹", "主程序设置", "修改软件文件夹", "移除或删除软件"} {
+		if !tt.HasText(wantGen) {
+			t.Fatalf("expected General tab item %q, texts: %q", wantGen, tt.Texts())
+		}
+	}
 
+	// 切换到「启动参数」标签页，为备选程序 alt.exe 配置命令行启动参数 --alt-flag
 	clickLabel(t, tt, "启动参数")
 	if a.swSetTab != swSetTabArgs || !tt.HasText("启动命令预览") {
 		t.Fatalf("expected switch to args tab with preview, tab=%v texts=%q", a.swSetTab, tt.Texts())
 	}
+	argsExeSel, ok := tt.AccessByRole(ui.RolePopUpButton, "cli.exe (主程序)")
+	if !ok {
+		t.Fatalf("expected Target Executable select in Launch Args tab, access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(argsExeSel.Bounds.X+argsExeSel.Bounds.W/2, argsExeSel.Bounds.Y+argsExeSel.Bounds.H/2)
+	tt.Frame()
+	altOpt, ok := tt.AccessByRole(ui.RoleOption, "alt.exe")
+	if !ok {
+		t.Fatalf("expected alt.exe option in Launch Args target select")
+	}
+	tt.ClickAt(altOpt.Bounds.X+altOpt.Bounds.W/2, altOpt.Bounds.Y+altOpt.Bounds.H/2)
+	tt.Frame()
+	if a.swSetArgsExe != "alt.exe" {
+		t.Fatalf("expected swSetArgsExe=alt.exe, got %q", a.swSetArgsExe)
+	}
+	a.swSetAltArgs = map[string]string{"alt.exe": "--alt-flag"}
+	tt.Frame()
+	if !tt.HasText("alt.exe --alt-flag") {
+		t.Fatalf("expected preview for alt.exe --alt-flag, texts: %q", tt.Texts())
+	}
 
+	// 切换到「快捷启动方式」标签页
 	clickLabel(t, tt, "快捷启动方式")
 	if a.swSetTab != swSetTabPresets {
 		t.Fatalf("expected switch to presets tab, got %v", a.swSetTab)
@@ -1784,7 +1817,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 		t.Fatalf("expected preset name validation error, err=%q texts=%q", a.swSetPresetError, tt.Texts())
 	}
 
-	// 添加第一个预设「开发模式」
+	// 添加第一个预设「开发模式」（跟随主程序）
 	a.swSetPresetName = "开发模式"
 	a.swSetPresetArgs = "--port 8080 --dev"
 	tt.Frame()
@@ -1802,7 +1835,9 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 		t.Fatalf("expected 2 presets after add, got %d", len(a.swSetPresets))
 	}
 
-	// 点击第二个预设的上移按钮，将其移至首位
+	// 向下滚动后点击第二个预设的上移按钮，将其移至首位
+	tt.Scroll(510, 380, 0, 200)
+	tt.Frame()
 	secondID := a.swSetPresets[1].ID
 	allBtns := tt.AccessAll()
 	var upBtns []ui.AccessInfo
@@ -1834,30 +1869,53 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 		t.Fatalf("expected updated preset name 安全模式, got %+v", a.swSetPresets)
 	}
 
+	// 滚回顶部表单，添加第三个预设「调试工具」，指定目标程序为 alt.exe
+	tt.Scroll(510, 380, 0, -200)
+	tt.Frame()
+	presetExeSel, ok := tt.AccessByRole(ui.RolePopUpButton, "跟随主程序（cli.exe）")
+	if !ok {
+		t.Fatalf("expected Target Executable select in Presets tab")
+	}
+	tt.ClickAt(presetExeSel.Bounds.X+presetExeSel.Bounds.W/2, presetExeSel.Bounds.Y+presetExeSel.Bounds.H/2)
+	tt.Frame()
+	presetAltOpt, ok := tt.AccessByRole(ui.RoleOption, "alt.exe")
+	if !ok {
+		t.Fatalf("expected alt.exe option in Preset target select")
+	}
+	tt.ClickAt(presetAltOpt.Bounds.X+presetAltOpt.Bounds.W/2, presetAltOpt.Bounds.Y+presetAltOpt.Bounds.H/2)
+	tt.Frame()
+	a.swSetPresetName = "调试工具"
+	a.swSetPresetArgs = "--preset-alt"
+	tt.Frame()
+	clickLabel(t, tt, "添加到菜单")
+	if len(a.swSetPresets) != 3 || a.swSetPresets[2].ExecutablePath != "alt.exe" {
+		t.Fatalf("expected 3rd preset targeting alt.exe, got %+v", a.swSetPresets)
+	}
+
 	// 保存配置并同步内存列表
 	clickLabel(t, tt, "保存")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		cur, _ := swSvc.LoadManagedSoftware()
-		if len(cur) == 1 && len(cur[0].LaunchPresets) == 2 {
+		if len(cur) == 1 && len(cur[0].LaunchPresets) == 3 {
 			a.managed = cur
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(a.managed[0].LaunchPresets) != 2 {
-		t.Fatalf("expected 2 persisted LaunchPresets, got %+v", a.managed[0].LaunchPresets)
+	if len(a.managed[0].LaunchPresets) != 3 || a.managed[0].AltLaunchArgs["alt.exe"] != "--alt-flag" {
+		t.Fatalf("expected 3 persisted LaunchPresets and altLaunchArgs, got %+v", a.managed[0])
 	}
 	tt.Frame()
 
-	// 2. 单可执行文件下因存在预设，应展示「启动其他程序」按钮；点击应列出预设并触发带预设参数的启动
+	// 2. 单可执行文件下因存在预设，应展示「启动其他程序」按钮；点击应列出预设并触发带预设参数与目标程序的启动
 	launchOtherBtn, ok := tt.Access("启动其他程序")
 	if !ok {
 		t.Fatalf("expected Launch Other Program button when presets exist")
 	}
 	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
 	tt.Frame()
-	if !tt.HasText("安全模式") || !tt.HasText("开发模式") || !tt.HasText("--port 8080 --dev") {
+	if !tt.HasText("安全模式") || !tt.HasText("开发模式") || !tt.HasText("调试工具") || !tt.HasText("--port 8080 --dev") {
 		t.Fatalf("expected presets inside Launch Other Program menu, texts: %q", tt.Texts())
 	}
 	clickLabel(t, tt, "开发模式")
@@ -1870,7 +1928,18 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 		t.Fatalf("unexpected preset launch call: count=%d call=%+v", gotCount, firstLaunch)
 	}
 
-	// 3. 同时存在备选可执行文件 alt.exe 时，菜单中应同时展示预设与备选程序
+	// 点击指定目标程序 alt.exe 的预设「调试工具」
+	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.Frame()
+	clickLabel(t, tt, "调试工具")
+	mu.Lock()
+	altPresetLaunch := launches[1]
+	mu.Unlock()
+	if !winutil.SamePath(altPresetLaunch.exePath, altExe) || altPresetLaunch.opts.Args != "--preset-alt" {
+		t.Fatalf("unexpected alt preset launch call: %+v", altPresetLaunch)
+	}
+
+	// 3. 同时存在备选可执行文件 alt.exe 时，菜单中应同时展示预设与备选程序，且点击 alt.exe 应自动附带已配置的 --alt-flag
 	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe, altExe}}
 	tt.Frame()
 	launchOtherBtn, ok = tt.Access("启动其他程序")
@@ -1884,10 +1953,10 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 	clickLabel(t, tt, "alt.exe")
 	mu.Lock()
-	secondLaunch := launches[1]
+	altExeLaunch := launches[2]
 	mu.Unlock()
-	if !winutil.SamePath(secondLaunch.exePath, altExe) || secondLaunch.opts.Args != "" {
-		t.Fatalf("unexpected alt.exe launch call: %+v", secondLaunch)
+	if !winutil.SamePath(altExeLaunch.exePath, altExe) || altExeLaunch.opts.Args != "--alt-flag" {
+		t.Fatalf("unexpected alt.exe launch call: %+v", altExeLaunch)
 	}
 
 	// 4. 右键菜单中也应出现「启动其他程序」子菜单

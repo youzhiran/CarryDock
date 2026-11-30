@@ -66,6 +66,7 @@ type PendingAddition struct {
 	CreatedArchive         bool
 	PreservedLaunchArgs    string
 	PreservedLaunchEnv     map[string]string
+	PreservedAltLaunchArgs map[string]string
 	PreservedLaunchPresets []model.LaunchPreset
 	PreservedPathEntries   []string
 	PreservedInstallPath   string
@@ -1017,6 +1018,7 @@ func (s *Service) addFromArchiveFile(
 			CreatedArchive:         createdArchive,
 			PreservedLaunchArgs:    carryover.launchArgs,
 			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedAltLaunchArgs: carryover.altLaunchArgs,
 			PreservedLaunchPresets: carryover.launchPresets,
 			PreservedPathEntries:   carryover.pathEntries,
 			PreservedInstallPath:   carryover.oldInstallPath,
@@ -1038,6 +1040,7 @@ func (s *Service) addFromArchiveFile(
 			CreatedArchive:         createdArchive,
 			PreservedLaunchArgs:    carryover.launchArgs,
 			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedAltLaunchArgs: carryover.altLaunchArgs,
 			PreservedLaunchPresets: carryover.launchPresets,
 			PreservedPathEntries:   carryover.pathEntries,
 			PreservedInstallPath:   carryover.oldInstallPath,
@@ -1189,6 +1192,7 @@ func (s *Service) addFromExecutableFile(
 		CreatedArchive:         createdArchive,
 		PreservedLaunchArgs:    carryover.launchArgs,
 		PreservedLaunchEnv:     carryover.launchEnv,
+		PreservedAltLaunchArgs: carryover.altLaunchArgs,
 		PreservedLaunchPresets: carryover.launchPresets,
 		PreservedPathEntries:   carryover.pathEntries,
 		PreservedInstallPath:   carryover.oldInstallPath,
@@ -1207,7 +1211,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 
 	// 去重：若同安装路径已存在记录，先移除避免重复条目，并继承未显式覆盖的关联路径与启动配置。
 	var prevBackupPath, prevArchivePath, prevLaunchArgs string
-	var prevLaunchEnv map[string]string
+	var prevLaunchEnv, prevAltLaunchArgs map[string]string
 	var prevLaunchPresets []model.LaunchPreset
 	var prevPathEntries []string
 	var prevInstallPath string
@@ -1218,6 +1222,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 			prevArchivePath = item.ArchivePath
 			prevLaunchArgs = item.LaunchArgs
 			prevLaunchEnv = cloneStringMap(item.LaunchEnv)
+			prevAltLaunchArgs = cloneStringMap(item.AltLaunchArgs)
 			prevLaunchPresets = cloneLaunchPresets(item.LaunchPresets)
 			prevPathEntries = slices.Clone(item.PathEntries)
 			prevInstallPath = item.InstallPath
@@ -1261,9 +1266,13 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	if len(launchEnv) == 0 {
 		launchEnv = prevLaunchEnv
 	}
-	launchPresets := normalizeLaunchPresets(pending.PreservedLaunchPresets)
+	altLaunchArgs := normalizeAltLaunchArgs(pending.InstallPath, selectedExe, pending.PreservedAltLaunchArgs)
+	if len(altLaunchArgs) == 0 {
+		altLaunchArgs = normalizeAltLaunchArgs(pending.InstallPath, selectedExe, prevAltLaunchArgs)
+	}
+	launchPresets := normalizeLaunchPresets(pending.InstallPath, selectedExe, pending.PreservedLaunchPresets)
 	if len(launchPresets) == 0 {
-		launchPresets = normalizeLaunchPresets(prevLaunchPresets)
+		launchPresets = normalizeLaunchPresets(pending.InstallPath, selectedExe, prevLaunchPresets)
 	}
 	rawPathEntries := pending.PreservedPathEntries
 	oldRoot := pending.PreservedInstallPath
@@ -1295,6 +1304,7 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 		BackupPath:     backupPath,
 		LaunchArgs:     launchArgs,
 		LaunchEnv:      launchEnv,
+		AltLaunchArgs:  altLaunchArgs,
 		LaunchPresets:  launchPresets,
 		PathEntries:    finalPathEntries,
 		Status:         model.StatusManaged,
@@ -1591,8 +1601,8 @@ func (s *Service) UpdateSoftwareExecutable(softwareID, newExePath string) error 
 	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
 }
 
-// UpdateSoftwareLaunchConfig 更新已托管软件的自定义命令行启动参数、临时注入环境变量及快捷启动参数预设。
-func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, launchEnv map[string]string, launchPresets []model.LaunchPreset) error {
+// UpdateSoftwareLaunchConfig 更新已托管软件的自定义命令行启动参数、临时注入环境变量、备选程序参数及快捷启动参数预设。
+func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, launchEnv, altLaunchArgs map[string]string, launchPresets []model.LaunchPreset) error {
 	list, err := s.LoadManagedSoftware()
 	if err != nil {
 		return err
@@ -1601,8 +1611,9 @@ func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, laun
 		if list[i].ID == softwareID {
 			list[i].LaunchArgs = strings.TrimSpace(launchArgs)
 			list[i].LaunchEnv = cloneStringMap(launchEnv)
-			list[i].LaunchPresets = normalizeLaunchPresets(launchPresets)
-			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 环境变量=%d项, 快捷启动=%d项)", list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].LaunchEnv), len(list[i].LaunchPresets))
+			list[i].AltLaunchArgs = normalizeAltLaunchArgs(list[i].InstallPath, list[i].ExecutablePath, altLaunchArgs)
+			list[i].LaunchPresets = normalizeLaunchPresets(list[i].InstallPath, list[i].ExecutablePath, launchPresets)
+			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 备选参数=%d项, 环境变量=%d项, 快捷启动=%d项)", list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].AltLaunchArgs), len(list[i].LaunchEnv), len(list[i].LaunchPresets))
 			return s.saveManagedSoftware(list)
 		}
 	}
@@ -2268,6 +2279,7 @@ type overrideCarryover struct {
 	preferredOrder *int
 	launchArgs     string
 	launchEnv      map[string]string
+	altLaunchArgs  map[string]string
 	launchPresets  []model.LaunchPreset
 	pathEntries    []string
 	oldInstallPath string
@@ -2295,6 +2307,7 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 				targetOrder = &order
 				carryover.launchArgs = item.LaunchArgs
 				carryover.launchEnv = cloneStringMap(item.LaunchEnv)
+				carryover.altLaunchArgs = cloneStringMap(item.AltLaunchArgs)
 				carryover.launchPresets = cloneLaunchPresets(item.LaunchPresets)
 				carryover.pathEntries = slices.Clone(item.PathEntries)
 				carryover.oldInstallPath = item.InstallPath
@@ -2310,10 +2323,11 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 	if targetOrder != nil {
 		removedOrder = targetOrder
 	}
-	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && len(carryover.launchPresets) == 0 && len(carryover.pathEntries) == 0 {
+	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && len(carryover.altLaunchArgs) == 0 && len(carryover.launchPresets) == 0 && len(carryover.pathEntries) == 0 {
 		first := removedItems[0]
 		carryover.launchArgs = first.LaunchArgs
 		carryover.launchEnv = cloneStringMap(first.LaunchEnv)
+		carryover.altLaunchArgs = cloneStringMap(first.AltLaunchArgs)
 		carryover.launchPresets = cloneLaunchPresets(first.LaunchPresets)
 		carryover.pathEntries = slices.Clone(first.PathEntries)
 		carryover.oldInstallPath = first.InstallPath
@@ -3159,6 +3173,51 @@ func hasDirectExecutableInDir(dir string, exts []string) bool {
 	return false
 }
 
+// NormalizeRelativeExecutablePath 将可执行文件路径规范化为相对安装目录的便携路径（若不在安装目录下则保留清理后的原路径）。
+func NormalizeRelativeExecutablePath(installPath, exePath string) string {
+	trimmed := strings.TrimSpace(exePath)
+	if trimmed == "" {
+		return ""
+	}
+	if !filepath.IsAbs(trimmed) {
+		return filepath.Clean(trimmed)
+	}
+	cleanExe := filepath.Clean(trimmed)
+	cleanInstall := filepath.Clean(strings.TrimSpace(installPath))
+	if cleanInstall != "" && winutil.IsPathUnderOrEqual(cleanExe, cleanInstall) {
+		if rel, err := filepath.Rel(cleanInstall, cleanExe); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			return filepath.Clean(rel)
+		}
+	}
+	return cleanExe
+}
+
+// ResolveSoftwareExecutablePath 根据相对路径或绝对路径解析软件的可执行文件完整路径；为空时返回主程序路径。
+func ResolveSoftwareExecutablePath(sw model.Software, relOrAbs string) string {
+	trimmed := strings.TrimSpace(relOrAbs)
+	if trimmed == "" {
+		return sw.ExecutablePath
+	}
+	if filepath.IsAbs(trimmed) || strings.TrimSpace(sw.InstallPath) == "" {
+		return filepath.Clean(trimmed)
+	}
+	return filepath.Clean(filepath.Join(sw.InstallPath, filepath.Clean(trimmed)))
+}
+
+// LookupAltLaunchArgs 查找非主程序对应的自定义启动参数（忽略路径分隔符与大小写差异）。
+func LookupAltLaunchArgs(sw model.Software, exePath string) string {
+	if len(sw.AltLaunchArgs) == 0 || strings.TrimSpace(exePath) == "" {
+		return ""
+	}
+	normTarget := NormalizeRelativeExecutablePath(sw.InstallPath, exePath)
+	for k, v := range sw.AltLaunchArgs {
+		if strings.EqualFold(NormalizeRelativeExecutablePath(sw.InstallPath, k), normTarget) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 func cloneLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
 	if len(src) == 0 {
 		return nil
@@ -3166,7 +3225,7 @@ func cloneLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
 	return slices.Clone(src)
 }
 
-func normalizeLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
+func normalizeLaunchPresets(installPath, mainExePath string, src []model.LaunchPreset) []model.LaunchPreset {
 	if len(src) == 0 {
 		return nil
 	}
@@ -3182,11 +3241,59 @@ func normalizeLaunchPresets(src []model.LaunchPreset) []model.LaunchPreset {
 			id = newUUID()
 		}
 		seenIDs[id] = true
+		exe := NormalizeRelativeExecutablePath(installPath, p.ExecutablePath)
+		if exe != "" && mainExePath != "" {
+			resolved := ResolveSoftwareExecutablePath(model.Software{
+				InstallPath:    installPath,
+				ExecutablePath: mainExePath,
+			}, exe)
+			if winutil.SamePath(resolved, mainExePath) {
+				exe = ""
+			}
+		}
 		out = append(out, model.LaunchPreset{
-			ID:   id,
-			Name: name,
-			Args: strings.TrimSpace(p.Args),
+			ID:             id,
+			Name:           name,
+			Args:           strings.TrimSpace(p.Args),
+			ExecutablePath: exe,
 		})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func normalizeAltLaunchArgs(installPath, mainExePath string, src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	seen := make(map[string]string, len(src))
+	for rawKey, rawVal := range src {
+		val := strings.TrimSpace(rawVal)
+		if val == "" {
+			continue
+		}
+		normKey := NormalizeRelativeExecutablePath(installPath, rawKey)
+		if normKey == "" {
+			continue
+		}
+		if mainExePath != "" {
+			resolved := ResolveSoftwareExecutablePath(model.Software{
+				InstallPath:    installPath,
+				ExecutablePath: mainExePath,
+			}, normKey)
+			if winutil.SamePath(resolved, mainExePath) {
+				continue
+			}
+		}
+		lower := strings.ToLower(normKey)
+		if prevKey, exists := seen[lower]; exists {
+			delete(out, prevKey)
+		}
+		seen[lower] = normKey
+		out[normKey] = val
 	}
 	if len(out) == 0 {
 		return nil
