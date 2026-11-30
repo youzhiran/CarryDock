@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -585,6 +586,7 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 
 	wantItems := []string{
 		"打开",
+		"查看程序帮助",
 		"软件设置",
 		"注册到用户 Path",
 		"打开软件文件夹",
@@ -1473,5 +1475,200 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	}
 	if left, _ := mockPath.ListUserPath(); len(left) != 0 {
 		t.Fatalf("expected user Path cleaned after DeleteSoftware, got %v", left)
+	}
+}
+
+func TestProgramHelpModalFlow(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	installDir := filepath.Join(tmp, "Portable")
+	toolDir := filepath.Join(installDir, "MyTool")
+	subDir := filepath.Join(toolDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mainExe := filepath.Join(toolDir, "tool.exe")
+	subExe := filepath.Join(subDir, "cli.exe")
+	if err := os.WriteFile(mainExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+
+	swSvc := software.NewService(setSvc)
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.homeNotConfigured = false
+	a.homeLoading = false
+	a.managed = []model.Software{
+		{
+			ID:             "tool-1",
+			Name:           "MyTool",
+			Status:         model.StatusManaged,
+			InstallPath:    toolDir,
+			InstallExists:  true,
+			ExecutablePath: mainExe,
+			LaunchArgs:     "--serve",
+			LaunchEnv:      map[string]string{"MY_ENV": "1"},
+		},
+	}
+	a.exeCache[strings.ToLower(mainExe)] = &exeMeta{desc: "MyTool"}
+	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe, subExe}}
+
+	type runnerCall struct {
+		exePath string
+		opts    winutil.HelpCommandOptions
+	}
+	var (
+		mu       sync.Mutex
+		calls    []runnerCall
+		nextMode string
+		copied   string
+	)
+	a.helpRunner = func(_ context.Context, exePath, _ string, opts winutil.HelpCommandOptions) winutil.HelpCommandResult {
+		mu.Lock()
+		calls = append(calls, runnerCall{exePath: exePath, opts: opts})
+		mode := nextMode
+		mu.Unlock()
+		if mode == "timeout-empty" {
+			return winutil.HelpCommandResult{
+				CommandLine: winutil.FormatHelpCommandLine(exePath, opts.Args),
+				ExitCode:    -1,
+				TimedOut:    true,
+				Duration:    10 * time.Second,
+			}
+		}
+		return winutil.HelpCommandResult{
+			CommandLine: winutil.FormatHelpCommandLine(exePath, opts.Args),
+			Output:      "Usage: " + filepath.Base(exePath) + " " + opts.Args,
+			ExitCode:    0,
+			Duration:    15 * time.Millisecond,
+		}
+	}
+	a.clipboardWriter = func(s string) {
+		mu.Lock()
+		copied = s
+		mu.Unlock()
+	}
+
+	waitCalls := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			n := len(calls)
+			mu.Unlock()
+			if n >= want && !a.helpLoading {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %d helpRunner calls (loading=%v)", want, a.helpLoading)
+	}
+
+	tt := ui.NewTester(a.View, 1020, 760)
+
+	// 1. 右键菜单打开「查看程序帮助」，应默认执行 --help 且不带入 LaunchArgs
+	if err := tt.RightClick("MyTool"); err != nil {
+		t.Fatalf("right click MyTool failed: %v", err)
+	}
+	tt.Frame()
+	clickLabel(t, tt, "查看程序帮助")
+	waitCalls(1)
+	tt.Frame()
+
+	mu.Lock()
+	first := calls[0]
+	mu.Unlock()
+	if !winutil.SamePath(first.exePath, mainExe) || first.opts.Args != "--help" || first.opts.Env["MY_ENV"] != "1" {
+		t.Fatalf("unexpected first help call: %+v", first)
+	}
+	if !a.helpModalOpen || !tt.HasText("程序帮助 — MyTool") || !tt.HasText("Usage: tool.exe --help") {
+		t.Fatalf("expected program help modal output, texts: %q", tt.Texts())
+	}
+	if !tt.HasText("退出码 0 · 15ms") {
+		t.Fatalf("expected exit code badge, texts: %q", tt.Texts())
+	}
+
+	// 2. 点击 -h 预设芯片应重新执行
+	clickLabel(t, tt, "-h")
+	waitCalls(2)
+	tt.Frame()
+	if !tt.HasText("Usage: tool.exe -h") {
+		t.Fatalf("expected -h output after preset click, texts: %q", tt.Texts())
+	}
+
+	// 3. 在多可执行文件目录下切换目标程序
+	relSub := filepath.Join("sub", "cli.exe")
+	exeSel, ok := tt.AccessByRole(ui.RolePopUpButton, "tool.exe")
+	if !ok {
+		t.Fatalf("expected RolePopUpButton tool.exe in help modal")
+	}
+	tt.ClickAt(exeSel.Bounds.X+exeSel.Bounds.W/2, exeSel.Bounds.Y+exeSel.Bounds.H/2)
+	tt.Frame()
+	subOpt, ok := tt.AccessByRole(ui.RoleOption, relSub)
+	if !ok {
+		t.Fatalf("expected RoleOption %q in exe select popup, texts: %q", relSub, tt.Texts())
+	}
+	tt.ClickAt(subOpt.Bounds.X+subOpt.Bounds.W/2, subOpt.Bounds.Y+subOpt.Bounds.H/2)
+	tt.Frame()
+	waitCalls(3)
+	tt.Frame()
+	mu.Lock()
+	third := calls[2]
+	mu.Unlock()
+	if !winutil.SamePath(third.exePath, subExe) {
+		t.Fatalf("expected third call exe=%q, got %q", subExe, third.exePath)
+	}
+	if !tt.HasText("Usage: cli.exe -h") {
+		t.Fatalf("expected sub exe output, texts: %q", tt.Texts())
+	}
+
+	// 4. 点击「复制输出」应写入剪贴板
+	clickLabel(t, tt, "复制输出")
+	mu.Lock()
+	gotCopied := copied
+	mu.Unlock()
+	if gotCopied != "Usage: cli.exe -h" {
+		t.Fatalf("clipboard copied = %q, want %q", gotCopied, "Usage: cli.exe -h")
+	}
+
+	// 5. 超时与空输出提示渲染
+	mu.Lock()
+	nextMode = "timeout-empty"
+	mu.Unlock()
+	clickLabel(t, tt, "--version")
+	waitCalls(4)
+	tt.Frame()
+	if !tt.HasText("执行超时") || !tt.HasText("执行超过 10 秒已自动终止。该程序可能不支持命令行帮助，或为图形界面程序。") || !tt.HasText("程序未输出任何帮助信息。可尝试切换 -h、/? 等参数，或确认该程序支持命令行帮助。") {
+		t.Fatalf("expected timeout and empty output hints, texts: %q", tt.Texts())
+	}
+
+	// 6. 关闭弹窗 -> 打开软件设置 -> 填写未保存参数 -> 从软件设置打开帮助 -> 关闭后应回到软件设置并保留草稿
+	mu.Lock()
+	nextMode = ""
+	mu.Unlock()
+	clickLabel(t, tt, "关闭")
+	if a.helpModalOpen {
+		t.Fatalf("expected helpModalOpen=false after clicking close")
+	}
+
+	a.openSoftwareSettingsModal(a.managed[0])
+	a.swSetArgs = "--custom-draft"
+	tt.Frame()
+	clickLabel(t, tt, "查看帮助 (--help)")
+	waitCalls(5)
+	tt.Frame()
+	if a.swSettingsModalOpen || !a.helpModalOpen {
+		t.Fatalf("expected swSettingsModalOpen=false and helpModalOpen=true, got sw=%v help=%v", a.swSettingsModalOpen, a.helpModalOpen)
+	}
+
+	clickLabel(t, tt, "关闭")
+	if a.helpModalOpen || !a.swSettingsModalOpen || a.swSetArgs != "--custom-draft" {
+		t.Fatalf("expected return to software settings with draft intact, help=%v sw=%v args=%q", a.helpModalOpen, a.swSettingsModalOpen, a.swSetArgs)
 	}
 }

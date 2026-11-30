@@ -3,12 +3,14 @@
 package winutil
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // RegistryResult 表示单条 7-Zip 注册表查询结果（非 Windows 占位）。
@@ -82,6 +84,89 @@ func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOpt
 		cmd.Env = MergeEnv(os.Environ(), opts.Env, builtins, false)
 	}
 	return cmd.Start()
+}
+
+// RunProgramHelp 执行可执行程序或脚本并采集 stdout/stderr 帮助文本。
+func RunProgramHelp(ctx context.Context, exePath, fallbackWorkDir string, opts HelpCommandOptions) HelpCommandResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(exePath)
+	rawArgs := strings.TrimSpace(opts.Args)
+	res := HelpCommandResult{
+		CommandLine: FormatHelpCommandLine(trimmed, rawArgs),
+		ExitCode:    -1,
+	}
+	if trimmed == "" {
+		res.Err = fmt.Errorf("程序路径为空")
+		return res
+	}
+	absExe := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(absExe); err == nil {
+		absExe = abs
+	}
+	res.CommandLine = FormatHelpCommandLine(absExe, rawArgs)
+
+	st, err := os.Stat(absExe)
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	if st.IsDir() {
+		res.Err = fmt.Errorf("目标路径不是可执行文件: %s", absExe)
+		return res
+	}
+
+	var args []string
+	if rawArgs != "" {
+		args = strings.Fields(rawArgs)
+	}
+	cmd := exec.CommandContext(ctx, absExe, args...)
+	workDir := filepath.Dir(absExe)
+	if workDir == "" || workDir == "." {
+		workDir = fallbackWorkDir
+	}
+	cmd.Dir = workDir
+	if len(opts.Env) > 0 {
+		builtins := map[string]string{
+			"EXE_DIR": filepath.Dir(absExe),
+		}
+		if strings.TrimSpace(opts.InstallDir) != "" {
+			builtins["INSTALL_DIR"] = filepath.Clean(strings.TrimSpace(opts.InstallDir))
+		}
+		cmd.Env = MergeEnv(os.Environ(), opts.Env, builtins, false)
+	}
+	buf := newLimitedBuffer(opts.MaxBytes)
+	cmd.Stdin = nil
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	cmd.WaitDelay = 500 * time.Millisecond
+
+	start := time.Now()
+	runErr := cmd.Run()
+	res.Duration = time.Since(start)
+	res.Output = DecodeConsoleOutput(buf.Bytes())
+	res.Truncated = buf.Truncated()
+
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		res.TimedOut = true
+		return res
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		res.Canceled = true
+		return res
+	}
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+			return res
+		}
+		res.Err = runErr
+		return res
+	}
+	res.ExitCode = 0
+	return res
 }
 
 // HideConsole 在非 Windows 平台无操作。

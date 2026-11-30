@@ -24,6 +24,7 @@ func (a *App) modalsView(c *ui.Context) {
 	a.deleteModalView(c)
 	a.renameFolderModalView(c)
 	a.softwareSettingsModalView(c)
+	a.programHelpModalView(c)
 	a.scanConfirmModalView(c)
 	a.scanProgressModalView(c)
 	a.associationModalView(c)
@@ -1208,7 +1209,15 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 					// 2. 自定义命令行启动参数
 					ui.Column(c).Gap(6).Children(func() {
-						ui.Text(c, tr.SwSetArgsSection).FontSize(13).Bold()
+						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Text(c, tr.SwSetArgsSection).FontSize(13).Bold()
+							ui.Spacer(c)
+							if ui.Button(c.Key("sw-set-view-help"), tr.SwSetViewHelpBtn).
+								Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
+								a.swSettingsModalOpen = false
+								a.openProgramHelpModal(target, "", true)
+							}
+						})
 						ui.TextInput(c.Key("sw-set-args"), &a.swSetArgs).
 							Placeholder(tr.SwSetArgsPlaceholder).FillWidth()
 						ui.Text(c, tr.SwSetArgsHint).FontSize(11).TextColor(t.TextMuted)
@@ -1248,6 +1257,185 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func (a *App) programHelpModalView(c *ui.Context) {
+	if !a.helpModalOpen {
+		return
+	}
+	t := c.Theme()
+	p := paletteOf(t)
+	tr := a.tr()
+	monoFont := "Cascadia Mono, Consolas, JetBrains Mono, monospace"
+	if t.Font != "" {
+		monoFont += ", " + t.Font
+	}
+
+	if ui.Modal(c.Key("modal-program-help"), &a.helpModalOpen, func() {
+		ui.Column(c).Width(660).Gap(10).Children(func() {
+			// 标题与执行状态徽章
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, iconHelp).FontSize(18).TextColor(t.Accent)
+				ui.Text(c, i18n.Fmt(tr.HelpTitleFmt, a.displayNameFor(a.helpTarget))).
+					FontSize(16).Bold().SingleLine().Grow(1).MinWidth(0)
+				if a.helpLoading {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Spinner(c).Size(14, 14)
+						ui.Text(c, tr.HelpRunning).FontSize(12).TextColor(t.TextMuted)
+					})
+				} else if a.helpTimedOut {
+					pillBadge(c, tr.HelpTimedOutBadge, p.warningTint, t.Warning)
+				} else if a.helpCanceled {
+					pillBadge(c, tr.HelpCanceledBadge, p.subtleBg, t.TextMuted)
+				} else if a.helpErr != "" {
+					pillBadge(c, tr.HelpErrorBadge, p.dangerTint, t.Danger)
+				} else if a.helpExitCode >= 0 {
+					bg := p.successTint
+					fg := t.Success
+					if a.helpExitCode != 0 {
+						bg = p.warningTint
+						fg = t.Warning
+					}
+					pillBadge(c, i18n.Fmt(tr.HelpExitCodeFmt, a.helpExitCode, formatHelpDuration(a.helpDuration)), bg, fg)
+				}
+			})
+
+			// 目标程序选择或当前命令预览
+			if len(a.helpExecChoices) > 1 {
+				labels, labelToPath, selectedLabel := buildHelpExecChoices(a.helpExecChoices, a.helpTarget.InstallPath, a.helpSelectedExe)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tr.HelpTargetExe).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+					if ui.Select(c.Key("help-exe-select"), &selectedLabel, labels).Grow(1).Changed() {
+						if next, ok := labelToPath[selectedLabel]; ok && !winutil.SamePath(next, a.helpSelectedExe) {
+							a.helpSelectedExe = next
+							a.runProgramHelp()
+						}
+					}
+				})
+			} else if a.helpCmdDisplay != "" {
+				ui.Text(c, a.helpCmdDisplay).Font(monoFont).FontSize(11).TextColor(t.TextMuted).
+					SingleLine().TruncateMiddle().Selectable().FillWidth()
+			}
+
+			// 帮助参数输入与运行 / 停止按钮
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				in := ui.TextInput(c.Key("help-args-input"), &a.helpArgs).
+					Placeholder(tr.HelpArgsPlaceholder).Grow(1)
+				if in.Submitted() && !a.helpLoading {
+					a.runProgramHelp()
+				}
+				if a.helpLoading {
+					if ui.Button(c.Key("help-stop-btn"), tr.HelpStopBtn).Clicked() {
+						a.stopProgramHelp()
+					}
+				} else {
+					if ui.PrimaryButton(c.Key("help-run-btn"), tr.HelpRunBtn).Clicked() {
+						a.runProgramHelp()
+					}
+				}
+			})
+
+			// 常见帮助参数快捷切换芯片
+			presets := []string{"--help", "-h", "/?", "help", "--version"}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				for _, preset := range presets {
+					active := strings.TrimSpace(a.helpArgs) == preset
+					if filterChip(c, "help-preset-"+preset, preset, -1, active).Clicked() {
+						a.helpArgs = preset
+						a.runProgramHelp()
+					}
+				}
+			})
+
+			// 帮助输出滚动区域
+			ui.Scroll(c.Key("help-output-scroll")).TrackScroll(&a.helpScrollState).
+				Height(290).FillWidth().Padding(12).Radius(10).
+				Background(p.subtleBg).Border(1, p.cardBorder).Children(func() {
+				if a.helpLoading {
+					ui.Column(c).FillWidth().Height(260).Center().Gap(8).Children(func() {
+						ui.Spinner(c).Size(20, 20)
+						ui.Text(c, i18n.Fmt(tr.HelpRunningCmdFmt, a.helpCmdDisplay)).
+							FontSize(12).TextColor(t.TextMuted)
+					})
+					return
+				}
+				if a.helpErr != "" {
+					ui.Text(c, a.helpErr).FontSize(12).TextColor(t.Danger).Selectable().FillWidth()
+					return
+				}
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					if a.helpTimedOut {
+						helpNoticeBanner(c, tr.HelpTimedOutHint, p.warningTint, t.Warning)
+					}
+					if a.helpCanceled {
+						helpNoticeBanner(c, tr.HelpCanceledHint, p.card, t.TextMuted)
+					}
+					if a.helpTruncated {
+						helpNoticeBanner(c, tr.HelpTruncatedHint, p.warningTint, t.Warning)
+					}
+					if strings.TrimSpace(a.helpOutput) == "" {
+						ui.Text(c, tr.HelpEmptyOutput).FontSize(12).TextColor(t.TextMuted).FillWidth()
+					} else {
+						ui.Text(c, a.helpOutput).Font(monoFont).FontSize(12).LineHeight(1.45).
+							Selectable().FillWidth()
+					}
+				})
+			})
+
+			// 底部操作栏：复制输出与关闭
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				canCopy := !a.helpLoading && strings.TrimSpace(a.helpOutput) != ""
+				copyBtn := ui.Button(c.Key("help-copy-btn"), "").Label(tr.HelpCopyOutput).
+					Disabled(!canCopy)
+				copyBtn.Children(func() {
+					ui.Icon(c, iconCopy).FontSize(14)
+					ui.Text(c, tr.HelpCopyOutput).SingleLine()
+				})
+				if copyBtn.Clicked() {
+					a.writeClipboard(a.helpOutput)
+					a.toast(tr.Success, tr.HelpCopiedToast)
+				}
+				ui.Spacer(c)
+				if ui.PrimaryButton(c.Key("help-close-btn"), tr.Close).Clicked() {
+					a.closeProgramHelpModal()
+				}
+			})
+		})
+	}).Dismissed() {
+		a.closeProgramHelpModal()
+	}
+}
+
+func helpNoticeBanner(c *ui.Context, text string, bg, fg ui.Color) {
+	ui.Row(c).Padding(6, 10).Radius(6).Background(bg).FillWidth().Children(func() {
+		ui.Text(c, text).FontSize(12).TextColor(fg).FillWidth()
+	})
+}
+
+func buildHelpExecChoices(choices []string, installPath, selectedExe string) ([]string, map[string]string, string) {
+	labels := make([]string, len(choices))
+	labelToPath := make(map[string]string, len(choices))
+	var selectedLabel string
+	for i, p := range choices {
+		lbl := filepath.Base(p)
+		if installPath != "" {
+			if rel, err := filepath.Rel(installPath, p); err == nil && !strings.HasPrefix(rel, "..") {
+				lbl = rel
+			}
+		}
+		if _, exists := labelToPath[lbl]; exists {
+			lbl = p
+		}
+		labels[i] = lbl
+		labelToPath[lbl] = p
+		if winutil.SamePath(p, selectedExe) {
+			selectedLabel = lbl
+		}
+	}
+	if selectedLabel == "" && len(labels) > 0 {
+		selectedLabel = labels[0]
+	}
+	return labels, labelToPath, selectedLabel
 }
 
 func formatPathCandidateLabel(dir, installPath, exePath string, tr i18n.Strings, exists bool) string {

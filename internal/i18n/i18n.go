@@ -157,6 +157,7 @@ type Strings struct {
 	TileMigrateSuccess       string
 	TileMigrateFailedFmt     string
 	TileSoftwareSettings     string
+	TileViewHelp             string
 	TileAddToPath            string
 	TileRemoveFromPath       string
 	TilePathBadge            string
@@ -189,7 +190,28 @@ type Strings struct {
 	SwSetEnvPlaceholder     string
 	SwSetEnvHint            string
 	SwSetClearLaunchConfig  string
+	SwSetViewHelpBtn        string
 	SwSetSavedToast         string
+
+	// Program Help Modal
+	HelpTitleFmt        string
+	HelpTargetExe       string
+	HelpArgsPlaceholder string
+	HelpRunBtn          string
+	HelpStopBtn         string
+	HelpRunning         string
+	HelpRunningCmdFmt   string
+	HelpExitCodeFmt     string
+	HelpTimedOutBadge   string
+	HelpCanceledBadge   string
+	HelpErrorBadge      string
+	HelpTimedOutHint    string
+	HelpCanceledHint    string
+	HelpTruncatedHint   string
+	HelpEmptyOutput     string
+	HelpCopyOutput      string
+	HelpCopiedToast     string
+	HelpNoExecutable    string
 
 	// Duplicate dialog
 	DupDetected           string
@@ -576,6 +598,7 @@ var zhStrings = Strings{
 	TileMigrateSuccess:       "软件文件夹已成功迁移。",
 	TileMigrateFailedFmt:     "修改软件文件夹失败：%s",
 	TileSoftwareSettings:     "软件设置",
+	TileViewHelp:             "查看程序帮助",
 	TileAddToPath:            "注册到用户 Path",
 	TileRemoveFromPath:       "从用户 Path 移除",
 	TilePathBadge:            "PATH",
@@ -607,7 +630,27 @@ var zhStrings = Strings{
 	SwSetEnvPlaceholder:     "每行一条 KEY=VALUE（支持 # 注释及 %INSTALL_DIR% / %EXE_DIR% / %PATH%）\n例如：JAVA_HOME=%INSTALL_DIR%",
 	SwSetEnvHint:            "仅对通过 CarryDock 启动的子进程临时生效，不会污染系统或 CarryDock 自身环境。",
 	SwSetClearLaunchConfig:  "清空启动配置",
+	SwSetViewHelpBtn:        "查看帮助 (--help)",
 	SwSetSavedToast:         "软件启动配置已保存。",
+
+	HelpTitleFmt:        "程序帮助 — %s",
+	HelpTargetExe:       "目标程序",
+	HelpArgsPlaceholder: "输入帮助参数，例如 --help、-h、/? 或留空",
+	HelpRunBtn:          "运行",
+	HelpStopBtn:         "停止",
+	HelpRunning:         "执行中...",
+	HelpRunningCmdFmt:   "正在执行：%s",
+	HelpExitCodeFmt:     "退出码 %d · %s",
+	HelpTimedOutBadge:   "执行超时",
+	HelpCanceledBadge:   "已停止",
+	HelpErrorBadge:      "执行失败",
+	HelpTimedOutHint:    "执行超过 10 秒已自动终止。该程序可能不支持命令行帮助，或为图形界面程序。",
+	HelpCanceledHint:    "命令已被手动停止。",
+	HelpTruncatedHint:   "输出内容超过 256 KB，已截断尾部内容。",
+	HelpEmptyOutput:     "程序未输出任何帮助信息。可尝试切换 -h、/? 等参数，或确认该程序支持命令行帮助。",
+	HelpCopyOutput:      "复制输出",
+	HelpCopiedToast:     "已复制帮助内容到剪贴板。",
+	HelpNoExecutable:    "该软件未配置可执行程序或安装目录不存在。",
 
 	DupDetected:           "检测到重复",
 	DupHelpFmt:            "软件名称「%s」与现有项目冲突。请选择如何继续：",
@@ -986,6 +1029,7 @@ var enStrings = Strings{
 	TileMigrateSuccess:       "Software folder renamed successfully.",
 	TileMigrateFailedFmt:     "Failed to rename software folder: %s",
 	TileSoftwareSettings:     "Software Settings",
+	TileViewHelp:             "View Program Help",
 	TileAddToPath:            "Add to User Path",
 	TileRemoveFromPath:       "Remove from User Path",
 	TilePathBadge:            "PATH",
@@ -1017,7 +1061,27 @@ var enStrings = Strings{
 	SwSetEnvPlaceholder:     "One KEY=VALUE per line (# comments and %INSTALL_DIR% / %EXE_DIR% / %PATH% supported)\ne.g. JAVA_HOME=%INSTALL_DIR%",
 	SwSetEnvHint:            "Injected only into the launched child process without polluting system or CarryDock environment.",
 	SwSetClearLaunchConfig:  "Clear Launch Config",
+	SwSetViewHelpBtn:        "View Help (--help)",
 	SwSetSavedToast:         "Launch settings saved.",
+
+	HelpTitleFmt:        "Program Help — %s",
+	HelpTargetExe:       "Executable",
+	HelpArgsPlaceholder: "Enter help flags, e.g. --help, -h, /?, or leave empty",
+	HelpRunBtn:          "Run",
+	HelpStopBtn:         "Stop",
+	HelpRunning:         "Running...",
+	HelpRunningCmdFmt:   "Running: %s",
+	HelpExitCodeFmt:     "Exit %d · %s",
+	HelpTimedOutBadge:   "Timed Out",
+	HelpCanceledBadge:   "Stopped",
+	HelpErrorBadge:      "Failed",
+	HelpTimedOutHint:    "Timed out after 10s and was terminated. This program may not support CLI help or may be a GUI app.",
+	HelpCanceledHint:    "Command was stopped.",
+	HelpTruncatedHint:   "Output exceeded 256 KB and was truncated.",
+	HelpEmptyOutput:     "No help output was produced. Try -h, /?, or verify that this program supports CLI help.",
+	HelpCopyOutput:      "Copy Output",
+	HelpCopiedToast:     "Help output copied to clipboard.",
+	HelpNoExecutable:    "No executable configured or installation directory is missing.",
 
 	DupDetected:           "Duplicate Detected",
 	DupHelpFmt:            "Software name '%s' conflicts with existing items. Choose how to proceed:",

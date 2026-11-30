@@ -4,6 +4,7 @@ package winutil
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image/png"
 	"os"
@@ -314,5 +315,82 @@ func TestLaunchExecutableWithOptionsArgsAndEnv(t *testing.T) {
 	}
 	if os.Getenv("CARRY_TEST_VAR") != "" {
 		t.Fatalf("expected parent process env not to be polluted, got %q", os.Getenv("CARRY_TEST_VAR"))
+	}
+}
+
+func TestRunProgramHelpBatchAndTimeout(t *testing.T) {
+	tmp := t.TempDir()
+	installDir := filepath.Join(tmp, "CliTool")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 正常捕获 stdout + stderr + 注入环境变量，退出码为 0
+	helpBat := filepath.Join(installDir, "help.bat")
+	helpScript := "@echo off\r\necho Usage: cli %~1\r\n1>&2 echo HOME=%TOOL_HOME%\r\n"
+	if err := os.WriteFile(helpBat, []byte(helpScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res := RunProgramHelp(ctx, helpBat, installDir, HelpCommandOptions{
+		Args: "--help",
+		Env: map[string]string{
+			"TOOL_HOME": "%INSTALL_DIR%",
+		},
+		InstallDir: installDir,
+	})
+	if res.Err != nil {
+		t.Fatalf("RunProgramHelp unexpected Err: %v", res.Err)
+	}
+	if res.ExitCode != 0 || res.TimedOut || res.Canceled {
+		t.Fatalf("unexpected result status: %+v", res)
+	}
+	if res.CommandLine != "help.bat --help" {
+		t.Fatalf("CommandLine = %q, want %q", res.CommandLine, "help.bat --help")
+	}
+	if !strings.Contains(res.Output, "Usage: cli --help") || !strings.Contains(res.Output, "HOME="+installDir) {
+		t.Fatalf("unexpected Output: %q", res.Output)
+	}
+
+	// 2. 非零退出码不应被视为 Err
+	exitBat := filepath.Join(installDir, "exitcode.bat")
+	if err := os.WriteFile(exitBat, []byte("@echo off\r\necho Help via exit 2\r\nexit /b 2\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resExit := RunProgramHelp(context.Background(), exitBat, installDir, HelpCommandOptions{Args: "-h"})
+	if resExit.Err != nil {
+		t.Fatalf("expected non-zero exit code not to set Err, got %v", resExit.Err)
+	}
+	if resExit.ExitCode != 2 || !strings.Contains(resExit.Output, "Help via exit 2") {
+		t.Fatalf("unexpected non-zero exit result: %+v", resExit)
+	}
+
+	// 3. 超出 MaxBytes 应触发 Truncated
+	longBat := filepath.Join(installDir, "long.bat")
+	if err := os.WriteFile(longBat, []byte("@echo off\r\necho 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resTrunc := RunProgramHelp(context.Background(), longBat, installDir, HelpCommandOptions{MaxBytes: 12})
+	if !resTrunc.Truncated || len(resTrunc.Output) > 12 {
+		t.Fatalf("expected truncated output <= 12 bytes, got truncated=%v len=%d (%q)", resTrunc.Truncated, len(resTrunc.Output), resTrunc.Output)
+	}
+
+	// 4. 超时应终止阻塞命令并标记 TimedOut
+	slowBat := filepath.Join(installDir, "slow.bat")
+	if err := os.WriteFile(slowBat, []byte("@echo off\r\nping -n 10 127.0.0.1 >nul\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer timeoutCancel()
+	start := time.Now()
+	resTimeout := RunProgramHelp(timeoutCtx, slowBat, installDir, HelpCommandOptions{Args: "--help"})
+	elapsed := time.Since(start)
+	if !resTimeout.TimedOut {
+		t.Fatalf("expected TimedOut=true, got %+v", resTimeout)
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("timed out RunProgramHelp took too long to return: %v", elapsed)
 	}
 }

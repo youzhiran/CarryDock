@@ -4,6 +4,7 @@ package winutil
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -715,6 +717,186 @@ func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOpt
 		return err
 	}
 	return nil
+}
+
+// RunProgramHelp 无窗口执行可执行程序或脚本并采集 stdout/stderr 帮助文本。
+func RunProgramHelp(ctx context.Context, exePath, fallbackWorkDir string, opts HelpCommandOptions) HelpCommandResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(exePath)
+	args := strings.TrimSpace(opts.Args)
+	res := HelpCommandResult{
+		CommandLine: FormatHelpCommandLine(trimmed, args),
+		ExitCode:    -1,
+	}
+	if trimmed == "" {
+		res.Err = fmt.Errorf("程序路径为空")
+		return res
+	}
+
+	absExe := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(absExe); err == nil {
+		absExe = abs
+	}
+	res.CommandLine = FormatHelpCommandLine(absExe, args)
+
+	st, err := os.Stat(absExe)
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	if st.IsDir() {
+		res.Err = fmt.Errorf("目标路径不是可执行文件: %s", absExe)
+		return res
+	}
+
+	workDir := filepath.Dir(absExe)
+	if workDir == "" || workDir == "." {
+		workDir = fallbackWorkDir
+	}
+
+	var mergedEnv []string
+	if len(opts.Env) > 0 {
+		builtins := map[string]string{
+			"EXE_DIR": filepath.Dir(absExe),
+		}
+		if strings.TrimSpace(opts.InstallDir) != "" {
+			builtins["INSTALL_DIR"] = filepath.Clean(strings.TrimSpace(opts.InstallDir))
+		}
+		mergedEnv = MergeEnv(os.Environ(), opts.Env, builtins, true)
+	}
+
+	ext := strings.ToLower(filepath.Ext(absExe))
+	var cmd *exec.Cmd
+	switch ext {
+	case ".bat", ".cmd":
+		cmdExe := strings.TrimSpace(os.Getenv("ComSpec"))
+		if cmdExe == "" {
+			cmdExe = "cmd.exe"
+		}
+		cmd = exec.CommandContext(ctx, cmdExe)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: windows.CREATE_NO_WINDOW,
+			CmdLine:       BuildBatchCmdLineWithArgs(cmdExe, absExe, args),
+		}
+	case ".ps1":
+		psExe := "powershell.exe"
+		cmd = exec.CommandContext(ctx, psExe)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: windows.CREATE_NO_WINDOW,
+			CmdLine:       BuildPowershellCmdLine(psExe, absExe, args),
+		}
+	default:
+		cmd = exec.CommandContext(ctx, absExe)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			HideWindow:    true,
+			CreationFlags: windows.CREATE_NO_WINDOW,
+			CmdLine:       BuildExeCmdLine(absExe, args),
+		}
+	}
+
+	buf := newLimitedBuffer(opts.MaxBytes)
+	cmd.Dir = workDir
+	if mergedEnv != nil {
+		cmd.Env = mergedEnv
+	}
+	cmd.Stdin = nil
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	// 超时或取消时防止子进程孙进程继续持有输出管道而阻塞 Wait
+	cmd.WaitDelay = 500 * time.Millisecond
+
+	// 使用 Windows Job Object 确保超时或停止时一并结束整个子进程树（如 .bat 启动的子命令）
+	job, _ := createKillOnCloseJobObject()
+	if job != 0 {
+		defer func() {
+			_ = windows.CloseHandle(job)
+		}()
+		cmd.Cancel = func() error {
+			_ = windows.TerminateJobObject(job, 1)
+			if cmd.Process != nil {
+				return cmd.Process.Kill()
+			}
+			return nil
+		}
+	}
+
+	start := time.Now()
+	if startErr := cmd.Start(); startErr != nil {
+		res.Duration = time.Since(start)
+		if errors.Is(startErr, errorElevationRequired) {
+			res.Err = fmt.Errorf("程序需要管理员权限提权，无法在应用内捕获帮助输出: %w", startErr)
+			return res
+		}
+		res.Err = startErr
+		return res
+	}
+	if job != 0 && cmd.Process != nil {
+		assignPidToJob(job, cmd.Process.Pid)
+		if ctx.Err() != nil {
+			_ = windows.TerminateJobObject(job, 1)
+		}
+	}
+	runErr := cmd.Wait()
+	res.Duration = time.Since(start)
+	res.Output = DecodeConsoleOutput(buf.Bytes())
+	res.Truncated = buf.Truncated()
+
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		res.TimedOut = true
+		return res
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		res.Canceled = true
+		return res
+	}
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+			return res
+		}
+		res.Err = runErr
+		return res
+	}
+	res.ExitCode = 0
+	return res
+}
+
+func createKillOnCloseJobObject() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(
+		job,
+		windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+	); err != nil {
+		_ = windows.CloseHandle(job)
+		return 0, err
+	}
+	return job, nil
+}
+
+func assignPidToJob(job windows.Handle, pid int) {
+	if job == 0 || pid <= 0 {
+		return
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer func() {
+		_ = windows.CloseHandle(proc)
+	}()
+	_ = windows.AssignProcessToJobObject(job, proc)
 }
 
 func shellExecuteW(verb, file, params, workDir string) error {

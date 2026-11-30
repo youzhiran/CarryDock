@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -913,6 +914,9 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		if m.Item(tr.Open).Icon(menuIconPlay).Chosen() {
 			a.launchSoftware(swCopy, "")
 		}
+		if m.Item(tr.TileViewHelp).Icon(menuIconHelp).Chosen() {
+			a.openProgramHelpModal(swCopy, "", false)
+		}
 		m.Separator()
 	}
 
@@ -1249,6 +1253,136 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetPathBusy = false
 	a.swSettingsModalOpen = true
 	a.refreshSoftwareUserPathPresence()
+}
+
+func (a *App) openProgramHelpModal(sw model.Software, exePath string, returnToSwSettings bool) {
+	tr := a.tr()
+	targetExe := strings.TrimSpace(exePath)
+	if targetExe == "" {
+		targetExe = strings.TrimSpace(sw.ExecutablePath)
+	}
+	if !sw.InstallExists || targetExe == "" {
+		a.toast(tr.Warning, tr.HelpNoExecutable)
+		return
+	}
+
+	var choices []string
+	if sw.InstallPath != "" {
+		choices = a.softwareSvc.FindExecutablesInDirectory(sw.InstallPath)
+	}
+	hasTarget := false
+	for _, c := range choices {
+		if winutil.SamePath(c, targetExe) {
+			targetExe = c
+			hasTarget = true
+			break
+		}
+	}
+	if !hasTarget {
+		choices = append([]string{targetExe}, choices...)
+	}
+
+	a.helpTarget = sw
+	a.helpExecChoices = choices
+	a.helpSelectedExe = targetExe
+	a.helpArgs = winutil.DefaultHelpArgs
+	a.helpReturnToSwSettings = returnToSwSettings
+	a.helpModalOpen = true
+	a.runProgramHelp()
+}
+
+func (a *App) runProgramHelp() {
+	if a.helpCancel != nil {
+		a.helpCancel()
+		a.helpCancel = nil
+	}
+	a.helpRunSeq++
+	seq := a.helpRunSeq
+
+	exePath := strings.TrimSpace(a.helpSelectedExe)
+	if exePath == "" {
+		exePath = strings.TrimSpace(a.helpTarget.ExecutablePath)
+	}
+	args := strings.TrimSpace(a.helpArgs)
+	target := a.helpTarget
+
+	a.helpOutput = ""
+	a.helpErr = ""
+	a.helpExitCode = -1
+	a.helpTimedOut = false
+	a.helpCanceled = false
+	a.helpTruncated = false
+	a.helpDuration = 0
+	a.helpScrollState = ui.ScrollState{}
+	a.helpLoading = true
+	a.helpCmdDisplay = winutil.FormatHelpCommandLine(exePath, args)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	a.helpCancel = cancel
+
+	runner := a.helpRunner
+	if runner == nil {
+		runner = winutil.RunProgramHelp
+	}
+
+	go func() {
+		res := runner(ctx, exePath, target.InstallPath, winutil.HelpCommandOptions{
+			Args:       args,
+			Env:        target.LaunchEnv,
+			InstallDir: target.InstallPath,
+		})
+		cancel()
+
+		a.update(func() {
+			if a.helpRunSeq != seq || !a.helpModalOpen {
+				return
+			}
+			a.helpCancel = nil
+			a.helpLoading = false
+			if res.CommandLine != "" {
+				a.helpCmdDisplay = res.CommandLine
+			}
+			a.helpOutput = res.Output
+			a.helpExitCode = res.ExitCode
+			a.helpTimedOut = res.TimedOut
+			a.helpCanceled = res.Canceled
+			a.helpTruncated = res.Truncated
+			a.helpDuration = res.Duration
+			if res.Err != nil {
+				a.helpErr = res.Err.Error()
+			}
+		})
+	}()
+}
+
+func (a *App) stopProgramHelp() {
+	if a.helpCancel != nil {
+		a.helpCancel()
+	}
+}
+
+func (a *App) closeProgramHelpModal() {
+	if a.helpCancel != nil {
+		a.helpCancel()
+		a.helpCancel = nil
+	}
+	a.helpRunSeq++
+	a.helpLoading = false
+	a.helpModalOpen = false
+	if a.helpReturnToSwSettings {
+		a.helpReturnToSwSettings = false
+		a.swSettingsModalOpen = true
+	}
+}
+
+func formatHelpDuration(d time.Duration) string {
+	if d < time.Millisecond {
+		return "<1ms"
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
 func (a *App) refreshSoftwareUserPathPresence() {

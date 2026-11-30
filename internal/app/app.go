@@ -200,6 +200,28 @@ type App struct {
 	swSetPathLoading    bool
 	swSetPathBusy       bool
 
+	// 查看程序帮助弹窗（--help）
+	helpModalOpen          bool
+	helpReturnToSwSettings bool
+	helpTarget             model.Software
+	helpExecChoices        []string
+	helpSelectedExe        string
+	helpArgs               string
+	helpLoading            bool
+	helpCmdDisplay         string
+	helpOutput             string
+	helpErr                string
+	helpExitCode           int
+	helpTimedOut           bool
+	helpCanceled           bool
+	helpTruncated          bool
+	helpDuration           time.Duration
+	helpRunSeq             uint64
+	helpCancel             context.CancelFunc
+	helpScrollState        ui.ScrollState
+	helpRunner             func(context.Context, string, string, winutil.HelpCommandOptions) winutil.HelpCommandResult
+	clipboardWriter        func(string)
+
 	// 批量扫描与统一关联弹窗
 	scanConfirmOpen   bool
 	scanCreateBackup  bool
@@ -421,6 +443,14 @@ func (a *App) showInfo(title, body string) {
 	a.infoModalOpen = true
 }
 
+func (a *App) writeClipboard(text string) {
+	if a.clipboardWriter != nil {
+		a.clipboardWriter(text)
+		return
+	}
+	mygo.Clipboard.WriteText(text)
+}
+
 func (a *App) requestNavigate(target pageID) {
 	if target == a.page {
 		return
@@ -456,6 +486,7 @@ func (a *App) anyModalOpen() bool {
 		a.deleteModalOpen ||
 		a.renameModalOpen ||
 		a.swSettingsModalOpen ||
+		a.helpModalOpen ||
 		a.scanConfirmOpen ||
 		a.scanProgressOpen ||
 		a.assocModalOpen ||
