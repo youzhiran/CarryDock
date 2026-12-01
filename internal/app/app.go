@@ -19,6 +19,7 @@ import (
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 type pageID string
@@ -339,6 +340,23 @@ type App struct {
 	reinstallConfirmOpen bool
 	onUpdateCheckDone    func()
 
+	// 更新日志弹窗与 Markdown 渲染状态
+	latestReleaseCache          *updater.ReleaseInfo
+	changelogMDOpts             markdown.Options
+	changelogModalOpen          bool
+	changelogMode               changelogMode
+	changelogCurrentLoading     bool
+	changelogCurrentFetched     bool
+	changelogCurrentVer         string
+	changelogCurrentDate        string
+	changelogCurrentBody        string
+	changelogCurrentURL         string
+	changelogCurrentFallback    bool
+	changelogCurrentFallbackVer string
+	changelogCurrentErr         string
+	changelogLatestLoading      bool
+	changelogLatestErr          string
+
 	// 类磁贴启动器与系统托盘/悬浮窗口状态
 	launcherLayout        launcher.Layout
 	launcherPage          launcherViewState
@@ -640,6 +658,7 @@ func (a *App) anyModalOpen() bool {
 		a.extModalOpen ||
 		a.updateModalOpen ||
 		a.reinstallConfirmOpen ||
+		a.changelogModalOpen ||
 		a.launcherGroupModalOpen ||
 		a.launcherTileModalOpen ||
 		a.launcherHiddenModalOpen

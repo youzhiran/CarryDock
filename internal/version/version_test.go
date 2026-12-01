@@ -52,3 +52,52 @@ func TestResolveBuildTime(t *testing.T) {
 		t.Fatalf("final fallback mismatch: got %q, want %q", gotNone, "dev")
 	}
 }
+
+func TestChangelogExtraction(t *testing.T) {
+	sample := `# Changelog
+
+## [Unreleased]
+
+<!--
+### 新增
+- placeholder
+-->
+
+## [0.9.3+108] - 2026-11-25
+
+### 新增
+- **功能 A**
+
+## [0.9.2+107] - 2026-11-23
+
+- 功能 B
+`
+
+	// 1. 精确匹配并忽略 HTML 注释
+	ver, date, body, ok := ExtractVersionChangelog(sample, "v0.9.3+108")
+	if !ok || ver != "0.9.3+108" || date != "2026-11-25" || body != "### 新增\n- **功能 A**" {
+		t.Fatalf("exact match failed: ok=%v ver=%q date=%q body=%q", ok, ver, date, body)
+	}
+
+	// 2. SemVer 主版本号回退匹配
+	ver, date, body, ok = ExtractVersionChangelog(sample, "0.9.2+999")
+	if !ok || ver != "0.9.2+107" || date != "2026-11-23" || body != "- 功能 B" {
+		t.Fatalf("semver fallback failed: ok=%v ver=%q date=%q body=%q", ok, ver, date, body)
+	}
+
+	// 3. 未收录版本返回 false，同时 ExtractLatestRecordedChangelog 跳过空 Unreleased 返回最近版本
+	if _, _, _, ok := ExtractVersionChangelog(sample, "0.9.4+109"); ok {
+		t.Fatalf("expected missing version to return ok=false")
+	}
+	latestVer, latestDate, latestBody, ok := ExtractLatestRecordedChangelog(sample)
+	if !ok || latestVer != "0.9.3+108" || latestDate != "2026-11-25" || latestBody == "" {
+		t.Fatalf("ExtractLatestRecordedChangelog mismatch: ok=%v ver=%q date=%q body=%q", ok, latestVer, latestDate, latestBody)
+	}
+
+	// 4. 非空 Unreleased 优先返回
+	withUnreleased := "## [Unreleased]\n\n- 开发中特性\n\n" + sample[len("# Changelog\n\n"):]
+	uVer, _, uBody, ok := ExtractLatestRecordedChangelog(withUnreleased)
+	if !ok || uVer != "Unreleased" || uBody != "- 开发中特性" {
+		t.Fatalf("expected non-empty Unreleased first, got ok=%v ver=%q body=%q", ok, uVer, uBody)
+	}
+}

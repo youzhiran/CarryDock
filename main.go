@@ -11,6 +11,7 @@ import (
 	"carrydock/internal/software"
 	"carrydock/internal/storage"
 	"carrydock/internal/updater"
+	"carrydock/internal/version"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -18,7 +19,11 @@ import (
 //go:embed assets/icon.png
 var appIconPNG []byte
 
+//go:embed CHANGELOG.md
+var embeddedChangelog string
+
 func main() {
+	version.SetEmbeddedChangelog(embeddedChangelog)
 	settingsSvc := settings.NewService(storage.Default())
 	if err := logger.ConfigureWithLevel(
 		settingsSvc.GetEnableFileLogging(),

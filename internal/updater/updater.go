@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,10 +23,12 @@ import (
 
 const defaultGitHubReleaseURL = "https://api.github.com/repos/youzhiran/CarryDock/releases/latest"
 
-// ReleaseInfo 描述远程最新发行版信息。
+// ReleaseInfo 描述远程发行版信息。
 type ReleaseInfo struct {
 	Version     string
 	Changelog   string
+	PublishedAt string
+	HTMLURL     string
 	DownloadURL string
 	AssetName   string
 }
@@ -63,7 +66,7 @@ func NewServiceWithEndpoint(repoURL string, client *http.Client) *Service {
 // 修复了原版一次检查请求两次 GitHub API、以及无 +buildNumber 后缀时无法判断更新的问题。
 func (s *Service) CheckForUpdate(ctx context.Context, forceReinstall bool) (hasUpdate bool, info *ReleaseInfo, err error) {
 	logger.Info("开始检查应用更新: 当前版本=%s (强制重装=%v)", version.FullVersion(), forceReinstall)
-	info, err = s.fetchLatestRelease(ctx)
+	info, err = s.fetchReleaseFromURL(ctx, s.repoURL, true)
 	if err != nil {
 		logger.Warn("检查应用更新失败: %v", err)
 		return false, nil, err
@@ -77,58 +80,114 @@ func (s *Service) CheckForUpdate(ctx context.Context, forceReinstall bool) (hasU
 	return hasUpdate, info, nil
 }
 
-func (s *Service) fetchLatestRelease(ctx context.Context) (*ReleaseInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.repoURL, nil)
+// FetchLatestRelease 获取最新发行版元数据与更新日志（不强制要求包含 Windows 安装包附件）。
+func (s *Service) FetchLatestRelease(ctx context.Context) (*ReleaseInfo, error) {
+	return s.fetchReleaseFromURL(ctx, s.repoURL, false)
+}
+
+// FetchReleaseByTag 按版本号获取对应 GitHub Release Tag 的发行版信息与更新日志。
+func (s *Service) FetchReleaseByTag(ctx context.Context, targetVersion string) (*ReleaseInfo, error) {
+	ver := strings.TrimSpace(targetVersion)
+	ver = strings.TrimPrefix(ver, "v")
+	ver = strings.TrimPrefix(ver, "V")
+	if ver == "" {
+		return nil, fmt.Errorf("版本号为空")
+	}
+	candidates := []string{"v" + ver, ver}
+	var lastErr error
+	for _, tag := range candidates {
+		tagURL := buildTagReleaseURL(s.repoURL, tag)
+		info, statusCode, err := s.fetchReleaseWithStatus(ctx, tagURL, false)
+		if err == nil {
+			return info, nil
+		}
+		lastErr = err
+		if statusCode != http.StatusNotFound {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+func buildTagReleaseURL(repoURL, tag string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(repoURL), "/")
+	escaped := url.PathEscape(tag)
+	if strings.HasSuffix(trimmed, "/latest") {
+		return strings.TrimSuffix(trimmed, "/latest") + "/tags/" + escaped
+	}
+	return trimmed + "/tags/" + escaped
+}
+
+func (s *Service) fetchReleaseFromURL(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, error) {
+	info, _, err := s.fetchReleaseWithStatus(ctx, rawURL, requireAsset)
+	return info, err
+}
+
+func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("User-Agent", "CarryDock/"+version.Version)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("连接 GitHub 失败: %w", err)
+		return nil, 0, fmt.Errorf("连接 GitHub 失败: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return nil, err
+		return nil, resp.StatusCode, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		var errPayload struct {
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(body, &errPayload) == nil && errPayload.Message != "" {
-			return nil, fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, errPayload.Message)
+			return nil, resp.StatusCode, fmt.Errorf("GitHub HTTP %d: %s", resp.StatusCode, errPayload.Message)
 		}
-		return nil, fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
 	}
 
 	var release struct {
-		TagName string `json:"tag_name"`
-		Body    string `json:"body"`
-		Assets  []struct {
+		TagName     string `json:"tag_name"`
+		Body        string `json:"body"`
+		PublishedAt string `json:"published_at"`
+		HTMLURL     string `json:"html_url"`
+		Assets      []struct {
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
 	if err := json.Unmarshal(body, &release); err != nil {
-		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
 	}
 
+	publishedDate := strings.TrimSpace(release.PublishedAt)
+	if parsed, err := time.Parse(time.RFC3339, publishedDate); err == nil {
+		publishedDate = parsed.In(time.Local).Format("2006-01-02")
+	}
+
+	info := &ReleaseInfo{
+		Version:     release.TagName,
+		Changelog:   release.Body,
+		PublishedAt: publishedDate,
+		HTMLURL:     strings.TrimSpace(release.HTMLURL),
+	}
 	for _, asset := range release.Assets {
 		lower := strings.ToLower(asset.Name)
 		if strings.HasSuffix(lower, ".zip") || strings.Contains(lower, "windows") {
-			return &ReleaseInfo{
-				Version:     release.TagName,
-				Changelog:   release.Body,
-				DownloadURL: asset.BrowserDownloadURL,
-				AssetName:   asset.Name,
-			}, nil
+			info.DownloadURL = asset.BrowserDownloadURL
+			info.AssetName = asset.Name
+			return info, resp.StatusCode, nil
 		}
 	}
-	return nil, fmt.Errorf("GitHub Release (%s) 中未找到 Windows 更新包", release.TagName)
+	if requireAsset {
+		return nil, resp.StatusCode, fmt.Errorf("GitHub Release (%s) 中未找到 Windows 更新包", release.TagName)
+	}
+	return info, resp.StatusCode, nil
 }
 
 var buildNumberRe = regexp.MustCompile(`\+(\d+)$`)

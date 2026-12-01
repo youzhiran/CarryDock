@@ -657,6 +657,25 @@ func (a *App) settingsView(c *ui.Context) {
 
 					ui.Divider(c).Background(p.cardBorder)
 
+					ui.Row(c).Padding(4, 8).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Icon(c, iconFileText).FontSize(15).TextColor(t.TextMuted).Shrink(0)
+						ui.Text(c, tr.SettingsChangelog).FontSize(13).Bold().Grow(1).MinWidth(0)
+						if ui.Button(c.Key("set-changelog-current"), "").Label(tr.SettingsCurrentChangelog).Children(func() {
+							ui.Icon(c, iconFileText).FontSize(14).Shrink(0)
+							ui.Text(c, tr.SettingsCurrentChangelog).SingleLine()
+						}).Clicked() {
+							a.openChangelogModal(changelogModeCurrent)
+						}
+						if ui.Button(c.Key("set-changelog-latest"), "").Label(tr.SettingsLatestChangelog).Children(func() {
+							ui.Icon(c, iconGlobe).FontSize(14).Shrink(0)
+							ui.Text(c, tr.SettingsLatestChangelog).SingleLine()
+						}).Clicked() {
+							a.openChangelogModal(changelogModeLatest)
+						}
+					})
+
+					ui.Divider(c).Background(p.cardBorder)
+
 					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 							ui.Text(c, tr.SettingsCheckUpdateOnStartup).FontSize(13).Bold()
@@ -1283,6 +1302,10 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				}
 				a.toast(tr.Error, err.Error())
 				return
+			}
+			if info != nil {
+				cachedCopy := *info
+				a.latestReleaseCache = &cachedCopy
 			}
 			if !hasUpdate || info == nil {
 				if !forceReinstall {

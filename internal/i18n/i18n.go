@@ -449,6 +449,9 @@ type Strings struct {
 	SettingsBuildTime                string
 	SettingsWebsite                  string
 	SettingsGitHub                   string
+	SettingsChangelog                string
+	SettingsCurrentChangelog         string
+	SettingsLatestChangelog          string
 	SettingsCheckUpdate              string
 	SettingsCheckUpdateOnStartup     string
 	SettingsCheckUpdateOnStartupMsg  string
@@ -478,6 +481,18 @@ type Strings struct {
 	UpdateInstalling      string
 	UpdateCancelled       string
 	UpdateFailedFmt       string
+
+	// Changelog Dialog
+	ChangelogModalTitle         string
+	ChangelogTabCurrent         string
+	ChangelogTabLatest          string
+	ChangelogLoading            string
+	ChangelogEmpty              string
+	ChangelogLoadFailedFmt      string
+	ChangelogCurrentFallbackFmt string
+	ChangelogViewOnGitHub       string
+	ChangelogUpdateNow          string
+	ChangelogUpToDateBadge      string
 
 	// Developer Options
 	DevTitle            string
@@ -1012,6 +1027,9 @@ var zhStrings = Strings{
 	SettingsBuildTime:                "构建时间",
 	SettingsWebsite:                  "官方网站",
 	SettingsGitHub:                   "GitHub 仓库",
+	SettingsChangelog:                "更新日志",
+	SettingsCurrentChangelog:         "当前版本更新日志",
+	SettingsLatestChangelog:          "最新版本更新日志",
 	SettingsCheckUpdate:              "检查更新",
 	SettingsCheckUpdateOnStartup:     "启动时检查更新",
 	SettingsCheckUpdateOnStartupMsg:  "应用启动时自动在后台静默检查新版本",
@@ -1040,6 +1058,17 @@ var zhStrings = Strings{
 	UpdateInstalling:      "正在准备安装更新...",
 	UpdateCancelled:       "下载已取消。",
 	UpdateFailedFmt:       "更新失败：%s",
+
+	ChangelogModalTitle:         "更新日志",
+	ChangelogTabCurrent:         "当前版本",
+	ChangelogTabLatest:          "最新版本",
+	ChangelogLoading:            "正在获取更新日志...",
+	ChangelogEmpty:              "暂无更新日志内容。",
+	ChangelogLoadFailedFmt:      "获取更新日志失败：%s",
+	ChangelogCurrentFallbackFmt: "当前版本 %s 暂无独立发版记录，以下展示内置历史更新日志（最近记录：%s）。",
+	ChangelogViewOnGitHub:       "在 GitHub 查看",
+	ChangelogUpdateNow:          "立即更新",
+	ChangelogUpToDateBadge:      "已是最新",
 
 	DevTitle:            "开发者选项",
 	DevHint:             "隐藏调试页面，用于测试可执行文件图标和元信息提取。",
@@ -1573,6 +1602,9 @@ var enStrings = Strings{
 	SettingsBuildTime:                "Build Time",
 	SettingsWebsite:                  "Official Website",
 	SettingsGitHub:                   "GitHub Repository",
+	SettingsChangelog:                "Changelog",
+	SettingsCurrentChangelog:         "Current Version Changelog",
+	SettingsLatestChangelog:          "Latest Version Changelog",
 	SettingsCheckUpdate:              "Check for Updates",
 	SettingsCheckUpdateOnStartup:     "Check for Updates on Startup",
 	SettingsCheckUpdateOnStartupMsg:  "Automatically check for new versions in the background on startup",
@@ -1601,6 +1633,17 @@ var enStrings = Strings{
 	UpdateInstalling:      "Preparing to install update...",
 	UpdateCancelled:       "Download cancelled.",
 	UpdateFailedFmt:       "Update failed: %s",
+
+	ChangelogModalTitle:         "Changelog",
+	ChangelogTabCurrent:         "Current",
+	ChangelogTabLatest:          "Latest",
+	ChangelogLoading:            "Loading release notes...",
+	ChangelogEmpty:              "No release notes available.",
+	ChangelogLoadFailedFmt:      "Failed to load release notes: %s",
+	ChangelogCurrentFallbackFmt: "No dedicated release notes for %s yet; showing bundled changelog (latest recorded: %s).",
+	ChangelogViewOnGitHub:       "View on GitHub",
+	ChangelogUpdateNow:          "Update Now",
+	ChangelogUpToDateBadge:      "Up to Date",
 
 	DevTitle:            "Developer Options",
 	DevHint:             "Hidden debug screen for testing executable icon and metadata extraction.",

@@ -36,6 +36,7 @@ func (a *App) modalsView(c *ui.Context) {
 	a.unsavedSettingsModalView(c)
 	a.updateModalView(c)
 	a.reinstallConfirmModalView(c)
+	a.changelogModalView(c)
 	a.devIconTestModalView(c)
 	a.launcherModalsView(c, false)
 }
@@ -916,12 +917,26 @@ func (a *App) updateModalView(c *ui.Context) {
 	info := a.updateInfo
 
 	ui.Modal(c.Key("modal-update"), &a.updateModalOpen, func() {
-		ui.Column(c).Width(480).Gap(12).Children(func() {
+		winW, winH := c.Size()
+		if winW <= 0 {
+			winW = 1020
+		}
+		if winH <= 0 {
+			winH = 720
+		}
+		maxModalW := max(float32(320), winW-72)
+		modalW := min(max(winW*0.54, 480), 680)
+		if modalW > maxModalW {
+			modalW = maxModalW
+		}
+		notesH := min(max(winH-360, 170), 340)
+
+		ui.Column(c).Width(modalW).Gap(12).Children(func() {
 			ui.Text(c, i18n.Fmt(tr.UpdateNewVersionFmt, info.Version)).FontSize(16).Bold()
 			ui.Text(c, tr.UpdateContent).FontSize(13).Bold()
-			ui.Scroll(c.Key("update-notes-scroll")).Height(170).Padding(12).Radius(10).
+			ui.Scroll(c.Key("update-notes-scroll")).Height(notesH).FillWidth().Padding(12).Radius(10).
 				Background(paletteOf(t).subtleBg).Border(1, paletteOf(t).cardBorder).Children(func() {
-				ui.Text(c, info.Changelog).FontSize(12).Selectable()
+				a.renderChangelogBody(c, "update-notes-body", info.Changelog)
 			})
 
 			if a.updateDownloading || a.updateInstalling || a.updateStatus != "" {

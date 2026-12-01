@@ -280,3 +280,51 @@ func TestCheckForUpdateWithMockEndpoint(t *testing.T) {
 		t.Fatalf("expected error result, got hasUpdate=%v info=%+v err=%v", hasUpdate, info, err)
 	}
 }
+
+func TestFetchLatestAndTagReleaseNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/releases/latest":
+			_, _ = w.Write([]byte(`{
+				"tag_name": "v0.9.5+110",
+				"body": "### 新增\n- **Markdown** 支持",
+				"published_at": "2026-12-01T10:00:00Z",
+				"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v0.9.5%2B110",
+				"assets": []
+			}`))
+		case "/releases/tags/v0.9.4+109":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
+		case "/releases/tags/0.9.4+109":
+			_, _ = w.Write([]byte(`{
+				"tag_name": "0.9.4+109",
+				"body": "- 历史版本修复",
+				"published_at": "2026-11-28T08:00:00Z",
+				"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/0.9.4%2B109",
+				"assets": []
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+
+	latest, err := svc.FetchLatestRelease(context.Background())
+	if err != nil {
+		t.Fatalf("FetchLatestRelease failed: %v", err)
+	}
+	if latest.Version != "v0.9.5+110" || latest.PublishedAt != "2026-12-01" || !strings.Contains(latest.Changelog, "**Markdown**") || latest.HTMLURL == "" {
+		t.Fatalf("unexpected FetchLatestRelease result: %+v", latest)
+	}
+
+	tagged, err := svc.FetchReleaseByTag(context.Background(), "0.9.4+109")
+	if err != nil {
+		t.Fatalf("FetchReleaseByTag fallback failed: %v", err)
+	}
+	if tagged.Version != "0.9.4+109" || tagged.Changelog != "- 历史版本修复" || tagged.PublishedAt != "2026-11-28" {
+		t.Fatalf("unexpected FetchReleaseByTag result: %+v", tagged)
+	}
+}

@@ -2088,3 +2088,114 @@ func TestContextMenuShowsLaunchOtherForAltExecutablesWithoutPresets(t *testing.T
 		t.Fatalf("did not expect Launch Other Program submenu when only main exe exists without presets, access: %+v", tt.AccessAll())
 	}
 }
+
+func TestIsMarkdownContent(t *testing.T) {
+	mdCases := []string{
+		"### 新增\n- 修复问题",
+		"- 支持 **加粗** 文本",
+		"1. 第一项\n2. 第二项",
+		"修复了 `config.json` 读取问题",
+		"详情查看 [发布页](https://github.com/youzhiran/CarryDock)",
+		"> 注意：请先备份数据",
+		"```go\nfmt.Println(1)\n```",
+	}
+	for _, src := range mdCases {
+		if !isMarkdownContent(src) {
+			t.Fatalf("expected isMarkdownContent(%q) = true", src)
+		}
+	}
+
+	plainCases := []string{
+		"",
+		"   \n  ",
+		"v0.9.4+109\n修复了部分已知问题，提升稳定性。",
+		"Release 1.0.0: performance improvements and bug fixes.",
+	}
+	for _, src := range plainCases {
+		if isMarkdownContent(src) {
+			t.Fatalf("expected isMarkdownContent(%q) = false", src)
+		}
+	}
+}
+
+func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
+	prevEmbedded := version.EmbeddedChangelog()
+	t.Cleanup(func() {
+		version.SetEmbeddedChangelog(prevEmbedded)
+	})
+	version.SetEmbeddedChangelog("## [" + version.FullVersion() + "] - 2026-12-01\n\n### 当前版本新增\n- 内置 **当前更新说明** 与 `local_cfg` 支持\n")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/releases/latest":
+			_, _ = w.Write([]byte(`{
+				"tag_name": "v99.0.0+9999",
+				"body": "### 最新版特性\n- 支持 **Markdown 渲染** 与 ` + "`auto_detect`" + `",
+				"published_at": "2026-12-02T09:00:00Z",
+				"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.0.0%2B9999",
+				"assets": [
+					{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/CarryDock.zip"}
+				]
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	swSvc := software.NewService(setSvc)
+	updSvc := updater.NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+	a := New(setSvc, swSvc, updSvc, nil)
+	a.page = pageSettings
+
+	tt := ui.NewTester(a.View, 1020, 760)
+	tt.Scroll(500, 300, 0, 2600)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleButton, "当前版本更新日志"); !ok {
+		t.Fatalf("expected 当前版本更新日志 button in Settings About card, texts: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "最新版本更新日志"); !ok {
+		t.Fatalf("expected 最新版本更新日志 button in Settings About card, texts: %q", tt.Texts())
+	}
+
+	// 1. 点击「当前版本更新日志」，验证内置当前版本 Markdown 渲染
+	clickLabel(t, tt, "当前版本更新日志")
+	if !a.changelogModalOpen || a.changelogMode != changelogModeCurrent {
+		t.Fatalf("expected changelog modal opened in current mode, open=%v mode=%v", a.changelogModalOpen, a.changelogMode)
+	}
+	if !tt.HasText("当前版本新增") || !tt.HasText("当前更新说明") || tt.HasText("### 当前版本新增") || tt.HasText("**当前更新说明**") {
+		t.Fatalf("expected rendered Markdown for current changelog without raw syntax, texts: %q", tt.Texts())
+	}
+
+	// 2. 切换到「最新版本」，等待远程获取并验证 Markdown 渲染及「立即更新」跳转
+	clickLabel(t, tt, "最新版本")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.changelogLatestLoading && a.latestReleaseCache != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+
+	if a.latestReleaseCache == nil || a.latestReleaseCache.Version != "v99.0.0+9999" {
+		t.Fatalf("expected latest release cached, got %+v err=%q", a.latestReleaseCache, a.changelogLatestErr)
+	}
+	if !tt.HasText("v99.0.0+9999") || !tt.HasText("最新版特性") || !tt.HasText("Markdown 渲染") || tt.HasText("### 最新版特性") || tt.HasText("**Markdown 渲染**") {
+		t.Fatalf("expected rendered Markdown for latest changelog without raw syntax, texts: %q", tt.Texts())
+	}
+
+	// 3. 点击「立即更新」跳转到更新弹窗，同样以 Markdown 渲染更新日志
+	clickLabel(t, tt, "立即更新")
+	if a.changelogModalOpen || !a.updateModalOpen {
+		t.Fatalf("expected transition from changelog modal to update modal, cl=%v upd=%v", a.changelogModalOpen, a.updateModalOpen)
+	}
+	if !tt.HasText("最新版特性") || !tt.HasText("Markdown 渲染") || tt.HasText("### 最新版特性") {
+		t.Fatalf("expected rendered Markdown in update modal, texts: %q", tt.Texts())
+	}
+}
