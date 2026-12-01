@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carrydock/internal/i18n"
+	"carrydock/internal/launcher"
 	"carrydock/internal/logger"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
@@ -24,6 +25,7 @@ type pageID string
 
 const (
 	pageHome     pageID = "home"
+	pageLauncher pageID = "launcher"
 	pageArchive  pageID = "archive"
 	pageBackup   pageID = "backup"
 	pageSettings pageID = "settings"
@@ -68,12 +70,51 @@ type altExecEntry struct {
 	paths   []string
 }
 
+type tileDragState struct {
+	active           bool
+	tileID           string
+	sourceGroupID    string
+	accumDX          float32
+	accumDY          float32
+	startWinX        float32
+	startWinY        float32
+	tileW            float32
+	tileH            float32
+	targetGroupID    string
+	targetCol        int
+	targetRow        int
+	hasTarget        bool
+	mergeCandidateID string
+	mergeHoverSince  time.Time
+	mergeReady       bool
+}
+
+type launcherViewState struct {
+	searchQuery        string
+	focusSearch        bool
+	selectedID         string
+	hasPendingNavDir   bool
+	pendingNavDir      launcher.Direction
+	scrollState        ui.ScrollState
+	drag               tileDragState
+	groupGridRects     map[string]ui.Rect
+	tileRects          map[string]ui.Rect
+	editingGroupID     string
+	editingGroupText   string
+	focusGroupEdit     bool
+	expandedFolderID   string
+	editingFolderTitle bool
+	folderTitleDraft   string
+}
+
 // App 持有 CarryDock 原生 UI 的全部应用状态与核心服务引用。
 type App struct {
 	win         *mygo.Window
 	appIcon     *ui.Bitmap
+	appIconPNG  []byte
 	settingsSvc *settings.Service
 	softwareSvc *software.Service
+	launcherSvc *launcher.Service
 	updaterSvc  *updater.Service
 
 	// 全局外观与导航状态
@@ -297,6 +338,47 @@ type App struct {
 	updateCancel         context.CancelFunc
 	reinstallConfirmOpen bool
 	onUpdateCheckDone    func()
+
+	// 类磁贴启动器与系统托盘/悬浮窗口状态
+	launcherLayout        launcher.Layout
+	launcherPage          launcherViewState
+	launcherOverlay       launcherViewState
+	tray                  *mygo.Tray
+	launcherWin           *mygo.Window
+	launcherVisible       bool
+	launcherLastBlurAt    time.Time
+	launcherOverlayPinned bool
+	registeredHotkey      string
+	launcherHotkeyErr     string
+	quitting              bool
+
+	// 设置页：启动器选项草稿状态
+	setLauncherEnabled      bool
+	setLauncherHotkey       string
+	recordingHotkey         bool
+	recordingHotkeyFocus    bool
+	recordingHotkeyHint     string
+	setLauncherHideOnLaunch bool
+	setLauncherHideOnBlur   bool
+	setCloseToTray          bool
+	setLauncherGridCols     int
+
+	// 启动器分组、磁贴自定义与隐藏管理弹窗
+	launcherGroupModalOpen       bool
+	launcherGroupModalOverlay    bool
+	launcherGroupEditID          string
+	launcherGroupNameInput       string
+	launcherGroupNameErr         string
+	launcherTileModalOpen        bool
+	launcherTileModalOverlay     bool
+	launcherTileEditSwID         string
+	launcherTileDraftSize        launcher.TileSize
+	launcherTileDraftColor       string
+	launcherTileDraftLabel       string
+	launcherTileColorPopoverOpen bool
+	launcherTileColorDraft       ui.Color
+	launcherHiddenModalOpen      bool
+	launcherHiddenModalOverlay   bool
 }
 
 // New 创建并初始化 CarryDock 应用状态。
@@ -305,11 +387,19 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 	if len(iconPNG) > 0 {
 		appBmp, _ = ui.DecodeBitmap(iconPNG)
 	}
+	launcherSvc := launcher.NewService(filepath.Dir(settingsSvc.ConfigFilePath()))
+	loadedLayout, err := launcherSvc.Load()
+	if err != nil {
+		logger.Warn("加载启动器布局失败: %v", err)
+	}
 	a := &App{
 		appIcon:          appBmp,
+		appIconPNG:       iconPNG,
 		settingsSvc:      settingsSvc,
 		softwareSvc:      softwareSvc,
+		launcherSvc:      launcherSvc,
 		updaterSvc:       updaterSvc,
+		launcherLayout:   loadedLayout,
 		page:             pageHome,
 		sidebarOpen:      true,
 		installedFontMap: make(map[string]string),
@@ -332,6 +422,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.reloadHome()
 	a.reloadArchives()
 	a.checkUpdateOnStartupIfEnabled()
+	a.setupSystemIntegration()
 }
 
 func (a *App) checkUpdateOnStartupIfEnabled() {
@@ -426,9 +517,14 @@ func (a *App) tr() i18n.Strings {
 }
 
 func (a *App) syncWindowTitle() {
+	tr := a.tr()
 	if a.win != nil {
-		a.win.SetTitle(a.tr().AppName)
+		a.win.SetTitle(tr.AppName)
 	}
+	if a.launcherWin != nil {
+		a.launcherWin.SetTitle(tr.LauncherWindowTitle)
+	}
+	a.rebuildTrayMenu()
 }
 
 func (a *App) applyNativeThemeMode() {
@@ -444,15 +540,33 @@ func (a *App) applyNativeThemeMode() {
 	}
 	mygo.Theme.SetSource(src)
 	a.win.SetWindowButtonsTheme(src)
+	if a.launcherWin != nil {
+		a.launcherWin.SetWindowButtonsTheme(src)
+		a.launcherWin.Invalidate()
+	}
 }
 
 // update 安全地在主线程更新状态并请求重绘；在无窗口单元测试环境下直接执行。
 func (a *App) update(fn func()) {
 	if a.win != nil {
-		a.win.Update(fn)
+		a.win.Update(func() {
+			fn()
+			if a.launcherWin != nil {
+				a.launcherWin.Invalidate()
+			}
+		})
 		return
 	}
 	fn()
+}
+
+func (a *App) invalidateBothWindows() {
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+	if a.launcherWin != nil {
+		a.launcherWin.Invalidate()
+	}
 }
 
 func (a *App) toast(title, desc string) {
@@ -490,11 +604,16 @@ func (a *App) requestNavigate(target pageID) {
 }
 
 func (a *App) navigateNow(target pageID) {
+	a.stopHotkeyRecording(true)
 	a.page = target
 	a.reorderMode = false
 	switch target {
 	case pageHome:
 		a.reloadHome()
+	case pageLauncher:
+		if len(a.managed) == 0 && len(a.unmanaged) == 0 && !a.homeLoading {
+			a.reloadHome()
+		}
 	case pageArchive, pageBackup:
 		a.reloadArchives()
 	case pageSettings:
@@ -520,12 +639,14 @@ func (a *App) anyModalOpen() bool {
 		a.backupModalOpen ||
 		a.extModalOpen ||
 		a.updateModalOpen ||
-		a.reinstallConfirmOpen
+		a.reinstallConfirmOpen ||
+		a.launcherGroupModalOpen ||
+		a.launcherTileModalOpen ||
+		a.launcherHiddenModalOpen
 }
 
-// View 是 MyGo 原生 UI 主视图构建函数。
-func (a *App) View(c *ui.Context) {
-	// 1. 应用主题（支持用户自定义深浅色模式与强调色，并应用优先字体回退链）
+// applyTheme 将全局主题模式、强调色与字体栈应用到当前窗口上下文。
+func (a *App) applyTheme(c *ui.Context) {
 	base := *c.Theme()
 	switch a.themeMode {
 	case settings.ThemeModeLight:
@@ -544,6 +665,12 @@ func (a *App) View(c *ui.Context) {
 	base.Font = settings.BuildFontStack(a.fontFamily)
 	c.SetTheme(&base)
 	c.SetMenuPresentation(ui.PopoverMenus)
+}
+
+// View 是 MyGo 原生 UI 主视图构建函数。
+func (a *App) View(c *ui.Context) {
+	// 1. 应用主题（支持用户自定义深浅色模式与强调色，并应用优先字体回退链）
+	a.applyTheme(c)
 
 	// 2. 派发后台入队的 Toast
 	if len(a.pendingToasts) > 0 {
@@ -553,11 +680,11 @@ func (a *App) View(c *ui.Context) {
 		a.pendingToasts = a.pendingToasts[:0]
 	}
 
-	// 3. 全局快捷键（仅在无活跃模态弹窗时响应）
-	if !a.anyModalOpen() {
+	// 3. 全局快捷键（仅在无活跃模态弹窗且未处于快捷键录制状态时响应）
+	if !a.anyModalOpen() && !a.recordingHotkey {
 		if c.Shortcut(0, ui.KeyF5) || c.Shortcut(ui.Cmd, ui.KeyR) {
 			switch a.page {
-			case pageHome:
+			case pageHome, pageLauncher:
 				a.reloadHome()
 			case pageArchive, pageBackup:
 				a.reloadArchives()
@@ -570,6 +697,8 @@ func (a *App) View(c *ui.Context) {
 			switch a.page {
 			case pageHome:
 				a.homeFocusSearch = true
+			case pageLauncher:
+				a.launcherPage.focusSearch = true
 			case pageArchive:
 				a.archiveFocusFind = true
 			case pageBackup:
@@ -584,6 +713,8 @@ func (a *App) View(c *ui.Context) {
 			a.requestNavigate(pageBackup)
 		} else if c.Shortcut(ui.Cmd, ui.Key4) {
 			a.requestNavigate(pageSettings)
+		} else if c.Shortcut(ui.Cmd, ui.Key5) || c.Shortcut(ui.Cmd, ui.KeyL) {
+			a.requestNavigate(pageLauncher)
 		}
 		if c.Shortcut(ui.Cmd, ui.KeyN) && a.page == pageHome && !a.reorderMode {
 			a.startAddSoftwarePicker()
@@ -612,6 +743,8 @@ func (a *App) View(c *ui.Context) {
 				switch a.page {
 				case pageHome:
 					a.homeView(c)
+				case pageLauncher:
+					a.launcherPageView(c)
 				case pageArchive:
 					a.archiveView(c)
 				case pageBackup:
@@ -661,6 +794,20 @@ func (a *App) titleBarView(c *ui.Context) {
 		}
 		ui.Text(c, tr.AppName).FontSize(13).Bold().SingleLine()
 		ui.Spacer(c)
+
+		launcherTip := tr.LauncherPopoutTooltip
+		if a.setLauncherEnabled && a.setLauncherHotkey != "" {
+			launcherTip = launcherTip + " (" + a.setLauncherHotkey + ")"
+		}
+		popBtn := ui.ButtonBase(c.Key("btn-titlebar-launcher")).Size(30, 28).Radius(6).Center().
+			Label(launcherTip).Tooltip(launcherTip)
+		popColor := applyHoverIconStyle(popBtn, t, false, false, nil)
+		popBtn.Children(func() {
+			ui.Icon(c, iconTiles).FontSize(15).TextColor(popColor)
+		})
+		if popBtn.Clicked() {
+			a.ShowFloatingLauncher()
+		}
 	})
 }
 
@@ -679,6 +826,7 @@ func (a *App) sidebarView(c *ui.Context) {
 	}
 	side.Children(func() {
 		a.navButton(c, pageHome, iconHome, tr.NavHome, len(a.managed)+len(a.unmanaged), false)
+		a.navButton(c, pageLauncher, iconTiles, tr.NavLauncher, launcher.CountVisibleTiles(a.reconciledLauncherLayout()), false)
 		a.navButton(c, pageArchive, iconArchive, tr.NavArchive, len(a.archives), false)
 		a.navButton(c, pageBackup, iconRestore, tr.NavBackup, len(a.backups), false)
 

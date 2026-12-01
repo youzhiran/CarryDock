@@ -12,6 +12,7 @@ import (
 
 	"carrydock/internal/archive"
 	"carrydock/internal/i18n"
+	"carrydock/internal/launcher"
 	"carrydock/internal/logger"
 	"carrydock/internal/settings"
 	"carrydock/internal/version"
@@ -69,6 +70,13 @@ func (a *App) loadSettingsSnapshot() {
 
 	a.devEnabled = a.settingsSvc.GetDeveloperOptionsEnabled()
 	a.useGrid = a.settingsSvc.GetUseGridLayout()
+
+	a.setLauncherEnabled = a.settingsSvc.GetLauncherEnabled()
+	a.setLauncherHotkey = a.settingsSvc.GetLauncherHotkey()
+	a.setLauncherHideOnLaunch = a.settingsSvc.GetLauncherHideOnLaunch()
+	a.setLauncherHideOnBlur = a.settingsSvc.GetLauncherHideOnBlur()
+	a.setCloseToTray = a.settingsSvc.GetCloseToTray()
+	a.setLauncherGridCols = a.settingsSvc.GetLauncherGridCols()
 }
 
 func (a *App) installPathDirty() bool {
@@ -551,7 +559,10 @@ func (a *App) settingsView(c *ui.Context) {
 					})
 				})
 
-				// 5. 日志设置
+				// 5. 磁贴启动器
+				a.launcherSettingsCardView(c)
+
+				// 6. 日志设置
 				settingsCard(c, iconFileText, tr.SettingsLogSettings, func() {
 					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -1363,4 +1374,358 @@ func (a *App) startDownloadAndInstallUpdate() {
 
 func fmtPercent(p float64) string {
 	return fmt.Sprintf("%.1f%%", p*100)
+}
+
+func (a *App) startHotkeyRecording() {
+	a.recordingHotkey = true
+	a.recordingHotkeyFocus = true
+	a.recordingHotkeyHint = ""
+	if a.win != nil && a.registeredHotkey != "" {
+		mygo.GlobalShortcut.Unregister(a.registeredHotkey)
+		a.registeredHotkey = ""
+	}
+}
+
+func (a *App) stopHotkeyRecording(resync bool) {
+	if !a.recordingHotkey {
+		return
+	}
+	a.recordingHotkey = false
+	a.recordingHotkeyFocus = false
+	a.recordingHotkeyHint = ""
+	if resync {
+		a.syncGlobalHotkey()
+	}
+}
+
+func (a *App) applyLauncherHotkey(raw string) {
+	tr := a.tr()
+	norm := settings.NormalizeLauncherHotkey(raw)
+	if norm == "" {
+		a.toast(tr.Error, tr.SettingsLauncherHotkeyInvalid)
+		return
+	}
+	a.recordingHotkey = false
+	a.recordingHotkeyFocus = false
+	a.recordingHotkeyHint = ""
+	a.setLauncherHotkey = norm
+	if err := a.settingsSvc.SaveLauncherHotkey(norm); err != nil {
+		a.logAndToastError(tr.Error, err)
+		return
+	}
+	a.syncGlobalHotkey()
+	if a.launcherHotkeyErr == "" {
+		a.toast(tr.Success, tr.SettingsLauncherHotkeySaved)
+	}
+}
+
+func formatHotkeyModifiers(mods ui.Modifiers) []string {
+	var parts []string
+	if mods&ui.Ctrl != 0 {
+		parts = append(parts, "Ctrl")
+	}
+	if mods&ui.Alt != 0 {
+		parts = append(parts, "Alt")
+	}
+	if mods&ui.Shift != 0 {
+		parts = append(parts, "Shift")
+	}
+	if mods&ui.Super != 0 {
+		parts = append(parts, "Super")
+	}
+	return parts
+}
+
+func uiKeyToHotkeyToken(key ui.Key) string {
+	if key >= ui.KeyA && key <= ui.KeyZ {
+		return string(rune('A' + (key - ui.KeyA)))
+	}
+	if key >= ui.Key0 && key <= ui.Key9 {
+		return string(rune('0' + (key - ui.Key0)))
+	}
+	if key >= ui.KeyF1 && key <= ui.KeyF12 {
+		return "F" + strconv.Itoa(int(key-ui.KeyF1)+1)
+	}
+	switch key {
+	case ui.KeySpace:
+		return "Space"
+	case ui.KeyEnter:
+		return "Return"
+	case ui.KeyTab:
+		return "Tab"
+	case ui.KeyBackspace:
+		return "Backspace"
+	case ui.KeyDelete:
+		return "Delete"
+	case ui.KeyInsert:
+		return "Insert"
+	case ui.KeyHome:
+		return "Home"
+	case ui.KeyEnd:
+		return "End"
+	case ui.KeyPageUp:
+		return "PageUp"
+	case ui.KeyPageDown:
+		return "PageDown"
+	case ui.KeyUp:
+		return "Up"
+	case ui.KeyDown:
+		return "Down"
+	case ui.KeyLeft:
+		return "Left"
+	case ui.KeyRight:
+		return "Right"
+	case ui.KeyBackquote:
+		return "`"
+	case ui.KeyMinus:
+		return "-"
+	case ui.KeyEqual:
+		return "="
+	case ui.KeyBracketLeft:
+		return "["
+	case ui.KeyBracketRight:
+		return "]"
+	case ui.KeyBackslash:
+		return "\\"
+	case ui.KeySemicolon:
+		return ";"
+	case ui.KeyQuote:
+		return "'"
+	case ui.KeyComma:
+		return ","
+	case ui.KeyPeriod:
+		return "."
+	case ui.KeySlash:
+		return "/"
+	}
+	return ""
+}
+
+func (a *App) launcherSettingsCardView(c *ui.Context) {
+	t := c.Theme()
+	p := paletteOf(t)
+	tr := a.tr()
+
+	settingsCard(c, iconTiles, tr.SettingsLauncher, func() {
+		// 启用全局快捷键
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr.SettingsLauncherEnabled).FontSize(13).Bold()
+				ui.Text(c, tr.SettingsLauncherEnabledDesc).FontSize(12).TextColor(t.TextMuted)
+			})
+			if ui.Switch(c.Key("set-launcher-enabled"), &a.setLauncherEnabled).Label(tr.SettingsLauncherEnabled).Changed() {
+				_ = a.settingsSvc.SaveLauncherEnabled(a.setLauncherEnabled)
+				a.syncGlobalHotkey()
+			}
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		// 全局快捷键选择与自定义按键监听
+		ui.Column(c).Gap(8).Children(func() {
+			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, tr.SettingsLauncherHotkey).FontSize(13).Bold()
+					ui.Text(c, tr.SettingsLauncherHotkeyDesc).FontSize(12).TextColor(t.TextMuted)
+				})
+				pillBadge(c, a.setLauncherHotkey, p.accentTint, t.Accent)
+			})
+
+			isPreset := false
+			for _, preset := range settings.PresetLauncherHotkeys {
+				if strings.EqualFold(a.setLauncherHotkey, preset) {
+					isPreset = true
+					break
+				}
+			}
+
+			ui.Row(c).Wrap().Gap(6).Children(func() {
+				for _, preset := range settings.PresetLauncherHotkeys {
+					active := !a.recordingHotkey && strings.EqualFold(a.setLauncherHotkey, preset)
+					if filterChip(c, "set-hotkey-"+preset, preset, -1, active).Clicked() {
+						a.applyLauncherHotkey(preset)
+					}
+				}
+
+				customActive := a.recordingHotkey || (!isPreset && a.setLauncherHotkey != "")
+				customLabel := tr.SettingsLauncherHotkeyCustom
+				if a.recordingHotkey {
+					_ = c.KeysDown()
+					if mods := formatHotkeyModifiers(c.Modifiers()); len(mods) > 0 {
+						customLabel = strings.Join(mods, "+") + "+..."
+					} else {
+						customLabel = tr.SettingsLauncherHotkeyListening
+					}
+				} else if !isPreset && a.setLauncherHotkey != "" {
+					customLabel = tr.SettingsLauncherHotkeyCustom + " · " + a.setLauncherHotkey
+				}
+
+				customChip := ui.ButtonBase(c.Key("set-hotkey-custom")).Height(28).Padding(0, 12).Radius(999).
+					Center().Gap(6).Cursor(ui.CursorPointer).Focusable().Label(customLabel)
+				switch {
+				case a.recordingHotkey:
+					customChip.Background(p.accentTint).Border(1.5, t.Accent)
+				case customActive:
+					customChip.Background(p.accentTint).Border(1, t.Accent.Alpha(0.42))
+				case customChip.Hovered():
+					customChip.Background(t.SurfaceHover).Border(1, p.cardBorder)
+				default:
+					customChip.Background(p.card).Border(1, p.cardBorder)
+				}
+				customChip.Children(func() {
+					fg := t.TextMuted
+					if customActive {
+						fg = t.Accent
+					} else if customChip.Hovered() {
+						fg = t.Text
+					}
+					ui.Icon(c, iconKeyboard).FontSize(13).TextColor(fg).Shrink(0)
+					txt := ui.Text(c, customLabel).FontSize(12).TextColor(fg).SingleLine()
+					if customActive {
+						txt.Bold()
+					}
+				})
+
+				justStarted := false
+				if customChip.Clicked() {
+					if a.recordingHotkey {
+						a.stopHotkeyRecording(true)
+					} else {
+						a.startHotkeyRecording()
+						justStarted = true
+					}
+				}
+				if a.recordingHotkey {
+					if a.recordingHotkeyFocus {
+						a.recordingHotkeyFocus = false
+						customChip.Focus()
+					}
+					customChip.HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Kind != ui.InputKeyDown {
+							return false
+						}
+						if ev.Repeat {
+							return true
+						}
+						if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+							a.stopHotkeyRecording(true)
+							return true
+						}
+						key := ev.Key
+						if key == ui.KeyUnknown {
+							key = ev.PhysicalKey
+						}
+						tok := uiKeyToHotkeyToken(key)
+						if tok == "" {
+							return true
+						}
+						mods := formatHotkeyModifiers(ev.Mods)
+						if len(mods) == 0 {
+							a.recordingHotkeyHint = a.tr().SettingsLauncherHotkeyNeedMod
+							return true
+						}
+						a.applyLauncherHotkey(strings.Join(append(mods, tok), "+"))
+						return true
+					})
+					if !justStarted && customChip.FocusLeft() {
+						a.stopHotkeyRecording(true)
+					}
+				}
+				if justStarted {
+					c.Invalidate()
+				}
+			})
+
+			if a.recordingHotkey {
+				hintText := tr.SettingsLauncherHotkeyRecordHint
+				hintColor := t.TextMuted
+				if a.recordingHotkeyHint != "" {
+					hintText = a.recordingHotkeyHint
+					hintColor = t.Warning
+				}
+				ui.Text(c, hintText).FontSize(11).TextColor(hintColor)
+			}
+
+			if a.launcherHotkeyErr != "" {
+				ui.Row(c).Padding(8, 12).Radius(8).Background(p.warningTint).
+					Border(1, t.Warning.Alpha(0.4)).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconAlertTriangle).FontSize(14).TextColor(t.Warning).Shrink(0)
+					ui.Text(c, i18n.Fmt(tr.SettingsLauncherHotkeyConflictFmt, a.setLauncherHotkey, a.launcherHotkeyErr)).
+						FontSize(12).TextColor(t.Warning).Grow(1).MinWidth(0)
+				})
+			}
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		// 启动软件后自动隐藏
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr.SettingsLauncherHideOnLaunch).FontSize(13).Bold()
+				ui.Text(c, tr.SettingsLauncherHideOnLaunchDesc).FontSize(12).TextColor(t.TextMuted)
+			})
+			if ui.Switch(c.Key("set-launcher-hide-launch"), &a.setLauncherHideOnLaunch).Label(tr.SettingsLauncherHideOnLaunch).Changed() {
+				_ = a.settingsSvc.SaveLauncherHideOnLaunch(a.setLauncherHideOnLaunch)
+			}
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		// 失焦后自动隐藏
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr.SettingsLauncherHideOnBlur).FontSize(13).Bold()
+				ui.Text(c, tr.SettingsLauncherHideOnBlurDesc).FontSize(12).TextColor(t.TextMuted)
+			})
+			if ui.Switch(c.Key("set-launcher-hide-blur"), &a.setLauncherHideOnBlur).Label(tr.SettingsLauncherHideOnBlur).Changed() {
+				_ = a.settingsSvc.SaveLauncherHideOnBlur(a.setLauncherHideOnBlur)
+			}
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		// 关闭主窗口时最小化到系统托盘
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr.SettingsCloseToTray).FontSize(13).Bold()
+				ui.Text(c, tr.SettingsCloseToTrayDesc).FontSize(12).TextColor(t.TextMuted)
+			})
+			if ui.Switch(c.Key("set-close-to-tray"), &a.setCloseToTray).Label(tr.SettingsCloseToTray).Changed() {
+				_ = a.settingsSvc.SaveCloseToTray(a.setCloseToTray)
+			}
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		// 默认分组网格列数 (6 / 8)
+		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, tr.SettingsLauncherGridCols).FontSize(13).Bold()
+				ui.Text(c, tr.SettingsLauncherGridColsDesc).FontSize(12).TextColor(t.TextMuted)
+			})
+			ui.Row(c).Gap(6).Children(func() {
+				for _, colOpt := range []int{6, 8} {
+					active := launcher.NormalizeGridCols(a.setLauncherGridCols) == colOpt
+					if filterChip(c, fmt.Sprintf("set-grid-cols-%d", colOpt), i18n.Fmt(tr.LauncherGridColsFmt, colOpt), -1, active).Clicked() {
+						a.setLauncherGridCols = colOpt
+						_ = a.settingsSvc.SaveLauncherGridCols(colOpt)
+						a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+							return launcher.SetGridCols(cur, colOpt)
+						})
+					}
+				}
+			})
+		})
+
+		ui.Divider(c).Background(p.cardBorder)
+
+		ui.Row(c).Justify(ui.End).Children(func() {
+			if ui.Button(c.Key("set-launcher-test-open"), "").Children(func() {
+				ui.Icon(c, iconTiles).FontSize(14)
+				ui.Text(c, tr.SettingsLauncherTestOpen).SingleLine()
+			}).Clicked() {
+				a.ShowFloatingLauncher()
+			}
+		})
+	})
 }

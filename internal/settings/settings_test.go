@@ -393,3 +393,68 @@ func TestApplyRelativePathsModeAndAlwaysResolveOnRead(t *testing.T) {
 		t.Fatalf("expected restored absolute install path %q, got %q", absInstall, got)
 	}
 }
+
+func TestLauncherSettings(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	if !svc.GetLauncherEnabled() || svc.GetLauncherHotkey() != DefaultLauncherHotkey {
+		t.Fatalf("unexpected default launcher settings: enabled=%v hotkey=%q", svc.GetLauncherEnabled(), svc.GetLauncherHotkey())
+	}
+	if !svc.GetLauncherHideOnLaunch() || !svc.GetLauncherHideOnBlur() || !svc.GetCloseToTray() {
+		t.Fatalf("expected default launcher behavior flags to be true")
+	}
+
+	hotkeyCases := map[string]string{
+		"alt+space":          "Alt+Space",
+		" ctrl + alt + q ":   "Ctrl+Alt+Q",
+		"control+shift+f12":  "Ctrl+Shift+F12",
+		"win+space":          "Super+Space",
+		"cmdorctrl+shift+l":  "CmdOrCtrl+Shift+L",
+		"alt+`":              "Alt+`",
+		"alt+alt+space":      "Alt+Space",
+		"space":              "",
+		"Ctrl+Alt":           "",
+		"Ctrl+A+B":           "",
+		"":                   "",
+		"Ctrl+UnknownKey123": "",
+	}
+	for in, want := range hotkeyCases {
+		if got := NormalizeLauncherHotkey(in); got != want {
+			t.Fatalf("NormalizeLauncherHotkey(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	if err := svc.SaveLauncherEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveLauncherHotkey("ctrl+shift+space"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveLauncherHideOnLaunch(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveLauncherHideOnBlur(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveCloseToTray(false); err != nil {
+		t.Fatal(err)
+	}
+
+	if svc.GetLauncherEnabled() || svc.GetLauncherHotkey() != "Ctrl+Shift+Space" {
+		t.Fatalf("expected persisted launcher enabled=false and hotkey=Ctrl+Shift+Space, got %v / %q", svc.GetLauncherEnabled(), svc.GetLauncherHotkey())
+	}
+	if svc.GetLauncherHideOnLaunch() || svc.GetLauncherHideOnBlur() || svc.GetCloseToTray() {
+		t.Fatalf("expected persisted launcher behavior flags to be false")
+	}
+
+	if svc.GetLauncherGridCols() != DefaultLauncherGridCols {
+		t.Fatalf("unexpected default gridCols=%d", svc.GetLauncherGridCols())
+	}
+	if err := svc.SaveLauncherGridCols(8); err != nil {
+		t.Fatal(err)
+	}
+	if svc.GetLauncherGridCols() != 8 {
+		t.Fatalf("expected persisted gridCols=8, got %d", svc.GetLauncherGridCols())
+	}
+}

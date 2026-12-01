@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"carrydock/internal/i18n"
+	"carrydock/internal/launcher"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
@@ -36,6 +37,7 @@ func (a *App) modalsView(c *ui.Context) {
 	a.updateModalView(c)
 	a.reinstallConfirmModalView(c)
 	a.devIconTestModalView(c)
+	a.launcherModalsView(c, false)
 }
 
 func (a *App) busyModalView(c *ui.Context) {
@@ -1032,6 +1034,19 @@ func (a *App) devIconTestModalView(c *ui.Context) {
 	})
 }
 
+func modalIconButton(c *ui.Context, key string, ico *ui.SVG, label string, primary bool) ui.Element {
+	var btn ui.Element
+	if primary {
+		btn = ui.PrimaryButton(c.Key(key), "")
+	} else {
+		btn = ui.Button(c.Key(key), "")
+	}
+	return btn.Label(label).Children(func() {
+		ui.Icon(c, ico).FontSize(14).Shrink(0)
+		ui.Text(c, label).SingleLine()
+	})
+}
+
 func (a *App) softwareSettingsModalView(c *ui.Context) {
 	if !a.swSettingsModalOpen {
 		return
@@ -1213,7 +1228,29 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 	}
 
 	ui.Modal(c.Key("modal-sw-settings"), &a.swSettingsModalOpen, func() {
-		ui.Column(c).Width(680).Gap(10).Children(func() {
+		winW, winH := c.Size()
+		if winW <= 0 {
+			winW = 1020
+		}
+		if winH <= 0 {
+			winH = 720
+		}
+		maxModalW := max(float32(320), winW-72)
+		modalW := min(max(winW*0.76, 560), 920)
+		if modalW > maxModalW {
+			modalW = maxModalW
+		}
+		maxBodyH := max(float32(180), winH-190)
+		bodyH := min(max(winH-220, 220), 620)
+		if bodyH > maxBodyH {
+			bodyH = maxBodyH
+		}
+		navW := float32(168)
+		if modalW < 560 {
+			navW = 144
+		}
+
+		ui.Column(c).Width(modalW).Gap(10).Children(func() {
 			// 顶部标题栏：软件图标、标题/路径副标题与查看帮助快捷按钮
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Box(c).Size(34, 34).Radius(8).Background(p.subtleBg).
@@ -1232,8 +1269,8 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 							SingleLine().TruncateMiddle()
 					}
 				})
-				if ui.Button(c.Key("sw-set-view-help"), tr.SwSetViewHelpBtn).
-					Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
+				if modalIconButton(c, "sw-set-view-help", iconHelp, tr.SwSetViewHelpBtn, false).
+					Shrink(0).Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
 					a.swSettingsModalOpen = false
 					a.openProgramHelpModal(target, "", true)
 				}
@@ -1242,9 +1279,9 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 			ui.Box(c).Height(1).FillWidth().Background(p.cardBorder)
 
 			// 主体双栏：显式顶对齐（AlignItems(ui.Start)）确保左侧导航吸顶展示
-			ui.Row(c).Height(380).Gap(14).AlignItems(ui.Start).Children(func() {
+			ui.Row(c).Height(bodyH).Gap(14).AlignItems(ui.Start).Children(func() {
 				// 左侧吸顶导航栏
-				ui.Column(c).Width(168).Height(380).Shrink(0).Padding(6).Radius(10).
+				ui.Column(c).Width(navW).Height(bodyH).Shrink(0).Padding(6).Radius(10).
 					Background(p.subtleBg).Border(1, p.cardBorder).Gap(4).Children(func() {
 					if swSetNavItem(c, tab == swSetTabGeneral, "sw-nav-general", iconAppDefault, tr.SwSetNavGeneral, "", nil).Clicked() {
 						a.swSetTab = swSetTabGeneral
@@ -1302,7 +1339,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 				})
 
 				// 右侧内容区（右侧预留滚动条间距，避免遮挡卡片或按钮）
-				ui.Scroll(c.Key("sw-set-scroll")).Grow(1).MinWidth(0).Height(380).Children(func() {
+				ui.Scroll(c.Key("sw-set-scroll")).Grow(1).MinWidth(0).Height(bodyH).Children(func() {
 					ui.Column(c).FillWidth().Padding(2, 12, 2, 2).Gap(12).Children(func() {
 						switch tab {
 						case swSetTabGeneral:
@@ -1328,22 +1365,22 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 									if !target.InstallExists && (target.ArchiveExists || target.IsBackupArchive) {
-										if ui.PrimaryButton(c.Key("sw-gen-rehost"), tr.HomeRehost).Clicked() {
+										if modalIconButton(c, "sw-gen-rehost", iconRefresh, tr.HomeRehost, true).Clicked() {
 											a.swSettingsModalOpen = false
 											a.startRehostSoftware(target)
 										}
 									} else {
-										if ui.PrimaryButton(c.Key("sw-gen-open"), tr.Open).
+										if modalIconButton(c, "sw-gen-open", iconPlay, tr.Open, true).
 											Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
 											a.launchSoftware(target, "")
 										}
 									}
-									if ui.Button(c.Key("sw-gen-backup"), tr.TileCreateBackup).
+									if modalIconButton(c, "sw-gen-backup", iconRestore, tr.TileCreateBackup, false).
 										Disabled(!target.InstallExists).Clicked() {
 										a.swSettingsModalOpen = false
 										a.runCreateBackupForSoftware(target)
 									}
-									if ui.Button(c.Key("sw-gen-startmenu"), tr.TileAddToStartMenu).
+									if modalIconButton(c, "sw-gen-startmenu", iconPin, tr.TileAddToStartMenu, false).
 										Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
 										a.runAddToStartMenu(target)
 									}
@@ -1356,7 +1393,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											ui.Text(c, target.InstallPath).Font(monoFont).FontSize(11).
 												SingleLine().TruncateMiddle().Selectable()
 										})
-										if ui.Button(c.Key("sw-gen-open-dir"), tr.TileOpenFolder).Clicked() {
+										if modalIconButton(c, "sw-gen-open-dir", iconFolder, tr.TileOpenFolder, false).Shrink(0).Clicked() {
 											a.openSoftwareInstallDir(target)
 										}
 									})
@@ -1368,7 +1405,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											ui.Text(c, target.ArchivePath).Font(monoFont).FontSize(11).
 												SingleLine().TruncateMiddle().Selectable()
 										})
-										if ui.Button(c.Key("sw-gen-open-arch"), tr.TileOpenArchiveFolder).Clicked() {
+										if modalIconButton(c, "sw-gen-open-arch", iconArchive, tr.TileOpenArchiveFolder, false).Shrink(0).Clicked() {
 											a.openSoftwareArchiveDir(target)
 										}
 									})
@@ -1379,7 +1416,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
 								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
 								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-									ui.Icon(c, iconTerminal).FontSize(15).TextColor(t.Accent)
+									ui.Icon(c, iconMainExe).FontSize(15).TextColor(t.Accent)
 									ui.Text(c, tr.SwSetMainExeSection).FontSize(13).Bold()
 								})
 								if len(a.swSetExecChoices) > 1 {
@@ -1739,6 +1776,30 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 												}
 											})
 											ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
+												savedPreset := slices.ContainsFunc(a.swSetTarget.LaunchPresets, func(p model.LaunchPreset) bool {
+													return p.ID == preset.ID
+												})
+												pinnedPreset := savedPreset && launcher.IsPresetPinned(a.launcherLayout, a.swSetTarget.ID, preset.ID)
+												pinTip := tr.LauncherPinPresetAction
+												var pinAccent *ui.Color
+												if !savedPreset {
+													pinTip = tr.LauncherPinPresetSaveFirst
+												} else if pinnedPreset {
+													pinTip = tr.LauncherUnpinPresetAction
+													acc := t.Accent
+													pinAccent = &acc
+												}
+												if iconButton(c, "sw-preset-pin-"+preset.ID, iconTiles, pinTip, !savedPreset, false, pinAccent).Clicked() && savedPreset {
+													cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
+													swID := a.swSetTarget.ID
+													prID := preset.ID
+													a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+														if pinnedPreset {
+															return launcher.UnpinPresetTile(cur, swID, prID, cols)
+														}
+														return launcher.PinPresetTile(cur, swID, prID, launcher.DefaultGroupID, cols)
+													})
+												}
 												if iconButton(c, "sw-preset-up-"+preset.ID, iconUp, tr.SwSetPresetMoveUp, i == 0, false, nil).Clicked() {
 													a.swSetPresets[i-1], a.swSetPresets[i] = a.swSetPresets[i], a.swSetPresets[i-1]
 												}
@@ -1775,7 +1836,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 							})
 							ui.Text(c, tr.SwSetEnvHint).FontSize(12).TextColor(t.TextMuted).FillWidth()
 							if ui.TextArea(c.Key("sw-set-env"), &a.swSetEnvText).
-								Placeholder(tr.SwSetEnvPlaceholder).Height(210).FillWidth().Changed() {
+								Placeholder(tr.SwSetEnvPlaceholder).Height(max(float32(180), bodyH-110)).FillWidth().Changed() {
 								a.swSetEnvError = ""
 							}
 							if a.swSetEnvError != "" {

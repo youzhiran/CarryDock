@@ -740,28 +740,9 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 				} else {
 					ui.Box(c).Size(30, 30)
 				}
+			}
 
-				// 重新托管 或 更改主程序
-				if canRehost {
-					green := t.Success
-					if iconButton(c, "rehost-"+sw.ID, iconRefresh, tr.HomeRehost, false, false, &green).Clicked() {
-						a.startRehostSoftware(sw)
-					}
-				} else {
-					canChange := !altLoading && len(alternatives) > 0
-					tip := tr.HomeChangeExecutable
-					if altLoading {
-						tip = tr.HomeScanning
-					} else if !sw.InstallExists {
-						tip = tr.HomeSoftwareDirDeleted
-					} else if !canChange {
-						tip = tr.HomeOnlyOneExecutableFound
-					}
-					if iconButton(c, "edit-exe-"+sw.ID, iconEdit, tip, !canChange, false, nil).Clicked() {
-						a.openChangeExecutableModal(sw)
-					}
-				}
-			} else if canRehost {
+			if canRehost {
 				green := t.Success
 				if iconButton(c, "rehost-"+sw.ID, iconRefresh, tr.HomeRehost, false, false, &green).Clicked() {
 					a.startRehostSoftware(sw)
@@ -774,7 +755,7 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 				}
 			}
 
-			// 快捷更多菜单按钮（重命名文件夹 / 创建备份 / 开始菜单快捷方式等）
+			// 快捷更多菜单按钮（重命名文件夹 / 开始菜单快捷方式 / 更改主程序等）
 			rowMoreBtn := ui.ButtonBase(c.Key("row-more-"+sw.ID)).Size(30, 30).Radius(6).Center().
 				Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
 			rowMoreColor := applyHoverIconStyle(rowMoreBtn, t, false, false, nil)
@@ -788,11 +769,6 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 				At:   ui.AnchorBottomEnd,
 				Self: ui.AnchorTopEnd,
 			})
-
-			// 删除按钮
-			if iconButton(c, "del-"+sw.ID, iconTrash, tr.Delete, false, true, nil).Clicked() {
-				a.openDeleteSoftwareModal(sw)
-			}
 		})
 	})
 }
@@ -913,22 +889,12 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		if m.Item(tr.Open).Icon(menuIconPlay).Chosen() {
 			a.launchSoftware(swCopy, "")
 		}
-		if len(swCopy.LaunchPresets) > 0 {
+		cachedAlts := a.cachedAltExecutables(swCopy)
+		if len(swCopy.LaunchPresets) > 0 || len(cachedAlts) > 0 {
 			presetsCopy := slices.Clone(swCopy.LaunchPresets)
-			var cachedAlts []string
-			if alt := a.altCache[strings.ToLower(swCopy.InstallPath)]; alt != nil && !alt.loading {
-				for _, p := range alt.paths {
-					if !winutil.SamePath(p, swCopy.ExecutablePath) {
-						cachedAlts = append(cachedAlts, p)
-					}
-				}
-			}
 			m.Submenu(tr.TileLaunchOther, func(sub *ui.Menu) {
 				a.populateLaunchOtherMenu(sub, swCopy, presetsCopy, cachedAlts)
 			}).Icon(menuIconTerminal)
-		}
-		if m.Item(tr.TileViewHelp).Icon(menuIconHelp).Chosen() {
-			a.openProgramHelpModal(swCopy, "", false)
 		}
 		m.Separator()
 	}
@@ -937,39 +903,25 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		a.openSoftwareInstallDir(swCopy)
 	}
 	if swCopy.Status == model.StatusManaged {
-		if m.Item(tr.TileSoftwareSettings).Icon(menuIconSliders).Chosen() {
-			a.openSoftwareSettingsModal(swCopy)
-		}
-		if len(swCopy.PathEntries) > 0 {
-			if m.Item(tr.TileRemoveFromPath).Icon(menuIconPathEnv).Chosen() {
-				a.quickRemoveFromUserPath(swCopy)
-			}
-		} else {
-			if m.Item(tr.TileAddToPath).Icon(menuIconPathEnv).Disabled(!swCopy.InstallExists).Chosen() {
-				a.quickAddToUserPath(swCopy)
-			}
-		}
-		m.Separator()
 		if m.Item(tr.TileChangeFolder).Icon(menuIconEdit).Disabled(!swCopy.InstallExists).Chosen() {
 			a.openRenameFolderModal(swCopy)
 		}
-		if m.Item(tr.TileCreateBackup).Icon(menuIconRestore).Disabled(!swCopy.InstallExists).Chosen() {
-			a.runCreateBackupForSoftware(swCopy)
-		}
 		if m.Item(tr.TileAddToStartMenu).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).Chosen() {
 			a.runAddToStartMenu(swCopy)
-		}
-		if m.Item(tr.TileOpenArchiveFolder).Icon(menuIconArchive).Disabled(swCopy.ArchivePath == "").Chosen() {
-			a.openSoftwareArchiveDir(swCopy)
 		}
 		if !swCopy.InstallExists && (swCopy.ArchiveExists || swCopy.IsBackupArchive) {
 			if m.Item(tr.HomeRehost).Icon(menuIconRefresh).Chosen() {
 				a.startRehostSoftware(swCopy)
 			}
 		} else if swCopy.InstallExists {
-			if m.Item(tr.HomeChangeExecutable).Icon(menuIconTerminal).Chosen() {
+			if m.Item(tr.HomeChangeExecutable).Icon(menuIconMainExe).Chosen() {
 				a.openChangeExecutableModal(swCopy)
 			}
+		}
+
+		m.Separator()
+		if m.Item(tr.TileMoreSoftwareSettings).Icon(menuIconSliders).Chosen() {
+			a.openSoftwareSettingsModal(swCopy)
 		}
 	}
 	m.Separator()
@@ -1160,6 +1112,23 @@ func (a *App) openChangeExecutableModal(sw model.Software) {
 		a.selectExeChoice = execs[0]
 	}
 	a.selectExeOpen = true
+}
+
+func (a *App) cachedAltExecutables(sw model.Software) []string {
+	if !sw.InstallExists || sw.InstallPath == "" {
+		return nil
+	}
+	alt := a.ensureAltExecutables(sw.InstallPath)
+	if alt == nil || alt.loading {
+		return nil
+	}
+	var out []string
+	for _, p := range alt.paths {
+		if sw.ExecutablePath == "" || !winutil.SamePath(p, sw.ExecutablePath) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (a *App) populateLaunchOtherMenu(m *ui.Menu, sw model.Software, presets []model.LaunchPreset, alternatives []string) {

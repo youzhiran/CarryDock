@@ -157,6 +157,7 @@ type Strings struct {
 	TileMigrateSuccess       string
 	TileMigrateFailedFmt     string
 	TileSoftwareSettings     string
+	TileMoreSoftwareSettings string
 	TileViewHelp             string
 	TileAddToPath            string
 	TileRemoveFromPath       string
@@ -500,6 +501,101 @@ type Strings struct {
 	DevHiddenFeature    string
 	DevHiddenFeatureMsg string
 	DevHiddenButton     string
+
+	// Tile Launcher
+	NavLauncher                        string
+	LauncherPopoutTooltip              string
+	LauncherWindowTitle                string
+	TrayOpenLauncherFmt                string
+	TrayShowMainWindow                 string
+	TrayQuit                           string
+	LauncherTitle                      string
+	LauncherOpenFloating               string
+	LauncherNewGroup                   string
+	LauncherHiddenApps                 string
+	LauncherHiddenAppsFmt              string
+	LauncherSearchPlaceholder          string
+	LauncherKeyboardHint               string
+	LauncherOverlayHint                string
+	LauncherDefaultGroup               string
+	LauncherEmptyTitle                 string
+	LauncherEmptyHint                  string
+	LauncherNoSearchResults            string
+	LauncherPinOverlay                 string
+	LauncherUnpinOverlay               string
+	LauncherOpenMainWindow             string
+	LauncherGroupRename                string
+	LauncherGroupDelete                string
+	LauncherGroupMoveUp                string
+	LauncherGroupMoveDown              string
+	LauncherGroupCollapse              string
+	LauncherGroupExpand                string
+	LauncherGroupNameLabel             string
+	LauncherGroupNamePlaceholder       string
+	LauncherGroupNameEmptyErr          string
+	LauncherGroupCreateTitle           string
+	LauncherGroupRenameTitle           string
+	LauncherGroupDropEmptyHint         string
+	LauncherTileSize                   string
+	LauncherTileSizeSmall              string
+	LauncherTileSizeMedium             string
+	LauncherTileSizeWide               string
+	LauncherTileSizeLarge              string
+	LauncherTileCustomize              string
+	LauncherTileMoveToGroup            string
+	LauncherTileMoveEarlier            string
+	LauncherTileMoveLater              string
+	LauncherTileHide                   string
+	LauncherTileUnhide                 string
+	LauncherTileUnpin                  string
+	LauncherTileShowInLauncher         string
+	LauncherTileHideInLauncher         string
+	LauncherTileCustomTitle            string
+	LauncherTileLabelField             string
+	LauncherTileLabelPlaceholder       string
+	LauncherTileColorField             string
+	LauncherTileColorDefault           string
+	LauncherTileColorAccent            string
+	LauncherTileColorCustom            string
+	LauncherTilePreview                string
+	LauncherGridColsFmt                string
+	LauncherFolderDefaultName          string
+	LauncherFolderMergeHint            string
+	LauncherFolderUnpack               string
+	LauncherFolderClose                string
+	LauncherPinPresetMenu              string
+	LauncherPinPresetToolbar           string
+	LauncherPinPresetEmptyTip          string
+	LauncherPinPresetAction            string
+	LauncherUnpinPresetAction          string
+	LauncherPinPresetSaveFirst         string
+	LauncherPresetBadgeTipFmt          string
+	LauncherHiddenModalTitle           string
+	LauncherHiddenModalEmpty           string
+	LauncherHiddenRestoreAll           string
+	LauncherHiddenRestore              string
+	SettingsLauncher                   string
+	SettingsLauncherEnabled            string
+	SettingsLauncherEnabledDesc        string
+	SettingsLauncherHotkey             string
+	SettingsLauncherHotkeyDesc         string
+	SettingsLauncherHotkeyCustom       string
+	SettingsLauncherHotkeyListening    string
+	SettingsLauncherHotkeyRecordHint   string
+	SettingsLauncherHotkeyNeedMod      string
+	SettingsLauncherHotkeyCustomHolder string
+	SettingsLauncherHotkeyInvalid      string
+	SettingsLauncherHotkeyConflictFmt  string
+	SettingsLauncherHotkeySaved        string
+	SettingsLauncherHideOnLaunch       string
+	SettingsLauncherHideOnLaunchDesc   string
+	SettingsLauncherHideOnBlur         string
+	SettingsLauncherHideOnBlurDesc     string
+	SettingsCloseToTray                string
+	SettingsCloseToTrayDesc            string
+	SettingsLauncherGridCols           string
+	SettingsLauncherGridColsDesc       string
+	SettingsLauncherTestOpen           string
 }
 
 var zhStrings = Strings{
@@ -632,6 +728,7 @@ var zhStrings = Strings{
 	TileMigrateSuccess:       "软件文件夹已成功迁移。",
 	TileMigrateFailedFmt:     "修改软件文件夹失败：%s",
 	TileSoftwareSettings:     "软件设置",
+	TileMoreSoftwareSettings: "更多·软件设置",
 	TileViewHelp:             "查看程序帮助",
 	TileAddToPath:            "注册到用户 Path",
 	TileRemoveFromPath:       "从用户 Path 移除",
@@ -965,6 +1062,101 @@ var zhStrings = Strings{
 	DevHiddenFeature:    "隐藏功能",
 	DevHiddenFeatureMsg: "这是一个保留的调试彩蛋入口。",
 	DevHiddenButton:     "彩蛋",
+
+	// Tile Launcher
+	NavLauncher:                        "启动器",
+	LauncherPopoutTooltip:              "呼出悬浮磁贴启动器",
+	LauncherWindowTitle:                "绿驿磁贴启动器",
+	TrayOpenLauncherFmt:                "打开磁贴启动器 (%s)",
+	TrayShowMainWindow:                 "显示主窗口",
+	TrayQuit:                           "退出绿驿管家",
+	LauncherTitle:                      "磁贴启动器",
+	LauncherOpenFloating:               "悬浮面板",
+	LauncherNewGroup:                   "新建分组",
+	LauncherHiddenApps:                 "已隐藏",
+	LauncherHiddenAppsFmt:              "已隐藏 (%d)",
+	LauncherSearchPlaceholder:          "搜索磁贴、程序名或别名...",
+	LauncherKeyboardHint:               "方向键选择 · 回车启动 · 拖拽可调整顺序与分组 · 右键自定义磁贴",
+	LauncherOverlayHint:                "方向键选择 · 回车启动 · Esc 隐藏",
+	LauncherDefaultGroup:               "默认分组",
+	LauncherEmptyTitle:                 "启动器暂无可展示的软件",
+	LauncherEmptyHint:                  "已托管软件会自动出现在这里；也可在「已隐藏」中恢复隐藏项。",
+	LauncherNoSearchResults:            "没有找到匹配的软件磁贴",
+	LauncherPinOverlay:                 "固定悬浮面板（失焦与启动后不自动隐藏）",
+	LauncherUnpinOverlay:               "取消固定悬浮面板",
+	LauncherOpenMainWindow:             "打开主窗口",
+	LauncherGroupRename:                "重命名分组",
+	LauncherGroupDelete:                "删除分组",
+	LauncherGroupMoveUp:                "上移分组",
+	LauncherGroupMoveDown:              "下移分组",
+	LauncherGroupCollapse:              "折叠分组",
+	LauncherGroupExpand:                "展开分组",
+	LauncherGroupNameLabel:             "分组名称",
+	LauncherGroupNamePlaceholder:       "例如：开发工具、日常办公",
+	LauncherGroupNameEmptyErr:          "请输入分组名称",
+	LauncherGroupCreateTitle:           "新建磁贴分组",
+	LauncherGroupRenameTitle:           "重命名分组",
+	LauncherGroupDropEmptyHint:         "将磁贴拖拽到此分组",
+	LauncherTileSize:                   "磁贴尺寸",
+	LauncherTileSizeSmall:              "小 (1×1)",
+	LauncherTileSizeMedium:             "中 (2×2)",
+	LauncherTileSizeWide:               "宽 (4×2)",
+	LauncherTileSizeLarge:              "大 (4×4)",
+	LauncherTileCustomize:              "自定义外观...",
+	LauncherTileMoveToGroup:            "移动到分组",
+	LauncherTileMoveEarlier:            "向前移动",
+	LauncherTileMoveLater:              "向后移动",
+	LauncherTileHide:                   "从启动器隐藏",
+	LauncherTileUnhide:                 "恢复到启动器",
+	LauncherTileUnpin:                  "从启动器取消固定",
+	LauncherTileShowInLauncher:         "在启动器中显示",
+	LauncherTileHideInLauncher:         "在启动器中隐藏",
+	LauncherTileCustomTitle:            "自定义磁贴外观",
+	LauncherTileLabelField:             "自定义显示名称",
+	LauncherTileLabelPlaceholder:       "留空则使用软件默认名称",
+	LauncherTileColorField:             "磁贴底色",
+	LauncherTileColorDefault:           "默认浅灰",
+	LauncherTileColorAccent:            "淡主题色",
+	LauncherTileColorCustom:            "自定义",
+	LauncherTilePreview:                "实时预览",
+	LauncherGridColsFmt:                "%d 列网格",
+	LauncherFolderDefaultName:          "磁贴文件夹",
+	LauncherFolderMergeHint:            "松开合并为文件夹",
+	LauncherFolderUnpack:               "移出文件夹",
+	LauncherFolderClose:                "收起",
+	LauncherPinPresetMenu:              "固定快捷启动为磁贴",
+	LauncherPinPresetToolbar:           "快捷启动",
+	LauncherPinPresetEmptyTip:          "暂无可固定的快捷启动方式，可在软件设置中添加",
+	LauncherPinPresetAction:            "固定到磁贴启动器",
+	LauncherUnpinPresetAction:          "从磁贴启动器取消固定",
+	LauncherPinPresetSaveFirst:         "请先保存软件设置后再固定到磁贴",
+	LauncherPresetBadgeTipFmt:          "快捷启动：%s\n参数：%s",
+	LauncherHiddenModalTitle:           "管理已隐藏磁贴",
+	LauncherHiddenModalEmpty:           "当前没有被隐藏的软件磁贴。",
+	LauncherHiddenRestoreAll:           "全部恢复",
+	LauncherHiddenRestore:              "恢复显示",
+	SettingsLauncher:                   "磁贴启动器",
+	SettingsLauncherEnabled:            "启用全局呼出快捷键",
+	SettingsLauncherEnabledDesc:        "随时通过全局快捷键快速唤醒悬浮磁贴启动器",
+	SettingsLauncherHotkey:             "全局呼出快捷键",
+	SettingsLauncherHotkeyDesc:         "选择预设或点击「自定义」直接按下组合键（如 Alt+Space、Ctrl+Alt+Q）",
+	SettingsLauncherHotkeyCustom:       "自定义",
+	SettingsLauncherHotkeyListening:    "请按下快捷键...",
+	SettingsLauncherHotkeyRecordHint:   "请直接按下包含修饰键（Ctrl / Alt / Shift / Win）的组合键，按 Esc 取消",
+	SettingsLauncherHotkeyNeedMod:      "请至少同时按住一个修饰键（Ctrl / Alt / Shift / Win）",
+	SettingsLauncherHotkeyCustomHolder: "自定义快捷键，如 Ctrl+Alt+Space",
+	SettingsLauncherHotkeyInvalid:      "快捷键格式无效：请至少包含修饰键（Ctrl/Alt/Shift/Super）和主键",
+	SettingsLauncherHotkeyConflictFmt:  "当前快捷键 %s 注册失败（可能已被其他程序占用）：%s",
+	SettingsLauncherHotkeySaved:        "启动器快捷键已更新",
+	SettingsLauncherHideOnLaunch:       "启动软件后自动隐藏悬浮面板",
+	SettingsLauncherHideOnLaunchDesc:   "在悬浮启动器中启动应用后自动收起窗口",
+	SettingsLauncherHideOnBlur:         "失去焦点时自动隐藏悬浮面板",
+	SettingsLauncherHideOnBlurDesc:     "点击桌面或其他应用窗口时自动隐藏悬浮启动器",
+	SettingsCloseToTray:                "关闭主窗口时最小化到系统托盘",
+	SettingsCloseToTrayDesc:            "保持后台运行以便通过快捷键和托盘图标快速呼出启动器",
+	SettingsLauncherGridCols:           "默认分组网格列数",
+	SettingsLauncherGridColsDesc:       "每个磁贴分组的水平网格列数（6 列或 8 列）",
+	SettingsLauncherTestOpen:           "立即呼出悬浮启动器",
 }
 
 var enStrings = Strings{
@@ -1097,6 +1289,7 @@ var enStrings = Strings{
 	TileMigrateSuccess:       "Software folder renamed successfully.",
 	TileMigrateFailedFmt:     "Failed to rename software folder: %s",
 	TileSoftwareSettings:     "Software Settings",
+	TileMoreSoftwareSettings: "More · Software Settings",
 	TileViewHelp:             "View Program Help",
 	TileAddToPath:            "Add to User Path",
 	TileRemoveFromPath:       "Remove from User Path",
@@ -1430,6 +1623,101 @@ var enStrings = Strings{
 	DevHiddenFeature:    "Hidden Feature",
 	DevHiddenFeatureMsg: "A placeholder easter egg entry.",
 	DevHiddenButton:     "Hidden",
+
+	// Tile Launcher
+	NavLauncher:                        "Launcher",
+	LauncherPopoutTooltip:              "Open Floating Tile Launcher",
+	LauncherWindowTitle:                "CarryDock Tile Launcher",
+	TrayOpenLauncherFmt:                "Open Tile Launcher (%s)",
+	TrayShowMainWindow:                 "Show Main Window",
+	TrayQuit:                           "Quit CarryDock",
+	LauncherTitle:                      "Tile Launcher",
+	LauncherOpenFloating:               "Floating Panel",
+	LauncherNewGroup:                   "New Group",
+	LauncherHiddenApps:                 "Hidden",
+	LauncherHiddenAppsFmt:              "Hidden (%d)",
+	LauncherSearchPlaceholder:          "Search tiles, apps, or aliases...",
+	LauncherKeyboardHint:               "Arrows navigate · Enter launches · Drag to reorder/group · Right-click to customize",
+	LauncherOverlayHint:                "Arrows select · Enter launches · Esc hides",
+	LauncherDefaultGroup:               "Default Group",
+	LauncherEmptyTitle:                 "No Tiles to Display",
+	LauncherEmptyHint:                  "Managed apps appear here automatically; check Hidden to restore hidden tiles.",
+	LauncherNoSearchResults:            "No matching tiles found",
+	LauncherPinOverlay:                 "Pin floating panel (keep open on blur/launch)",
+	LauncherUnpinOverlay:               "Unpin floating panel",
+	LauncherOpenMainWindow:             "Open Main Window",
+	LauncherGroupRename:                "Rename Group",
+	LauncherGroupDelete:                "Delete Group",
+	LauncherGroupMoveUp:                "Move Group Up",
+	LauncherGroupMoveDown:              "Move Group Down",
+	LauncherGroupCollapse:              "Collapse Group",
+	LauncherGroupExpand:                "Expand Group",
+	LauncherGroupNameLabel:             "Group Name",
+	LauncherGroupNamePlaceholder:       "e.g. Dev Tools, Daily Utilities",
+	LauncherGroupNameEmptyErr:          "Please enter a group name",
+	LauncherGroupCreateTitle:           "New Tile Group",
+	LauncherGroupRenameTitle:           "Rename Group",
+	LauncherGroupDropEmptyHint:         "Drag tiles into this group",
+	LauncherTileSize:                   "Tile Size",
+	LauncherTileSizeSmall:              "Small (1×1)",
+	LauncherTileSizeMedium:             "Medium (2×2)",
+	LauncherTileSizeWide:               "Wide (4×2)",
+	LauncherTileSizeLarge:              "Large (4×4)",
+	LauncherTileCustomize:              "Customize Appearance...",
+	LauncherTileMoveToGroup:            "Move to Group",
+	LauncherTileMoveEarlier:            "Move Earlier",
+	LauncherTileMoveLater:              "Move Later",
+	LauncherTileHide:                   "Hide from Launcher",
+	LauncherTileUnhide:                 "Show in Launcher",
+	LauncherTileUnpin:                  "Unpin from Launcher",
+	LauncherTileShowInLauncher:         "Show in Tile Launcher",
+	LauncherTileHideInLauncher:         "Hide from Tile Launcher",
+	LauncherTileCustomTitle:            "Customize Tile",
+	LauncherTileLabelField:             "Custom Display Name",
+	LauncherTileLabelPlaceholder:       "Leave empty to use default app name",
+	LauncherTileColorField:             "Tile Background",
+	LauncherTileColorDefault:           "Default Soft",
+	LauncherTileColorAccent:            "Soft Accent",
+	LauncherTileColorCustom:            "Custom",
+	LauncherTilePreview:                "Live Preview",
+	LauncherGridColsFmt:                "%d-Col Grid",
+	LauncherFolderDefaultName:          "Folder",
+	LauncherFolderMergeHint:            "Drop to merge folder",
+	LauncherFolderUnpack:               "Remove from Folder",
+	LauncherFolderClose:                "Close",
+	LauncherPinPresetMenu:              "Pin Launch Presets as Tiles",
+	LauncherPinPresetToolbar:           "Presets",
+	LauncherPinPresetEmptyTip:          "No launch presets available yet. Add them in Software Settings.",
+	LauncherPinPresetAction:            "Pin to Tile Launcher",
+	LauncherUnpinPresetAction:          "Unpin from Tile Launcher",
+	LauncherPinPresetSaveFirst:         "Save software settings before pinning",
+	LauncherPresetBadgeTipFmt:          "Launch Preset: %s\nArgs: %s",
+	LauncherHiddenModalTitle:           "Hidden Tiles",
+	LauncherHiddenModalEmpty:           "No tiles are currently hidden.",
+	LauncherHiddenRestoreAll:           "Restore All",
+	LauncherHiddenRestore:              "Restore",
+	SettingsLauncher:                   "Tile Launcher",
+	SettingsLauncherEnabled:            "Enable global hotkey",
+	SettingsLauncherEnabledDesc:        "Summon the floating tile launcher from anywhere with a hotkey",
+	SettingsLauncherHotkey:             "Global Hotkey",
+	SettingsLauncherHotkeyDesc:         "Pick a preset or click Custom and press a key combo (e.g. Alt+Space, Ctrl+Alt+Q)",
+	SettingsLauncherHotkeyCustom:       "Custom",
+	SettingsLauncherHotkeyListening:    "Press shortcut...",
+	SettingsLauncherHotkeyRecordHint:   "Press a key combination with a modifier (Ctrl / Alt / Shift / Win), or Esc to cancel",
+	SettingsLauncherHotkeyNeedMod:      "Hold at least one modifier key (Ctrl / Alt / Shift / Win)",
+	SettingsLauncherHotkeyCustomHolder: "Custom hotkey, e.g. Ctrl+Alt+Space",
+	SettingsLauncherHotkeyInvalid:      "Invalid hotkey: include at least one modifier (Ctrl/Alt/Shift/Super) and a key",
+	SettingsLauncherHotkeyConflictFmt:  "Failed to register %s (it may be occupied by another app): %s",
+	SettingsLauncherHotkeySaved:        "Launcher hotkey updated",
+	SettingsLauncherHideOnLaunch:       "Auto-hide after launching an app",
+	SettingsLauncherHideOnLaunchDesc:   "Hide the floating launcher immediately after starting an app",
+	SettingsLauncherHideOnBlur:         "Auto-hide when losing focus",
+	SettingsLauncherHideOnBlurDesc:     "Hide the floating launcher when clicking outside it",
+	SettingsCloseToTray:                "Minimize to tray on close",
+	SettingsCloseToTrayDesc:            "Keep CarryDock running in the system tray for quick hotkey access",
+	SettingsLauncherGridCols:           "Default Group Grid Columns",
+	SettingsLauncherGridColsDesc:       "Horizontal grid columns per group (6 or 8 columns)",
+	SettingsLauncherTestOpen:           "Open Floating Launcher",
 }
 
 // For 返回指定语言对应的文案集合。

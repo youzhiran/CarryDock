@@ -26,6 +26,12 @@ const (
 	KeyThemeColor              = "theme_color"
 	KeyCheckUpdateOnStartup    = "check_update_on_startup"
 	KeyUseRelativePaths        = "use_relative_paths"
+	KeyLauncherEnabled         = "launcher_enabled"
+	KeyLauncherHotkey          = "launcher_hotkey"
+	KeyLauncherHideOnLaunch    = "launcher_hide_on_launch"
+	KeyLauncherHideOnBlur      = "launcher_hide_on_blur"
+	KeyCloseToTray             = "close_to_tray"
+	KeyLauncherGridCols        = "launcher_grid_cols"
 
 	DefaultExecutableSearchMaxDepth = 3
 	MinSearchDepth                  = 1
@@ -37,6 +43,12 @@ const (
 	DefaultFontFamily               = ""
 	DefaultCheckUpdateOnStartup     = true
 	DefaultUseRelativePaths         = false
+	DefaultLauncherEnabled          = true
+	DefaultLauncherHotkey           = "Alt+Space"
+	DefaultLauncherHideOnLaunch     = true
+	DefaultLauncherHideOnBlur       = true
+	DefaultCloseToTray              = true
+	DefaultLauncherGridCols         = 6
 
 	LogLevelDebug   = "debug"
 	LogLevelInfo    = "info"
@@ -92,6 +104,15 @@ var PresetThemeColors = []string{
 	"#db2777", // 玫红色
 	"#ea580c", // 琥珀橙
 	"#dc2626", // 绯红色
+}
+
+// PresetLauncherHotkeys 为启动器设置中提供的常用全局快捷键预设。
+var PresetLauncherHotkeys = []string{
+	"Alt+Space",
+	"Ctrl+Alt+Space",
+	"Ctrl+Shift+Space",
+	"Alt+Q",
+	"Ctrl+Alt+L",
 }
 
 // excludedSystemFonts 为不适合作为界面文字的纯图标/符号字体（小写键）。
@@ -293,6 +314,121 @@ func IsPresetThemeColor(color string) bool {
 		return false
 	}
 	return slices.Contains(PresetThemeColors, norm)
+}
+
+// NormalizeLauncherHotkey 规范化全局快捷键表达式（例如 "ctrl + alt + space" -> "Ctrl+Alt+Space"）。
+// 至少需要包含一个修饰键与一个非修饰主键，非法表达式返回空字符串。
+func NormalizeLauncherHotkey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	parts := strings.Split(trimmed, "+")
+	var mods []string
+	seenMods := make(map[string]struct{}, 4)
+	var mainKey string
+
+	for _, part := range parts {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			return ""
+		}
+		lower := strings.ToLower(tok)
+		var modName string
+		switch lower {
+		case "ctrl", "control":
+			modName = "Ctrl"
+		case "alt", "option":
+			modName = "Alt"
+		case "shift":
+			modName = "Shift"
+		case "cmd", "command", "meta", "win", "super":
+			modName = "Super"
+		case "cmdorctrl":
+			modName = "CmdOrCtrl"
+		}
+		if modName != "" {
+			if _, exists := seenMods[modName]; exists {
+				continue
+			}
+			seenMods[modName] = struct{}{}
+			mods = append(mods, modName)
+			continue
+		}
+		if mainKey != "" {
+			// 仅允许单个主键
+			return ""
+		}
+		mainKey = normalizeHotkeyMainKey(lower)
+		if mainKey == "" {
+			return ""
+		}
+	}
+
+	if len(mods) == 0 || mainKey == "" {
+		return ""
+	}
+	return strings.Join(append(mods, mainKey), "+")
+}
+
+func normalizeHotkeyMainKey(lower string) string {
+	switch lower {
+	case "space", "spacebar":
+		return "Space"
+	case "enter", "return":
+		return "Return"
+	case "tab":
+		return "Tab"
+	case "esc", "escape":
+		return "Escape"
+	case "backspace":
+		return "Backspace"
+	case "del", "delete":
+		return "Delete"
+	case "ins", "insert":
+		return "Insert"
+	case "home":
+		return "Home"
+	case "end":
+		return "End"
+	case "pageup", "pgup":
+		return "PageUp"
+	case "pagedown", "pgdn":
+		return "PageDown"
+	case "up":
+		return "Up"
+	case "down":
+		return "Down"
+	case "left":
+		return "Left"
+	case "right":
+		return "Right"
+	}
+	if len(lower) == 1 {
+		ch := lower[0]
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+			return strings.ToUpper(lower)
+		}
+		switch ch {
+		case ',', '-', '.', '=', ';', '/', '`', '[', '\\', ']', '\'':
+			return string(ch)
+		}
+		return ""
+	}
+	if strings.HasPrefix(lower, "f") && len(lower) >= 2 && len(lower) <= 3 {
+		num := lower[1:]
+		allDigits := true
+		for i := 0; i < len(num); i++ {
+			if num[i] < '0' || num[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return strings.ToUpper(lower)
+		}
+	}
+	return ""
 }
 
 // BaseDir 返回相对路径解析所锚定的程序根目录（CarryDock.exe 所在目录）。
@@ -577,4 +713,91 @@ func (s *Service) GetCheckUpdateOnStartup() bool {
 
 func (s *Service) SaveCheckUpdateOnStartup(enabled bool) error {
 	return s.store.Set(KeyCheckUpdateOnStartup, enabled)
+}
+
+func (s *Service) GetLauncherEnabled() bool {
+	v, ok := s.store.GetBool(KeyLauncherEnabled)
+	if !ok {
+		return DefaultLauncherEnabled
+	}
+	return v
+}
+
+func (s *Service) SaveLauncherEnabled(enabled bool) error {
+	return s.store.Set(KeyLauncherEnabled, enabled)
+}
+
+func (s *Service) GetLauncherHotkey() string {
+	v, ok := s.store.GetString(KeyLauncherHotkey)
+	if !ok {
+		return DefaultLauncherHotkey
+	}
+	norm := NormalizeLauncherHotkey(v)
+	if norm == "" {
+		return DefaultLauncherHotkey
+	}
+	return norm
+}
+
+func (s *Service) SaveLauncherHotkey(hotkey string) error {
+	norm := NormalizeLauncherHotkey(hotkey)
+	if norm == "" {
+		norm = DefaultLauncherHotkey
+	}
+	return s.store.Set(KeyLauncherHotkey, norm)
+}
+
+func (s *Service) GetLauncherHideOnLaunch() bool {
+	v, ok := s.store.GetBool(KeyLauncherHideOnLaunch)
+	if !ok {
+		return DefaultLauncherHideOnLaunch
+	}
+	return v
+}
+
+func (s *Service) SaveLauncherHideOnLaunch(enabled bool) error {
+	return s.store.Set(KeyLauncherHideOnLaunch, enabled)
+}
+
+func (s *Service) GetLauncherHideOnBlur() bool {
+	v, ok := s.store.GetBool(KeyLauncherHideOnBlur)
+	if !ok {
+		return DefaultLauncherHideOnBlur
+	}
+	return v
+}
+
+func (s *Service) SaveLauncherHideOnBlur(enabled bool) error {
+	return s.store.Set(KeyLauncherHideOnBlur, enabled)
+}
+
+func (s *Service) GetCloseToTray() bool {
+	v, ok := s.store.GetBool(KeyCloseToTray)
+	if !ok {
+		return DefaultCloseToTray
+	}
+	return v
+}
+
+func (s *Service) SaveCloseToTray(enabled bool) error {
+	return s.store.Set(KeyCloseToTray, enabled)
+}
+
+func (s *Service) GetLauncherGridCols() int {
+	v, ok := s.store.GetInt(KeyLauncherGridCols)
+	if !ok {
+		return DefaultLauncherGridCols
+	}
+	if v == 8 {
+		return 8
+	}
+	return DefaultLauncherGridCols
+}
+
+func (s *Service) SaveLauncherGridCols(cols int) error {
+	norm := DefaultLauncherGridCols
+	if cols == 8 {
+		norm = 8
+	}
+	return s.store.Set(KeyLauncherGridCols, norm)
 }

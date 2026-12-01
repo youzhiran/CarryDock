@@ -517,7 +517,7 @@ func TestSettingsAboutLinks(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动到底部的「关于」卡片区域（正向 DY 表示向下滚动）
-	tt.Scroll(500, 300, 0, 1400)
+	tt.Scroll(500, 300, 0, 2600)
 	tt.Frame()
 
 	if !tt.HasText("carrydock.devyi.com") || !tt.HasText("github.com/youzhiran/CarryDock") {
@@ -550,6 +550,7 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 		{"menuIconSearch", menuIconSearch},
 		{"menuIconSliders", menuIconSliders},
 		{"menuIconPathEnv", menuIconPathEnv},
+		{"menuIconMainExe", menuIconMainExe},
 	}
 	for _, tc := range menuIcons {
 		if tc.icon == nil {
@@ -579,6 +580,17 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1020, 720)
+	for _, removedBtn := range []string{"更改主程序", "当前仅发现一个可执行程序", "删除"} {
+		if _, ok := tt.Access(removedBtn); ok {
+			t.Fatalf("expected list row not to have button %q", removedBtn)
+		}
+	}
+	for _, keptBtn := range []string{"软件设置", "更多操作"} {
+		if _, ok := tt.Access(keptBtn); !ok {
+			t.Fatalf("expected list row to keep button %q", keptBtn)
+		}
+	}
+
 	if err := tt.RightClick("7-Zip"); err != nil {
 		t.Fatalf("right click software row failed: %v", err)
 	}
@@ -586,15 +598,11 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 
 	wantItems := []string{
 		"打开",
-		"查看程序帮助",
-		"软件设置",
-		"注册到用户 Path",
 		"打开软件文件夹",
 		"修改软件文件夹",
-		"创建备份",
 		"添加到开始菜单",
-		"打开归档文件夹",
 		"更改主程序",
+		"更多·软件设置",
 		"删除",
 	}
 	for _, label := range wantItems {
@@ -602,14 +610,30 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 			t.Fatalf("expected context menu item %q, texts: %q", label, tt.Texts())
 		}
 	}
+	for _, removedItem := range []string{"查看程序帮助", "注册到用户 Path", "创建备份", "打开归档文件夹", "在启动器中隐藏"} {
+		if tt.HasText(removedItem) {
+			t.Fatalf("expected context menu item %q to be removed, texts: %q", removedItem, tt.Texts())
+		}
+	}
 
 	folderItem, ok := tt.AccessByRole(ui.RoleMenuItem, "打开软件文件夹")
 	if !ok {
 		t.Fatalf("expected 打开软件文件夹 menu item in accessibility tree")
 	}
+	changeExeItem, ok := tt.AccessByRole(ui.RoleMenuItem, "更改主程序")
+	if !ok {
+		t.Fatalf("expected 更改主程序 menu item in accessibility tree")
+	}
+	moreSetItem, ok := tt.AccessByRole(ui.RoleMenuItem, "更多·软件设置")
+	if !ok {
+		t.Fatalf("expected 更多·软件设置 menu item in accessibility tree")
+	}
 	delItem, ok := tt.AccessByRole(ui.RoleMenuItem, "删除")
 	if !ok {
 		t.Fatalf("expected 删除 menu item in accessibility tree")
+	}
+	if !(changeExeItem.Bounds.Y < moreSetItem.Bounds.Y && moreSetItem.Bounds.Y < delItem.Bounds.Y) {
+		t.Fatalf("expected 更多·软件设置 (%v) between 更改主程序 (%v) and 删除 (%v)", moreSetItem.Bounds, changeExeItem.Bounds, delItem.Bounds)
 	}
 
 	img := tt.Image()
@@ -904,7 +928,7 @@ func TestSettingsLogLevelStrategySwitch(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动到「日志设置」卡片区域
-	tt.Scroll(500, 300, 0, 1050)
+	tt.Scroll(500, 300, 0, 1950)
 	tt.Frame()
 
 	if !tt.HasText("日志输出级别") || !tt.HasText("常规 (INFO)") {
@@ -1255,7 +1279,7 @@ func TestSettingsCheckUpdateOnStartupToggle(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动设置页直到「关于」卡片中的开关进入可视区域
-	tt.Scroll(500, 300, 0, 1400)
+	tt.Scroll(500, 300, 0, 2600)
 	tt.Frame()
 
 	if !tt.HasText("启动时检查更新") {
@@ -1573,12 +1597,9 @@ func TestProgramHelpModalFlow(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 760)
 
-	// 1. 右键菜单打开「查看程序帮助」，应默认执行 --help 且不带入 LaunchArgs
-	if err := tt.RightClick("MyTool"); err != nil {
-		t.Fatalf("right click MyTool failed: %v", err)
-	}
+	// 1. 打开「查看程序帮助」，应默认执行 --help 且不带入 LaunchArgs
+	a.openProgramHelpModal(a.managed[0], "", false)
 	tt.Frame()
-	clickLabel(t, tt, "查看程序帮助")
 	waitCalls(1)
 	tt.Frame()
 
@@ -1966,5 +1987,104 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("启动其他程序") {
 		t.Fatalf("expected Launch Other Program submenu in context menu, texts: %q", tt.Texts())
+	}
+}
+
+func TestSoftwareSettingsModalResponsiveSizeAndButtons(t *testing.T) {
+	a := newTestApp(t)
+	exe := filepath.Clean(`C:\Portable\Tool\tool.exe`)
+	dir := filepath.Clean(`C:\Portable\Tool`)
+	arch := filepath.Clean(`C:\Portable\~archives\Tool.zip`)
+	a.exeCache[strings.ToLower(exe)] = &exeMeta{desc: "MyTool"}
+	a.altCache[strings.ToLower(dir)] = &altExecEntry{paths: []string{exe}}
+	a.managed = []model.Software{
+		{
+			ID:             "sw-resp",
+			Name:           "MyTool",
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+			ArchiveExists:  true,
+			InstallPath:    dir,
+			ExecutablePath: exe,
+			ArchivePath:    arch,
+		},
+	}
+
+	a.openSoftwareSettingsModal(a.managed[0])
+
+	smallTT := ui.NewTester(a.View, 720, 520)
+	for _, label := range []string{"查看帮助 (--help)", "打开", "创建备份", "添加到开始菜单", "打开软件文件夹", "打开归档文件夹"} {
+		if _, ok := smallTT.AccessByRole(ui.RoleButton, label); !ok {
+			t.Fatalf("expected icon button %q in software settings modal", label)
+		}
+	}
+	smallClear, _ := smallTT.AccessByRole(ui.RoleButton, "清空启动配置")
+	smallSave, _ := smallTT.AccessByRole(ui.RoleButton, "保存")
+
+	largeTT := ui.NewTester(a.View, 1280, 880)
+	largeClear, _ := largeTT.AccessByRole(ui.RoleButton, "清空启动配置")
+	largeSave, _ := largeTT.AccessByRole(ui.RoleButton, "保存")
+
+	smallSpan := (smallSave.Bounds.X + smallSave.Bounds.W) - smallClear.Bounds.X
+	largeSpan := (largeSave.Bounds.X + largeSave.Bounds.W) - largeClear.Bounds.X
+	if largeSpan <= smallSpan+100 || largeSave.Bounds.Y <= smallSave.Bounds.Y+100 {
+		t.Fatalf("expected software settings modal to expand with window size: smallSpan=%.1f smallSaveY=%.1f largeSpan=%.1f largeSaveY=%.1f",
+			smallSpan, smallSave.Bounds.Y, largeSpan, largeSave.Bounds.Y)
+	}
+}
+
+func TestContextMenuShowsLaunchOtherForAltExecutablesWithoutPresets(t *testing.T) {
+	a := newTestApp(t)
+	dirWithAlts := filepath.Clean(`C:\Portable\OfficeTool`)
+	mainExe := filepath.Join(dirWithAlts, "Office Tool Plus.exe")
+	altExe := filepath.Join(dirWithAlts, "OfficeToolCLI.exe")
+
+	dirSingle := filepath.Clean(`C:\Portable\SingleApp`)
+	singleExe := filepath.Join(dirSingle, "SingleApp.exe")
+
+	a.exeCache[strings.ToLower(mainExe)] = &exeMeta{desc: "Office Tool Plus"}
+	a.exeCache[strings.ToLower(singleExe)] = &exeMeta{desc: "SingleApp"}
+	a.altCache[strings.ToLower(dirWithAlts)] = &altExecEntry{paths: []string{mainExe, altExe}}
+	a.altCache[strings.ToLower(dirSingle)] = &altExecEntry{paths: []string{singleExe}}
+
+	a.managed = []model.Software{
+		{
+			ID:             "sw-alts",
+			Name:           "Office Tool Plus",
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+			InstallPath:    dirWithAlts,
+			ExecutablePath: mainExe,
+		},
+		{
+			ID:             "sw-single",
+			Name:           "SingleApp",
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+			InstallPath:    dirSingle,
+			ExecutablePath: singleExe,
+		},
+	}
+
+	tt := ui.NewTester(a.View, 1020, 720)
+
+	// 无快捷启动预设但存在其他可执行程序时，右键菜单应显示「启动其他程序」
+	if err := tt.RightClick("Office Tool Plus"); err != nil {
+		t.Fatalf("right click Office Tool Plus failed: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "启动其他程序"); !ok {
+		t.Fatalf("expected Launch Other Program submenu when alt executables exist without presets, access: %+v", tt.AccessAll())
+	}
+
+	// 关闭菜单后检查单主程序且无预设的软件，不应显示「启动其他程序」菜单项
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.RightClick("SingleApp"); err != nil {
+		t.Fatalf("right click SingleApp failed: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "启动其他程序"); ok {
+		t.Fatalf("did not expect Launch Other Program submenu when only main exe exists without presets, access: %+v", tt.AccessAll())
 	}
 }
