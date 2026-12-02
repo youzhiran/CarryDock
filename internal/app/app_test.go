@@ -37,6 +37,7 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 	updSvc := updater.NewService()
 
 	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
 	a.homeNotConfigured = true
 
 	tt := ui.NewTester(a.View, 1020, 680)
@@ -137,7 +138,9 @@ func newTestApp(t *testing.T) *App {
 	swSvc := software.NewService(setSvc)
 	swSvc.SetUserPathManager(&mockAppUserPath{})
 	updSvc := updater.NewService()
-	return New(setSvc, swSvc, updSvc, nil)
+	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
+	return a
 }
 
 func TestSidebarNavIconsLeftAligned(t *testing.T) {
@@ -1129,7 +1132,9 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 		setSvc := settings.NewService(store)
 		swSvc := software.NewService(setSvc)
 		updSvc := updater.NewServiceWithEndpoint(srv.URL, srv.Client())
-		return New(setSvc, swSvc, updSvc, nil), setSvc
+		a := New(setSvc, swSvc, updSvc, nil)
+		t.Cleanup(a.WaitBackground)
+		return a, setSvc
 	}
 
 	waitCheckDone := func(t *testing.T, ch <-chan struct{}) {
@@ -1231,16 +1236,17 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 
 	// Case E: 关闭启动检查更新时不发起请求
 	var disabledHits atomic.Int32
+	srvE := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		disabledHits.Add(1)
+	}))
+	t.Cleanup(srvE.Close)
 	storeE := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
 	setSvcE := settings.NewService(storeE)
 	if err := setSvcE.SaveCheckUpdateOnStartup(false); err != nil {
 		t.Fatal(err)
 	}
-	srvE := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		disabledHits.Add(1)
-	}))
-	defer srvE.Close()
 	eApp := New(setSvcE, software.NewService(setSvcE), updater.NewServiceWithEndpoint(srvE.URL, srvE.Client()), nil)
+	t.Cleanup(eApp.WaitBackground)
 	eApp.checkUpdateOnStartupIfEnabled()
 	time.Sleep(50 * time.Millisecond)
 	if disabledHits.Load() != 0 {
@@ -1332,6 +1338,7 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	}
 	swSvc := software.NewService(setSvc)
 	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
 	a.page = pageSettings
 
 	tt := ui.NewTester(a.View, 1020, 760)
@@ -1405,6 +1412,7 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	}
 
 	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
 	a.exeCache[strings.ToLower(nodeExe)] = &exeMeta{desc: "Node.js"}
 	a.altCache[strings.ToLower(nodeDir)] = &altExecEntry{}
 	a.managed = list
@@ -1527,6 +1535,7 @@ func TestProgramHelpModalFlow(t *testing.T) {
 
 	swSvc := software.NewService(setSvc)
 	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
 	a.homeNotConfigured = false
 	a.homeLoading = false
 	a.managed = []model.Software{
@@ -1734,6 +1743,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
 	a.homeNotConfigured = false
 	a.homeLoading = false
 	a.managed = list
@@ -2142,7 +2152,7 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	tmp := t.TempDir()
 	store := storage.NewAtDir(filepath.Join(tmp, "data"))
@@ -2150,6 +2160,7 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	swSvc := software.NewService(setSvc)
 	updSvc := updater.NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
 	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
 	a.page = pageSettings
 
 	tt := ui.NewTester(a.View, 1020, 760)

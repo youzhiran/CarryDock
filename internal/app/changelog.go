@@ -126,7 +126,7 @@ func (a *App) fetchCurrentVersionChangelog() {
 	a.changelogCurrentLoading = true
 	a.changelogCurrentErr = ""
 
-	go func() {
+	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		info, err := a.updaterSvc.FetchReleaseByTag(ctx, curVer)
@@ -156,7 +156,7 @@ func (a *App) fetchCurrentVersionChangelog() {
 				a.changelogCurrentErr = err.Error()
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) fetchLatestVersionChangelog(force bool) {
@@ -169,7 +169,7 @@ func (a *App) fetchLatestVersionChangelog(force bool) {
 	a.changelogLatestLoading = true
 	a.changelogLatestErr = ""
 
-	go func() {
+	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		info, err := a.updaterSvc.FetchLatestRelease(ctx)
@@ -188,7 +188,7 @@ func (a *App) fetchLatestVersionChangelog(force bool) {
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) changelogModalView(c *ui.Context) {

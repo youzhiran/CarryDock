@@ -33,18 +33,42 @@ func (a *App) reconciledLauncherLayout() launcher.Layout {
 	return launcher.Reconcile(l, a.managed)
 }
 
+func (a *App) scheduleLauncherSave(snapshot launcher.Layout) {
+	a.launcherSaveMu.Lock()
+	a.launcherSavePending = &snapshot
+	if a.launcherSaveRunning {
+		a.launcherSaveMu.Unlock()
+		return
+	}
+	a.launcherSaveRunning = true
+	a.launcherSaveMu.Unlock()
+
+	a.runAsync(func() {
+		for {
+			a.launcherSaveMu.Lock()
+			next := a.launcherSavePending
+			a.launcherSavePending = nil
+			if next == nil {
+				a.launcherSaveRunning = false
+				a.launcherSaveMu.Unlock()
+				return
+			}
+			a.launcherSaveMu.Unlock()
+
+			if err := a.launcherSvc.Save(*next); err != nil {
+				logger.Warn("保存启动器布局失败: %v", err)
+			}
+		}
+	})
+}
+
 func (a *App) mutateLauncherLayout(fn func(launcher.Layout) launcher.Layout) {
 	base := a.reconciledLauncherLayout()
 	updated := fn(base)
 	updated.GridCols = launcher.NormalizeGridCols(a.setLauncherGridCols)
 	a.launcherLayout = launcher.Reconcile(updated, a.managed)
 	if a.launcherSvc != nil {
-		snapshot := a.launcherLayout
-		go func() {
-			if err := a.launcherSvc.Save(snapshot); err != nil {
-				logger.Warn("保存启动器布局失败: %v", err)
-			}
-		}()
+		a.scheduleLauncherSave(a.launcherLayout)
 	}
 	a.invalidateBothWindows()
 }

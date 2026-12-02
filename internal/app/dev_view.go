@@ -30,9 +30,9 @@ func (a *App) devView(c *ui.Context) {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			if ui.Button(c.Key("dev-hide"), tr.DevHide).Clicked() {
 				a.devEnabled = false
-				go func() {
+				a.runAsync(func() {
 					_ = a.settingsSvc.SaveDeveloperOptionsEnabled(false)
-				}()
+				})
 				a.navigateNow(pageSettings)
 			}
 			ui.Button(c.Key("dev-easter"), tr.DevHiddenButton).Opacity(0.25).OnClick(func() {

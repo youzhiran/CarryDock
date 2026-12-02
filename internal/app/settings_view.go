@@ -241,7 +241,7 @@ func (a *App) pickDirectoryInto(target *string, onPicked func()) {
 }
 
 func (a *App) applyRelativePathsMode(enabled bool) {
-	go func() {
+	a.runAsync(func() {
 		summary, err := a.softwareSvc.SetRelativePathsMode(enabled)
 		a.update(func() {
 			tr := a.tr()
@@ -277,7 +277,7 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) settingsView(c *ui.Context) {
@@ -435,12 +435,12 @@ func (a *App) settingsView(c *ui.Context) {
 							ui.Text(c, tr.SettingsTest7ZipDesc).FontSize(12).TextColor(t.TextMuted)
 						})
 						if ui.Button(c.Key("set-test-7z"), tr.SettingsTest7Zip).Clicked() {
-							go func() {
+							a.runAsync(func() {
 								_, report := archive.Diagnose7Zip()
 								a.update(func() {
 									a.showInfo(tr.SettingsTest7ZipTitle, report)
 								})
-							}()
+							})
 						}
 					})
 				})
@@ -573,14 +573,14 @@ func (a *App) settingsView(c *ui.Context) {
 							enabled := a.setFileLogging
 							logPath := a.setLogFilePath
 							lvl := a.setLogLevel
-							go func() {
+							a.runAsync(func() {
 								_ = a.settingsSvc.SaveEnableFileLogging(enabled)
 								_ = logger.ConfigureWithLevel(enabled, logPath, lvl)
 								logger.Info("文件日志开关变更: enabled=%v, path=%s", enabled, logPath)
 								a.update(func() {
 									a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
 								})
-							}()
+							})
 						}
 					})
 
@@ -683,7 +683,7 @@ func (a *App) settingsView(c *ui.Context) {
 						})
 						if ui.Switch(c.Key("set-check-update-startup"), &a.setCheckUpdateOnStartup).Label(tr.SettingsCheckUpdateOnStartup).Changed() {
 							enabled := a.setCheckUpdateOnStartup
-							go func() {
+							a.runAsync(func() {
 								if err := a.settingsSvc.SaveCheckUpdateOnStartup(enabled); err != nil {
 									a.update(func() {
 										a.logAndToastError(a.tr().Error, err)
@@ -694,7 +694,7 @@ func (a *App) settingsView(c *ui.Context) {
 								a.update(func() {
 									a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
 								})
-							}()
+							})
 						}
 					})
 
@@ -908,9 +908,10 @@ func (a *App) fontPickerView(c *ui.Context) {
 		if sel.Trigger.Changed() {
 			a.setFontFamily = chosen
 			a.fontFamily = chosen
-			go func(fn string) {
+			fn := chosen
+			a.runAsync(func() {
 				_ = a.settingsSvc.SaveFontFamily(fn)
-			}(chosen)
+			})
 		}
 	})
 }
@@ -1027,12 +1028,13 @@ func (a *App) logLevelPickerView(c *ui.Context) {
 						a.setLogLevel = newLevel
 						logger.SetLevel(newLevel)
 						logger.Info("已切换日志输出级别策略: %s", strings.ToUpper(newLevel))
-						go func(lvl string) {
+						lvl := newLevel
+						a.runAsync(func() {
 							_ = a.settingsSvc.SaveLogLevel(lvl)
 							a.update(func() {
 								a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
 							})
-						}(newLevel)
+						})
 					}
 				}
 			})
@@ -1262,9 +1264,9 @@ func (a *App) handleVersionTap() {
 		a.devEnabled = true
 		a.versionTapCount = 0
 		a.firstVersionTap = time.Time{}
-		go func() {
+		a.runAsync(func() {
 			_ = a.settingsSvc.SaveDeveloperOptionsEnabled(true)
-		}()
+		})
 		a.toast(a.tr().Success, a.tr().SettingsDevUnlocked)
 	}
 }
@@ -1283,7 +1285,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 		timeout = 15 * time.Second
 	}
 
-	go func() {
+	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		hasUpdate, info, err := a.updaterSvc.CheckForUpdate(ctx, forceReinstall)
@@ -1337,7 +1339,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				a.startDownloadAndInstallUpdate()
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) startDownloadAndInstallUpdate() {
@@ -1353,7 +1355,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 	a.updateProgress = 0
 	a.updateStatus = a.tr().UpdateDownloading
 
-	go func() {
+	a.runAsync(func() {
 		assetName := filepath.Base(strings.TrimSpace(info.AssetName))
 		if assetName == "" || assetName == "." || assetName == string(filepath.Separator) {
 			assetName = "carrydock-update.zip"
@@ -1392,7 +1394,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 				a.updateStatus = i18n.Fmt(a.tr().UpdateFailedFmt, err.Error())
 			})
 		}
-	}()
+	})
 }
 
 func fmtPercent(p float64) string {

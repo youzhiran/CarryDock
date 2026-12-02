@@ -20,7 +20,7 @@ func (a *App) reloadArchives() {
 	a.archiveLoading = true
 	a.archiveNotConfigured = false
 
-	go func() {
+	a.runAsync(func() {
 		items, err := a.softwareSvc.ListArchivesForManager(true)
 		if errors.Is(err, software.ErrInstallPathNotConfigured) {
 			a.update(func() {
@@ -81,7 +81,7 @@ func (a *App) reloadArchives() {
 			a.linkedPaths = linked
 			a.linkedSoftware = linkedSw
 		})
-	}()
+	})
 }
 
 func normalizePathKey(p string) string {

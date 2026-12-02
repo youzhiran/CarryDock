@@ -26,7 +26,7 @@ func (a *App) reloadHome() {
 	a.homeNotConfigured = false
 	a.clearSoftwareCaches()
 
-	go func() {
+	a.runAsync(func() {
 		list, err := a.softwareSvc.GetSoftwareList()
 		a.update(func() {
 			a.homeLoading = false
@@ -52,7 +52,7 @@ func (a *App) reloadHome() {
 			a.managed = managed
 			a.unmanaged = unmanaged
 		})
-	}()
+	})
 }
 
 func (a *App) filteredSoftware(items []model.Software) []model.Software {
@@ -231,11 +231,12 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 				return
 			}
 			a.useGrid = grid
-			go func(v bool) {
+			v := grid
+			a.runAsync(func() {
 				if err := a.settingsSvc.SaveUseGridLayout(v); err != nil {
 					logger.Warn("保存布局偏好失败: %v", err)
 				}
-			}(grid)
+			})
 		}
 
 		// 估算左侧标题区与右侧主按钮「添加」所占宽度，动态计算可展开的工具栏按钮预算
@@ -1002,13 +1003,13 @@ func (a *App) runAddFile(filePath string, fromArchiveManager bool) {
 	a.busyOpen = true
 	a.busyMsg = a.tr().HomeProcessingFiles
 
-	go func() {
+	a.runAsync(func() {
 		res := a.softwareSvc.AddSoftwareFromFile(filePath)
 		a.update(func() {
 			a.busyOpen = false
 			a.handleAddResult(res, fromArchiveManager)
 		})
-	}()
+	})
 }
 
 func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
@@ -1071,7 +1072,7 @@ func (a *App) startRehostSoftware(sw model.Software) {
 	a.busyOpen = true
 	a.busyMsg = a.tr().HomeRestoring
 
-	go func() {
+	a.runAsync(func() {
 		res := a.softwareSvc.RehostSoftware(sw)
 		a.update(func() {
 			a.busyOpen = false
@@ -1095,7 +1096,7 @@ func (a *App) startRehostSoftware(sw model.Software) {
 				}
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) openChangeExecutableModal(sw model.Software) {
@@ -1250,7 +1251,8 @@ func (a *App) openSoftwareArchiveDir(sw model.Software) {
 		a.toast(tr.Warning, tr.TileNoArchive)
 		return
 	}
-	go func(target string) {
+	target := sw.ArchivePath
+	a.runAsync(func() {
 		if err := winutil.RevealInExplorer(target); err != nil {
 			logger.Warn("在资源管理器中显示归档失败 (%s): %v", target, err)
 			a.update(func() {
@@ -1261,7 +1263,7 @@ func (a *App) openSoftwareArchiveDir(sw model.Software) {
 				a.logAndToastError(a.tr().Error, err)
 			})
 		}
-	}(sw.ArchivePath)
+	})
 }
 
 func (a *App) openRenameFolderModal(sw model.Software) {
@@ -1431,7 +1433,7 @@ func (a *App) runProgramHelp() {
 		runner = winutil.RunProgramHelp
 	}
 
-	go func() {
+	a.runAsync(func() {
 		res := runner(ctx, exePath, target.InstallPath, winutil.HelpCommandOptions{
 			Args:       args,
 			Env:        target.LaunchEnv,
@@ -1458,7 +1460,7 @@ func (a *App) runProgramHelp() {
 				a.helpErr = res.Err.Error()
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) stopProgramHelp() {
@@ -1499,7 +1501,7 @@ func (a *App) refreshSoftwareUserPathPresence() {
 	}
 	a.swSetPathLoading = true
 	targetID := a.swSetTarget.ID
-	go func() {
+	a.runAsync(func() {
 		presence, err := a.softwareSvc.QuerySoftwareUserPathPresence(dirs)
 		a.update(func() {
 			if a.swSetTarget.ID != targetID {
@@ -1510,7 +1512,7 @@ func (a *App) refreshSoftwareUserPathPresence() {
 				a.swSetPathInSystem = presence
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) quickAddToUserPath(sw model.Software) {
@@ -1519,7 +1521,7 @@ func (a *App) quickAddToUserPath(sw model.Software) {
 		a.openSoftwareSettingsModal(sw)
 		return
 	}
-	go func() {
+	a.runAsync(func() {
 		synced, err := a.softwareSvc.RegisterSoftwarePath(sw.ID, defaultDirs)
 		a.update(func() {
 			tr := a.tr()
@@ -1530,11 +1532,11 @@ func (a *App) quickAddToUserPath(sw model.Software) {
 			a.toast(tr.Success, i18n.Fmt(tr.SwSetPathRegisteredFmt, len(synced)))
 			a.reloadHome()
 		})
-	}()
+	})
 }
 
 func (a *App) quickRemoveFromUserPath(sw model.Software) {
-	go func() {
+	a.runAsync(func() {
 		_, err := a.softwareSvc.UnregisterSoftwarePath(sw.ID)
 		a.update(func() {
 			tr := a.tr()
@@ -1545,7 +1547,7 @@ func (a *App) quickRemoveFromUserPath(sw model.Software) {
 			a.toast(tr.Success, i18n.Fmt(tr.SwSetPathRemovedFmt, a.displayNameFor(sw)))
 			a.reloadHome()
 		})
-	}()
+	})
 }
 
 func (a *App) openDeleteSoftwareModal(sw model.Software) {
@@ -1562,7 +1564,7 @@ func (a *App) runCreateBackupForSoftware(sw model.Software) {
 	a.busyOpen = true
 	a.busyMsg = tr.TileCreatingBackup
 
-	go func() {
+	a.runAsync(func() {
 		created, err := a.softwareSvc.CreateBackupForSoftware(sw)
 		a.update(func() {
 			a.busyOpen = false
@@ -1574,7 +1576,7 @@ func (a *App) runCreateBackupForSoftware(sw model.Software) {
 			a.reloadHome()
 			a.reloadArchives()
 		})
-	}()
+	})
 }
 
 func (a *App) runAddToStartMenu(sw model.Software) {
@@ -1585,7 +1587,7 @@ func (a *App) runAddToStartMenu(sw model.Software) {
 		return
 	}
 
-	go func() {
+	a.runAsync(func() {
 		startMenuDir, err := winutil.StartMenuDir()
 		if err != nil {
 			a.update(func() { a.showInfo(tr.Error, i18n.Fmt(tr.TileAddToStartMenuErrFmt, err.Error())) })
@@ -1609,7 +1611,7 @@ func (a *App) runAddToStartMenu(sw model.Software) {
 			}
 			a.toast(tr.Success, i18n.Fmt(tr.TileAddedToStartMenuFmt, displayName))
 		})
-	}()
+	})
 }
 
 func (a *App) saveCurrentOrder() {
@@ -1617,7 +1619,7 @@ func (a *App) saveCurrentOrder() {
 	for i, s := range a.managed {
 		ids[i] = s.ID
 	}
-	go func() {
+	a.runAsync(func() {
 		err := a.softwareSvc.UpdateManagedSoftwareOrder(ids)
 		a.update(func() {
 			a.reorderMode = false
@@ -1628,7 +1630,7 @@ func (a *App) saveCurrentOrder() {
 			a.toast(a.tr().Success, a.tr().HomeReorderSave)
 			a.reloadHome()
 		})
-	}()
+	})
 }
 
 func (a *App) openScanConfirmModal() {
@@ -1650,7 +1652,7 @@ func (a *App) startBatchScan() {
 	a.scanTotal = 0
 	a.scanCurrent = ""
 
-	go func() {
+	a.runAsync(func() {
 		summary, err := a.softwareSvc.ArchiveInstallSubdirectories(createBackup, func(done, total int, current string) {
 			a.update(func() {
 				a.scanDone = done
@@ -1702,7 +1704,7 @@ func (a *App) startBatchScan() {
 				a.reloadHome()
 			}
 		})
-	}()
+	})
 }
 
 // reorderSlice 将 rows 中的元素按原相对顺序移动到位置 to 之前（兼容 MyGo ListState.Reorder 语义）。

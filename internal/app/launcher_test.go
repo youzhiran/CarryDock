@@ -17,6 +17,7 @@ func setupLauncherTestManaged(t *testing.T, a *App) {
 	installDir := a.settingsSvc.GetInstallPath()
 	if installDir == "" {
 		installDir = filepath.Join(t.TempDir(), "Portable")
+		t.Cleanup(a.WaitBackground)
 		_ = a.settingsSvc.SaveInstallPath(installDir)
 	}
 	apps := []struct {

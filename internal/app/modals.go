@@ -88,17 +88,17 @@ func (a *App) selectExecutableModalView(c *ui.Context) {
 		if a.selectExeMode == "add" && a.selectExePending != nil {
 			pending := *a.selectExePending
 			a.selectExePending = nil
-			go func() {
+			a.runAsync(func() {
 				a.softwareSvc.CancelPendingAddition(pending)
-			}()
+			})
 		} else if a.selectExeMode == "rehost" && a.selectExePending != nil {
 			pending := *a.selectExePending
 			a.selectExePending = nil
 			// 仅清理临时解压的安装目录，不删除源归档
 			pending.CreatedArchive = false
-			go func() {
+			a.runAsync(func() {
 				a.softwareSvc.CancelPendingAddition(pending)
-			}()
+			})
 		}
 	}
 
@@ -167,7 +167,7 @@ func (a *App) selectExecutableModalView(c *ui.Context) {
 					a.busyOpen = true
 					a.busyMsg = tr.HomeInstallingSoftware
 
-					go func() {
+					a.runAsync(func() {
 						var err error
 						switch mode {
 						case "add":
@@ -194,7 +194,7 @@ func (a *App) selectExecutableModalView(c *ui.Context) {
 								a.reloadHome()
 							}
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -302,13 +302,13 @@ func (a *App) duplicateModalView(c *ui.Context) {
 					a.dupInfo = nil
 					a.busyOpen = true
 					a.busyMsg = tr.HomeProcessingFiles
-					go func() {
+					a.runAsync(func() {
 						res := a.softwareSvc.ResolveDuplicateAddition(info, false, newName)
 						a.update(func() {
 							a.busyOpen = false
 							a.handleAddResult(res, fromMgr)
 						})
-					}()
+					})
 				}
 				if info.InstallDirExists {
 					if ui.Button(c.Key("dup-bak-over"), backupOverwriteBtnText).Clicked() {
@@ -317,7 +317,7 @@ func (a *App) duplicateModalView(c *ui.Context) {
 						a.dupInfo = nil
 						a.busyOpen = true
 						a.busyMsg = tr.HomeRestoring
-						go func() {
+						a.runAsync(func() {
 							var err error
 							var createdBackup string
 							if info.ExistingManagedSoftware != nil && info.ExistingManagedSoftware.InstallPath != "" {
@@ -342,7 +342,7 @@ func (a *App) duplicateModalView(c *ui.Context) {
 								a.busyOpen = false
 								a.handleAddResult(res, fromMgr)
 							})
-						}()
+						})
 					}
 				}
 				if ui.PrimaryButton(c.Key("dup-overwrite"), overwriteBtnText).Clicked() {
@@ -351,13 +351,13 @@ func (a *App) duplicateModalView(c *ui.Context) {
 					a.dupInfo = nil
 					a.busyOpen = true
 					a.busyMsg = tr.HomeProcessingFiles
-					go func() {
+					a.runAsync(func() {
 						res := a.softwareSvc.ResolveDuplicateAddition(info, true, "")
 						a.update(func() {
 							a.busyOpen = false
 							a.handleAddResult(res, fromMgr)
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -423,7 +423,7 @@ func (a *App) deleteModalView(c *ui.Context) {
 					a.busyOpen = true
 					a.busyMsg = tr.HomeDeleting
 
-					go func() {
+					a.runAsync(func() {
 						var err error
 						if isMgr {
 							err = a.softwareSvc.DeleteArchiveFile(target.ArchivePath)
@@ -443,7 +443,7 @@ func (a *App) deleteModalView(c *ui.Context) {
 								a.reloadHome()
 							}
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -467,7 +467,7 @@ func (a *App) renameFolderModalView(c *ui.Context) {
 		a.busyOpen = true
 		a.busyMsg = tr.TileMigrating
 
-		go func() {
+		a.runAsync(func() {
 			err := a.softwareSvc.RenameSoftwareFolder(target, newName)
 			a.update(func() {
 				a.busyOpen = false
@@ -478,7 +478,7 @@ func (a *App) renameFolderModalView(c *ui.Context) {
 				a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
 				a.reloadHome()
 			})
-		}()
+		})
 	}
 
 	ui.Modal(c.Key("modal-rename"), &a.renameModalOpen, func() {
@@ -641,7 +641,7 @@ func (a *App) associationModalView(c *ui.Context) {
 					a.busyOpen = true
 					a.busyMsg = tr.HomeProcessingFiles
 
-					go func() {
+					a.runAsync(func() {
 						err := a.softwareSvc.ApplyArchiveAssociations(resolutions, createBak)
 						a.update(func() {
 							a.busyOpen = false
@@ -652,7 +652,7 @@ func (a *App) associationModalView(c *ui.Context) {
 							a.showInfo(a.tr().ScanSummaryTitle, summary)
 							a.reloadHome()
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -686,7 +686,7 @@ func (a *App) manualLinkModalView(c *ui.Context) {
 					if ui.Button(c.Key("link-unlink"), tr.ArchiveUnlinkAction).TextColor(t.Danger).Clicked() {
 						archPath := a.linkTarget.ArchivePath
 						a.linkModalOpen = false
-						go func() {
+						a.runAsync(func() {
 							err := a.softwareSvc.UnlinkArchiveFromSoftware(archPath)
 							a.update(func() {
 								if err != nil {
@@ -697,7 +697,7 @@ func (a *App) manualLinkModalView(c *ui.Context) {
 								a.reloadArchives()
 								a.reloadHome()
 							})
-						}()
+						})
 					}
 				}
 				ui.Spacer(c)
@@ -708,7 +708,7 @@ func (a *App) manualLinkModalView(c *ui.Context) {
 					swID := a.linkNameToID[a.linkSelectedName]
 					archPath := a.linkTarget.ArchivePath
 					a.linkModalOpen = false
-					go func() {
+					a.runAsync(func() {
 						err := a.softwareSvc.LinkArchiveToSoftware(swID, archPath)
 						a.update(func() {
 							if err != nil {
@@ -719,7 +719,7 @@ func (a *App) manualLinkModalView(c *ui.Context) {
 							a.reloadArchives()
 							a.reloadHome()
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -759,7 +759,7 @@ func (a *App) createBackupModalView(c *ui.Context) {
 					a.busyOpen = true
 					a.busyMsg = tr.ArchiveCreatingBackup
 
-					go func() {
+					a.runAsync(func() {
 						path, err := a.softwareSvc.CreateBackupForSoftware(chosen)
 						a.update(func() {
 							a.busyOpen = false
@@ -770,7 +770,7 @@ func (a *App) createBackupModalView(c *ui.Context) {
 							a.toast(a.tr().Success, i18n.Fmt(a.tr().ArchiveBackupCreatedFmt, filepath.Base(path)))
 							a.reloadArchives()
 						})
-					}()
+					})
 				}
 			})
 		})
@@ -1155,7 +1155,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 		altArgs := cloneAltLaunchArgs(a.swSetAltArgs)
 		presets := slices.Clone(a.swSetPresets)
 		a.swSettingsModalOpen = false
-		go func() {
+		a.runAsync(func() {
 			if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap, altArgs, presets); updateErr != nil {
 				a.update(func() {
 					a.showInfo(a.tr().Error, updateErr.Error())
@@ -1166,14 +1166,14 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 				a.toast(a.tr().Success, a.tr().SwSetSavedToast)
 				a.reloadHome()
 			})
-		}()
+		})
 	}
 
 	applyMainExecutable := func(newExe string) {
 		if newExe == "" || winutil.SamePath(newExe, target.ExecutablePath) {
 			return
 		}
-		go func() {
+		a.runAsync(func() {
 			if err := a.softwareSvc.UpdateSoftwareExecutable(target.ID, newExe); err != nil {
 				a.update(func() {
 					a.showInfo(a.tr().Error, err.Error())
@@ -1188,7 +1188,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 				a.toast(a.tr().Success, a.tr().SwSetMainExeUpdatedToast)
 				a.reloadHome()
 			})
-		}()
+		})
 	}
 
 	applyFolderRename := func() {
@@ -1198,7 +1198,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 		}
 		a.swSetRenameError = ""
 		a.swSetRenameBusy = true
-		go func() {
+		a.runAsync(func() {
 			err := a.softwareSvc.RenameSoftwareFolder(target, newName)
 			if err != nil {
 				a.update(func() {
@@ -1239,7 +1239,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 				a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
 				a.reloadHome()
 			})
-		}()
+		})
 	}
 
 	ui.Modal(c.Key("modal-sw-settings"), &a.swSettingsModalOpen, func() {
@@ -1581,7 +1581,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 									Disabled(a.swSetPathBusy || len(checkedDirs) == 0).Clicked() {
 									dirs := slices.Clone(checkedDirs)
 									a.swSetPathBusy = true
-									go func() {
+									a.runAsync(func() {
 										synced, err := a.softwareSvc.RegisterSoftwarePath(target.ID, dirs)
 										a.update(func() {
 											a.swSetPathBusy = false
@@ -1594,13 +1594,13 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											a.refreshSoftwareUserPathPresence()
 											a.reloadHome()
 										})
-									}()
+									})
 								}
 
 								if ui.Button(c.Key("sw-path-remove"), tr.SwSetPathUnregisterBtn).
 									Disabled(a.swSetPathBusy || len(target.PathEntries) == 0).Clicked() {
 									a.swSetPathBusy = true
-									go func() {
+									a.runAsync(func() {
 										_, err := a.softwareSvc.UnregisterSoftwarePath(target.ID)
 										a.update(func() {
 											a.swSetPathBusy = false
@@ -1613,7 +1613,7 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											a.refreshSoftwareUserPathPresence()
 											a.reloadHome()
 										})
-									}()
+									})
 								}
 							})
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"carrydock/internal/i18n"
@@ -397,6 +398,12 @@ type App struct {
 	launcherTileColorDraft       ui.Color
 	launcherHiddenModalOpen      bool
 	launcherHiddenModalOverlay   bool
+
+	// 后台异步任务与启动器布局串行持久化状态
+	bgWG                sync.WaitGroup
+	launcherSaveMu      sync.Mutex
+	launcherSavePending *launcher.Layout
+	launcherSaveRunning bool
 }
 
 // New 创建并初始化 CarryDock 应用状态。
@@ -471,7 +478,7 @@ func (a *App) loadSystemFontsAsync() {
 		return
 	}
 	a.systemFontsLoading = true
-	go func() {
+	a.runAsync(func() {
 		families := ui.FontFamilies()
 		names := make([]string, 0, len(families))
 		for _, f := range families {
@@ -480,7 +487,7 @@ func (a *App) loadSystemFontsAsync() {
 		a.update(func() {
 			a.applyInstalledFonts(names)
 		})
-	}()
+	})
 }
 
 // applyInstalledFonts 写入已安装系统字体索引并生成过滤后的候选列表。
@@ -562,6 +569,20 @@ func (a *App) applyNativeThemeMode() {
 		a.launcherWin.SetWindowButtonsTheme(src)
 		a.launcherWin.Invalidate()
 	}
+}
+
+// runAsync 派生受控后台协程，便于测试与退出阶段等待所有异步任务完成。
+func (a *App) runAsync(fn func()) {
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		fn()
+	}()
+}
+
+// WaitBackground 阻塞等待所有由 App 派生的后台协程结束。
+func (a *App) WaitBackground() {
+	a.bgWG.Wait()
 }
 
 // update 安全地在主线程更新状态并请求重绘；在无窗口单元测试环境下直接执行。
@@ -966,13 +987,17 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 	m := &exeMeta{loading: true}
 	a.exeCache[key] = m
 
-	go func(p, cacheKey string) {
+	p, cacheKey := exePath, key
+	hasWindow := a.win != nil
+	a.runAsync(func() {
 		metaInfo := winutil.GetFileMetadata(p)
 		var pngBytes []byte
 		if b, err := winutil.ExtractIconPNG(p, 64); err == nil && len(b) > 0 {
 			pngBytes = b
-		} else if b, err := mygo.Shell.FileIcon(p, 64); err == nil && len(b) > 0 {
-			pngBytes = b
+		} else if hasWindow {
+			if b, err := mygo.Shell.FileIcon(p, 64); err == nil && len(b) > 0 {
+				pngBytes = b
+			}
 		}
 		var bmp *ui.Bitmap
 		if len(pngBytes) > 0 {
@@ -990,7 +1015,7 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 			entry.version = metaInfo.Version
 			entry.icon = bmp
 		})
-	}(exePath, key)
+	})
 
 	return m
 }
@@ -1007,7 +1032,8 @@ func (a *App) ensureAltExecutables(installPath string) *altExecEntry {
 	e := &altExecEntry{loading: true}
 	a.altCache[key] = e
 
-	go func(dir, cacheKey string) {
+	dir, cacheKey := installPath, key
+	a.runAsync(func() {
 		paths := a.softwareSvc.FindExecutablesInDirectory(dir)
 		logger.Debug("扫描软件目录备选可执行程序完成: %s (共 %d 项)", dir, len(paths))
 		a.update(func() {
@@ -1019,7 +1045,7 @@ func (a *App) ensureAltExecutables(installPath string) *altExecEntry {
 			entry.loading = false
 			entry.paths = paths
 		})
-	}(installPath, key)
+	})
 
 	return e
 }
@@ -1105,17 +1131,19 @@ func (a *App) logAndToastError(title string, err error) {
 }
 
 func (a *App) openDirectoryAsync(dirPath string) {
-	go func(p string) {
+	p := dirPath
+	a.runAsync(func() {
 		if err := winutil.OpenDirectory(p); err != nil {
 			a.update(func() {
 				a.logAndToastError(a.tr().Error, err)
 			})
 		}
-	}(dirPath)
+	})
 }
 
 func (a *App) revealInExplorerAsync(filePath string, ensureParentDir bool) {
-	go func(p string, ensureParent bool) {
+	p, ensureParent := filePath, ensureParentDir
+	a.runAsync(func() {
 		if ensureParent && strings.TrimSpace(p) != "" {
 			_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		}
@@ -1124,5 +1152,5 @@ func (a *App) revealInExplorerAsync(filePath string, ensureParentDir bool) {
 				a.logAndToastError(a.tr().Error, err)
 			})
 		}
-	}(filePath, ensureParentDir)
+	})
 }
