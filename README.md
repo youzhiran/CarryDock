@@ -15,14 +15,22 @@ CarryDock is a portable software manager built for Windows. Rewritten in pure Go
 
 [Homepage](https://carrydock.devyi.com) · [GitHub Releases](https://github.com/youzhiran/CarryDock/releases) · [Changelog](CHANGELOG.md)
 
-<div style="text-align: center;">
-  <img src="snapshots/home.png" alt="Home Page" style="max-height: 300px; width: auto;"/>
-</div>
-
-<div style="text-align: center;">
-  <img src="snapshots/setting.png" alt="Settings Page" style="max-height: 300px; width: auto;"/>
-</div>
-
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="snapshots/home.png" alt="Home Page" width="100%"/>
+      <br/><sub><b>Home</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="snapshots/setting.png" alt="Settings Page" width="100%"/>
+      <br/><sub><b>Settings</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="snapshots/launcher.png" alt="Launcher Page" width="100%"/>
+      <br/><sub><b>Launcher</b></sub>
+    </td>
+  </tr>
+</table>
 ## Key Features
 
 - **Centralized Portable App Management**: Manage portable apps with instant search, list & grid views, drag-and-drop & arrow reordering, native executable version badges, compact archive/backup status indicators, unknown folder detection, and in-place version replacement/update.

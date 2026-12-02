@@ -15,13 +15,22 @@ CarryDock（绿驿管家）是一款专为 Windows 平台设计的绿色软件�
 
 [官方网站](https://carrydock.devyi.com) · [GitHub Releases](https://github.com/youzhiran/CarryDock/releases) · [更新日志](CHANGELOG.md)
 
-<div style="text-align: center;">
-  <img src="snapshots/home.png" alt="Home Page" style="max-height: 300px; width: auto;"/>
-</div>
-
-<div style="text-align: center;">
-  <img src="snapshots/setting.png" alt="Settings Page" style="max-height: 300px; width: auto;"/>
-</div>
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="snapshots/home.png" alt="Home Page" width="100%"/>
+      <br/><sub><b>主页</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="snapshots/setting.png" alt="Settings Page" width="100%"/>
+      <br/><sub><b>设置</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="snapshots/launcher.png" alt="Launcher Page" width="100%"/>
+      <br/><sub><b>启动器</b></sub>
+    </td>
+  </tr>
+</table>
 
 ## 核心功能
 
