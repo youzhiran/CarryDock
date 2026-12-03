@@ -10,7 +10,6 @@ import (
 	"carrydock/internal/updater"
 	"carrydock/internal/version"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 type changelogMode uint8
@@ -67,13 +66,7 @@ func (a *App) renderChangelogBody(c *ui.Context, key, content string) {
 		return
 	}
 	if isMarkdownContent(trimmed) {
-		if a.changelogMDOpts.Theme == nil {
-			a.changelogMDOpts.Theme = &markdown.Theme{
-				FontSize: 13,
-			}
-			a.changelogMDOpts.WrapCode = true
-		}
-		markdown.View(c.Key(key+"-md"), trimmed, &a.changelogMDOpts).FillWidth()
+		a.renderMarkdownLite(c, key+"-md", trimmed)
 		return
 	}
 	ui.Text(c.Key(key+"-txt"), trimmed).FontSize(13).Selectable().FillWidth()

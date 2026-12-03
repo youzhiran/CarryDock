@@ -20,7 +20,6 @@ import (
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 type pageID string
@@ -343,7 +342,8 @@ type App struct {
 
 	// 更新日志弹窗与 Markdown 渲染状态
 	latestReleaseCache          *updater.ReleaseInfo
-	changelogMDOpts             markdown.Options
+	mdCacheSrc                  string
+	mdCacheBlocks               []mdBlock
 	changelogModalOpen          bool
 	changelogMode               changelogMode
 	changelogCurrentLoading     bool
