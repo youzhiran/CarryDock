@@ -211,14 +211,27 @@ func (a *App) ToggleFloatingLauncher(fromTray bool) {
 	a.ShowFloatingLauncher()
 }
 
-// ShowMainWindow 显示并聚焦 CarryDock 主窗口。
+// ShowMainWindow 显示并聚焦 CarryDock 主窗口；若窗口已最小化则先恢复。
 func (a *App) ShowMainWindow() {
 	if a.win == nil {
+		a.pendingShowMain = true
 		return
+	}
+	a.pendingShowMain = false
+	if a.win.IsMinimized() {
+		a.win.Restore()
 	}
 	a.win.Show()
 	a.win.Focus()
 	a.win.Invalidate()
+}
+
+// HandleSecondInstance 响应重复启动信号：必要时收起未固定的悬浮启动器并唤醒聚焦主窗口。
+func (a *App) HandleSecondInstance() {
+	if a.launcherVisible && !a.launcherOverlayPinned {
+		a.HideFloatingLauncher()
+	}
+	a.ShowMainWindow()
 }
 
 func (a *App) cleanupBeforeQuit() {

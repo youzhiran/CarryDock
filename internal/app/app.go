@@ -370,6 +370,7 @@ type App struct {
 	registeredHotkey      string
 	launcherHotkeyErr     string
 	quitting              bool
+	pendingShowMain       bool
 
 	// 设置页：启动器选项草稿状态
 	setLauncherEnabled      bool
@@ -448,6 +449,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.reloadArchives()
 	a.checkUpdateOnStartupIfEnabled()
 	a.setupSystemIntegration()
+	if a.pendingShowMain {
+		a.ShowMainWindow()
+	}
 }
 
 func (a *App) checkUpdateOnStartupIfEnabled() {

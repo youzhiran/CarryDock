@@ -1,14 +1,14 @@
 module carrydock
 
-go 1.27.3
+go 1.27.4
 
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/egoist/mygo v0.10.0
-	github.com/ulikunitz/xz v0.5.15
-	golang.org/x/sys v0.48.0
-	golang.org/x/text v0.43.0
+	github.com/egoist/mygo v0.11.1
+	github.com/ulikunitz/xz v0.5.18
+	golang.org/x/sys v0.50.0
+	golang.org/x/text v0.44.0
 )
 
 require (

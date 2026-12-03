@@ -22,7 +22,18 @@ var appIconPNG []byte
 //go:embed CHANGELOG.md
 var embeddedChangelog string
 
+const singleInstanceAppName = "CarryDock"
+
+func acquireSingleInstance(appName string) bool {
+	mygo.App.SetName(appName)
+	return mygo.App.RequestSingleInstanceLock()
+}
+
 func main() {
+	if !acquireSingleInstance(singleInstanceAppName) {
+		return
+	}
+
 	version.SetEmbeddedChangelog(embeddedChangelog)
 	settingsSvc := settings.NewService(storage.Default())
 	if err := logger.ConfigureWithLevel(
@@ -46,6 +57,11 @@ func main() {
 	softwareSvc := software.NewService(settingsSvc)
 	updaterSvc := updater.NewService()
 	state := app.New(settingsSvc, softwareSvc, updaterSvc, appIconPNG)
+
+	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
+		logger.Info("检测到重复启动实例，激活已有主窗口: args=%v, workingDir=%s", args, workingDir)
+		state.HandleSecondInstance()
+	})
 
 	mygo.App.WhenReady(func() {
 		title := i18n.For(i18n.Normalize(settingsSvc.GetLanguage())).AppName

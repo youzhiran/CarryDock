@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,11 @@ import (
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo/ui"
 )
+
+func approxSize(b ui.Rect, w, h float32) bool {
+	const eps = 0.01
+	return math.Abs(float64(b.W-w)) <= eps && math.Abs(float64(b.H-h)) <= eps
+}
 
 func setupLauncherTestManaged(t *testing.T, a *App) {
 	t.Helper()
@@ -342,7 +348,7 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	if !ok {
 		t.Fatalf("expected small tile accessible item 'VSCode'")
 	}
-	if smallAcc.Bounds.W != 48 || smallAcc.Bounds.H != 48 {
+	if !approxSize(smallAcc.Bounds, 48, 48) {
 		t.Fatalf("expected small tile 48x48, got %.0fx%.0f", smallAcc.Bounds.W, smallAcc.Bounds.H)
 	}
 	vsCount := 0
@@ -356,11 +362,11 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	}
 
 	wideAcc, ok := tt.Access("7-Zip")
-	if !ok || wideAcc.Bounds.W != 204 || wideAcc.Bounds.H != 100 {
+	if !ok || !approxSize(wideAcc.Bounds, 204, 100) {
 		t.Fatalf("expected wide tile 204x100, got ok=%v bounds=%+v", ok, wideAcc.Bounds)
 	}
 	largeAcc, ok := tt.Access("PortableGit")
-	if !ok || largeAcc.Bounds.W != 204 || largeAcc.Bounds.H != 204 {
+	if !ok || !approxSize(largeAcc.Bounds, 204, 204) {
 		t.Fatalf("expected large tile 204x204, got ok=%v bounds=%+v", ok, largeAcc.Bounds)
 	}
 
@@ -374,7 +380,7 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	tt.Frame()
 
 	medAcc, ok := tt.Access("VSCode")
-	if !ok || medAcc.Bounds.W != 100 || medAcc.Bounds.H != 100 {
+	if !ok || !approxSize(medAcc.Bounds, 100, 100) {
 		t.Fatalf("expected medium tile 100x100, got ok=%v bounds=%+v", ok, medAcc.Bounds)
 	}
 
@@ -625,5 +631,29 @@ func TestLauncherOverlayArrowNavigationWithoutClicking(t *testing.T) {
 	tt.Frame()
 	if a.launcherOverlay.selectedID != "tile_sw-vscode" {
 		t.Fatalf("expected Left arrow to move back to tile_sw-vscode, got %q", a.launcherOverlay.selectedID)
+	}
+}
+
+func TestHandleSecondInstanceBehavior(t *testing.T) {
+	a := newTestApp(t)
+	a.launcherVisible = true
+	a.launcherOverlayPinned = false
+	a.HandleSecondInstance()
+	if a.launcherVisible {
+		t.Fatalf("expected unpinned floating launcher to hide on second instance")
+	}
+	if !a.pendingShowMain {
+		t.Fatalf("expected pendingShowMain=true when main window is not yet attached")
+	}
+
+	a2 := newTestApp(t)
+	a2.launcherVisible = true
+	a2.launcherOverlayPinned = true
+	a2.HandleSecondInstance()
+	if !a2.launcherVisible {
+		t.Fatalf("expected pinned floating launcher to stay visible on second instance")
+	}
+	if !a2.pendingShowMain {
+		t.Fatalf("expected pendingShowMain=true when main window is not yet attached")
 	}
 }
