@@ -100,6 +100,11 @@ func (a *App) homeView(c *ui.Context) {
 				a.homeFilterBar(c)
 			}
 
+			// 批量管理操作栏
+			if a.homeBatchMode && !a.reorderMode && !a.homeLoading && !a.homeNotConfigured {
+				a.homeBatchBar(c)
+			}
+
 			// 排序模式提示条
 			if a.reorderMode {
 				ui.Row(c).Padding(10, 14).Radius(10).Background(p.accentTint).
@@ -230,6 +235,16 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 			return
 		}
 
+		if a.homeBatchMode {
+			if ui.PrimaryButton(c.Key("btn-home-batch-finish"), "").Children(func() {
+				ui.Icon(c, iconCheck).FontSize(14)
+				ui.Text(c, tr.Finish).SingleLine()
+			}).Clicked() {
+				a.exitHomeBatchMode()
+			}
+			return
+		}
+
 		setGrid := func(grid bool) {
 			if a.useGrid == grid {
 				return
@@ -341,6 +356,23 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 						a.homeFilter = homeFilterAll
 						a.homeExternalRoot = ""
 						a.reorderMode = true
+					}
+				},
+			})
+		}
+
+		// 2.5 批量管理（有已托管项目时可用）
+		if len(a.managed) > 0 {
+			items = append(items, toolbarItem{
+				width: 40,
+				render: func(_ bool) {
+					if iconButton(c, "btn-home-batch", iconCheckSquare, tr.BatchManage, false, false, nil).Clicked() {
+						a.enterHomeBatchMode()
+					}
+				},
+				renderMenu: func(m *ui.Menu) {
+					if m.Item(tr.BatchManage).Icon(menuIconCheckSquare).Chosen() {
+						a.enterHomeBatchMode()
 					}
 				},
 			})
@@ -690,6 +722,107 @@ func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
 	return managed, unmanaged
 }
 
+func (a *App) homeBatchBar(c *ui.Context) {
+	t := c.Theme()
+	p := paletteOf(t)
+	tr := a.tr()
+
+	visibleManaged, _ := a.visibleHomeItems()
+	selectedItems := a.selectedHomeSoftware()
+	selectedCount := len(selectedItems)
+
+	ui.Row(c.Key("home-batch-bar")).Padding(10, 14).Radius(10).Background(p.accentTint).
+		Border(1, t.Accent.Alpha(0.32)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Icon(c, iconCheckSquare).FontSize(15).TextColor(t.Accent)
+		ui.Text(c, i18n.Fmt(tr.BatchSelectedCountFmt, selectedCount)).FontSize(13).Bold().TextColor(t.Text)
+
+		if ui.Button(c.Key("home-batch-sel-visible"), tr.BatchSelectVisible).
+			Disabled(len(visibleManaged) == 0).Clicked() {
+			if a.homeBatchSelected == nil {
+				a.homeBatchSelected = make(map[string]bool)
+			}
+			for _, sw := range visibleManaged {
+				a.homeBatchSelected[sw.ID] = true
+			}
+		}
+		if ui.Button(c.Key("home-batch-invert"), tr.BatchInvertSelection).
+			Disabled(len(visibleManaged) == 0).Clicked() {
+			if a.homeBatchSelected == nil {
+				a.homeBatchSelected = make(map[string]bool)
+			}
+			for _, sw := range visibleManaged {
+				if a.homeBatchSelected[sw.ID] {
+					delete(a.homeBatchSelected, sw.ID)
+				} else {
+					a.homeBatchSelected[sw.ID] = true
+				}
+			}
+		}
+		if ui.Button(c.Key("home-batch-clear"), tr.BatchClearSelection).
+			Disabled(selectedCount == 0).Clicked() {
+			a.homeBatchSelected = make(map[string]bool)
+		}
+
+		ui.Spacer(c)
+
+		selectedIDs := make([]string, len(selectedItems))
+		for i, sw := range selectedItems {
+			selectedIDs[i] = sw.ID
+		}
+
+		// 启动器批量操作菜单（移至分组 / 新建分组 / 显示 / 隐藏）
+		launcherBtn := ui.Button(c.Key("home-batch-launcher"), "").Disabled(selectedCount == 0).Children(func() {
+			ui.Icon(c, iconTiles).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchLauncherActions).SingleLine()
+			ui.Icon(c, iconDown).FontSize(12).TextColor(t.TextMuted)
+		})
+		if selectedCount > 0 {
+			idsCopy := slices.Clone(selectedIDs)
+			layoutCopy := a.reconciledLauncherLayout()
+			launcherBtn.PopoverMenuButton(func(m *ui.Menu) {
+				m.Submenu(tr.BatchMoveToGroup, func(sub *ui.Menu) {
+					for _, g := range layoutCopy.Groups {
+						gid := g.ID
+						gName := a.groupDisplayName(g, tr)
+						if sub.Item(gName).Icon(menuIconFolder).Chosen() {
+							a.runHomeBatchPlaceInGroup(idsCopy, gid, gName)
+						}
+					}
+					sub.Separator()
+					if sub.Item(tr.BatchNewGroupAndMove).Icon(menuIconPlus).Chosen() {
+						a.openBatchNewGroupModal("home", idsCopy)
+					}
+				}).Icon(menuIconFolder)
+				m.Separator()
+				if m.Item(tr.BatchShowInLauncher).Icon(menuIconEye).Chosen() {
+					a.runHomeBatchSetLauncherVisible(idsCopy, true)
+				}
+				if m.Item(tr.BatchHideInLauncher).Icon(menuIconEyeOff).Chosen() {
+					a.runHomeBatchSetLauncherVisible(idsCopy, false)
+				}
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
+		}
+
+		if ui.Button(c.Key("home-batch-startmenu"), "").Disabled(selectedCount == 0).Children(func() {
+			ui.Icon(c, iconPin).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchAddToStartMenu).SingleLine()
+		}).Clicked() {
+			a.runBatchAddToStartMenu(selectedItems)
+		}
+
+		if ui.Button(c.Key("home-batch-delete"), "").Disabled(selectedCount == 0).
+			TextColor(t.Danger).Children(func() {
+			ui.Icon(c, iconTrash).FontSize(14).TextColor(t.Danger)
+			ui.Text(c, tr.BatchDeleteBtn).TextColor(t.Danger).SingleLine()
+		}).Clicked() {
+			a.openBatchDeleteModal(selectedItems)
+		}
+	})
+}
+
 func (a *App) homeListContentView(c *ui.Context) {
 	tr := a.tr()
 	managed, unmanaged := a.visibleHomeItems()
@@ -836,20 +969,39 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 		iconBoxBg = p.warningTint
 	}
 
+	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
+	checked := inBatch && a.homeBatchSelected[sw.ID]
+
 	row := ui.Row(c.Key("row-"+sw.ID)).Padding(12, 16).Radius(11).
 		Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 4, 0, p.shadow).
 		Gap(14).AlignItems(ui.Center)
-	if row.Hovered() {
+	switch {
+	case checked:
+		row.Background(p.accentTint).Border(1.5, t.Accent)
+	case row.Hovered():
 		row.Background(p.cardHover).Border(1, p.borderStrong)
 	}
 
-	// 右键菜单
-	row.PopoverMenu(func(m *ui.Menu) {
-		a.buildSoftwareContextMenu(m, sw)
-	})
+	// 非批量模式提供右键菜单
+	if !inBatch {
+		row.PopoverMenu(func(m *ui.Menu) {
+			a.buildSoftwareContextMenu(m, sw)
+		})
+	}
 
 	row.Children(func() {
-		// 左侧可点击启动区
+		if inBatch {
+			cbVal := checked
+			cb := ui.Checkbox(c.Key("home-batch-cb-"+sw.ID), &cbVal, "")
+			if cb.Changed() {
+				if a.homeBatchSelected == nil {
+					a.homeBatchSelected = make(map[string]bool)
+				}
+				a.homeBatchSelected[sw.ID] = cbVal
+			}
+		}
+
+		// 左侧可点击启动/勾选区
 		launchArea := ui.Row(c.Key("launch-" + sw.ID)).Grow(1).MinWidth(0).Gap(14).AlignItems(ui.Center).
 			Cursor(ui.CursorPointer)
 		launchArea.Children(func() {
@@ -913,7 +1065,18 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 			})
 		})
 		if launchArea.Clicked() && sw.Status == model.StatusManaged {
-			a.launchSoftware(sw, "")
+			if inBatch {
+				if a.homeBatchSelected == nil {
+					a.homeBatchSelected = make(map[string]bool)
+				}
+				a.homeBatchSelected[sw.ID] = !checked
+			} else {
+				a.launchSoftware(sw, "")
+			}
+		}
+
+		if inBatch {
+			return
 		}
 
 		// 右侧快捷操作
@@ -1018,18 +1181,37 @@ func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
 		badgeText = tr.HomeUnknownFolder
 	}
 
+	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
+	checked := inBatch && a.homeBatchSelected[sw.ID]
+
 	card := ui.Column(c.Key("grid-"+sw.ID)).Size(176, 174).Padding(14, 14).Radius(12).
 		Background(p.card).Border(1, p.cardBorder).Shadow(0, 2, 8, 0, p.shadow).
 		Center().Gap(8).Clip().Cursor(ui.CursorPointer)
 	cardHovered := card.Hovered()
-	if cardHovered {
+	switch {
+	case checked:
+		card.Background(p.accentTint).Border(1.5, t.Accent).Shadow(0, 4, 12, 0, p.shadowHover)
+	case cardHovered:
 		card.Background(p.cardHover).Border(1, t.Accent.Alpha(0.55)).
 			Shadow(0, 6, 16, 0, p.shadowHover)
 	}
-	card.PopoverMenu(func(m *ui.Menu) {
-		a.buildSoftwareContextMenu(m, sw)
-	})
+	if !inBatch {
+		card.PopoverMenu(func(m *ui.Menu) {
+			a.buildSoftwareContextMenu(m, sw)
+		})
+	}
 	card.Children(func() {
+		if inBatch {
+			badge := ui.Box(c.Key("home-grid-batch-mark-"+sw.ID)).Size(20, 20).Radius(10).
+				Absolute().Top(8).Left(8).Center().PassThrough()
+			if checked {
+				badge.Background(t.Accent).Children(func() {
+					ui.Icon(c, iconCheck).FontSize(12).TextColor(ui.Hex("#ffffff"))
+				})
+			} else {
+				badge.Background(p.card.Alpha(0.85)).Border(1.5, p.borderStrong)
+			}
+		}
 		ui.Box(c).Size(56, 56).Radius(14).Background(iconMedBg).Center().Shrink(0).Children(func() {
 			a.renderSoftwareIcon(c, sw, 40)
 		})
@@ -1070,26 +1252,35 @@ func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
 			})
 		}
 
-		// 右上角快捷更多按钮：常驻于树中以免弹出菜单时卸载锚点，非悬停时隐藏
-		moreBtn := ui.ButtonBase(c.Key("grid-more-"+sw.ID)).Size(24, 24).Radius(6).
-			Absolute().Top(6).Right(6).Center().Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
-		if !cardHovered && !moreBtn.Hovered() && !moreBtn.Pressed() {
-			moreBtn.Opacity(0)
+		if !inBatch {
+			// 右上角快捷更多按钮：常驻于树中以免弹出菜单时卸载锚点，非悬停时隐藏
+			moreBtn := ui.ButtonBase(c.Key("grid-more-"+sw.ID)).Size(24, 24).Radius(6).
+				Absolute().Top(6).Right(6).Center().Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
+			if !cardHovered && !moreBtn.Hovered() && !moreBtn.Pressed() {
+				moreBtn.Opacity(0)
+			}
+			moreColor := applyHoverIconStyle(moreBtn, t, false, false, nil)
+			moreBtn.Children(func() {
+				ui.Icon(c, iconMore).FontSize(14).TextColor(moreColor)
+			})
+			swCopy := sw
+			moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+				a.buildSoftwareContextMenu(m, swCopy)
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
 		}
-		moreColor := applyHoverIconStyle(moreBtn, t, false, false, nil)
-		moreBtn.Children(func() {
-			ui.Icon(c, iconMore).FontSize(14).TextColor(moreColor)
-		})
-		swCopy := sw
-		moreBtn.PopoverMenuButton(func(m *ui.Menu) {
-			a.buildSoftwareContextMenu(m, swCopy)
-		}, ui.PopoverMenuButtonOptions{
-			At:   ui.AnchorBottomEnd,
-			Self: ui.AnchorTopEnd,
-		})
 	})
 	if card.Clicked() && sw.Status == model.StatusManaged {
-		a.launchSoftware(sw, "")
+		if inBatch {
+			if a.homeBatchSelected == nil {
+				a.homeBatchSelected = make(map[string]bool)
+			}
+			a.homeBatchSelected[sw.ID] = !checked
+		} else {
+			a.launchSoftware(sw, "")
+		}
 	}
 }
 

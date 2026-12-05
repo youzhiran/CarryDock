@@ -661,6 +661,42 @@ type Strings struct {
 	ExtFolderImportSuccessFmt     string
 	ExtFolderImportSkippedFmt     string
 	LauncherAddExternalFolder     string
+
+	// Batch Management (Home & Launcher)
+	BatchManage                    string
+	BatchSelectedCountFmt          string
+	BatchSelectAll                 string
+	BatchSelectVisible             string
+	BatchInvertSelection           string
+	BatchClearSelection            string
+	BatchSelectGroup               string
+	BatchDeselectGroup             string
+	BatchLauncherActions           string
+	BatchMoveToGroup               string
+	BatchNewGroupAndMove           string
+	BatchShowInLauncher            string
+	BatchHideInLauncher            string
+	BatchAddToStartMenu            string
+	BatchDeleteBtn                 string
+	BatchDeleteTitleFmt            string
+	BatchDeleteSummaryFmt          string
+	BatchDeleteNormalDirCb         string
+	BatchDeleteNormalArchCb        string
+	BatchDeleteExternalSafeNoteFmt string
+	BatchDeleteDoneFmt             string
+	BatchDeletePartialFmt          string
+	BatchStartMenuDoneFmt          string
+	BatchStartMenuNoneValid        string
+	BatchMovedToGroupFmt           string
+	BatchShownInLauncherFmt        string
+	BatchHiddenInLauncherFmt       string
+	BatchTileSize                  string
+	BatchTileColor                 string
+	BatchMergeFolder               string
+	BatchMergeFolderDoneFmt        string
+	BatchMergeFolderNeedTwo        string
+	BatchNewGroupTitle             string
+	BatchColorPresets              [10]string
 }
 
 var zhStrings = Strings{
@@ -1285,6 +1321,41 @@ var zhStrings = Strings{
 	ExtFolderImportSuccessFmt:     "已添加 %d 个外部快捷方式",
 	ExtFolderImportSkippedFmt:     "已添加 %d 个外部快捷方式（跳过 %d 个已存在项）",
 	LauncherAddExternalFolder:     "外部文件夹",
+
+	BatchManage:                    "批量管理",
+	BatchSelectedCountFmt:          "已选 %d 项",
+	BatchSelectAll:                 "全选",
+	BatchSelectVisible:             "全选当前",
+	BatchInvertSelection:           "反选",
+	BatchClearSelection:            "清空",
+	BatchSelectGroup:               "全选本组",
+	BatchDeselectGroup:             "取消本组",
+	BatchLauncherActions:           "启动器",
+	BatchMoveToGroup:               "移至分组",
+	BatchNewGroupAndMove:           "新建分组并移入...",
+	BatchShowInLauncher:            "在启动器中显示",
+	BatchHideInLauncher:            "从启动器隐藏",
+	BatchAddToStartMenu:            "添加到开始菜单",
+	BatchDeleteBtn:                 "删除 / 移除",
+	BatchDeleteTitleFmt:            "批量删除 / 移除 %d 个项目",
+	BatchDeleteSummaryFmt:          "共选中 %d 项（已托管软件 %d 项，外部快捷方式 %d 项）。",
+	BatchDeleteNormalDirCb:         "同时删除已托管软件的安装目录（%d 项有效）",
+	BatchDeleteNormalArchCb:        "同时删除已托管软件的归档文件（%d 项有效）",
+	BatchDeleteExternalSafeNoteFmt: "其中 %d 个外部快捷方式仅移除 CarryDock 记录，绝不删除磁盘原文件。",
+	BatchDeleteDoneFmt:             "已删除 / 移除 %d 项",
+	BatchDeletePartialFmt:          "成功 %d 项，失败 %d 项",
+	BatchStartMenuDoneFmt:          "已将 %d 个项目添加到开始菜单",
+	BatchStartMenuNoneValid:        "所选项目中没有可创建快捷方式的有效可执行文件。",
+	BatchMovedToGroupFmt:           "已将 %d 项移至分组「%s」",
+	BatchShownInLauncherFmt:        "已在启动器中显示 %d 项",
+	BatchHiddenInLauncherFmt:       "已从启动器隐藏 %d 项",
+	BatchTileSize:                  "尺寸",
+	BatchTileColor:                 "配色",
+	BatchMergeFolder:               "合并为文件夹",
+	BatchMergeFolderDoneFmt:        "已将 %d 个磁贴合并为文件夹",
+	BatchMergeFolderNeedTwo:        "请至少选择 2 个非文件夹磁贴",
+	BatchNewGroupTitle:             "新建分组并移入所选项目",
+	BatchColorPresets:              [10]string{"雾蓝", "天青", "薄荷", "嫩绿", "暖黄", "杏橙", "浅红", "樱粉", "丁香", "冷灰"},
 }
 
 var enStrings = Strings{
@@ -1909,6 +1980,41 @@ var enStrings = Strings{
 	ExtFolderImportSuccessFmt:     "Added %d external shortcut(s)",
 	ExtFolderImportSkippedFmt:     "Added %d external shortcut(s) (%d already existed)",
 	LauncherAddExternalFolder:     "External Folder",
+
+	BatchManage:                    "Batch Manage",
+	BatchSelectedCountFmt:          "%d selected",
+	BatchSelectAll:                 "Select All",
+	BatchSelectVisible:             "Select Visible",
+	BatchInvertSelection:           "Invert",
+	BatchClearSelection:            "Clear",
+	BatchSelectGroup:               "Select Group",
+	BatchDeselectGroup:             "Deselect Group",
+	BatchLauncherActions:           "Launcher",
+	BatchMoveToGroup:               "Move to Group",
+	BatchNewGroupAndMove:           "New Group & Move...",
+	BatchShowInLauncher:            "Show in Launcher",
+	BatchHideInLauncher:            "Hide from Launcher",
+	BatchAddToStartMenu:            "Add to Start Menu",
+	BatchDeleteBtn:                 "Delete / Remove",
+	BatchDeleteTitleFmt:            "Delete / Remove %d Selected Items",
+	BatchDeleteSummaryFmt:          "Selected %d item(s) (%d managed, %d external shortcuts).",
+	BatchDeleteNormalDirCb:         "Also delete install folders for managed apps (%d valid)",
+	BatchDeleteNormalArchCb:        "Also delete archives for managed apps (%d valid)",
+	BatchDeleteExternalSafeNoteFmt: "%d external shortcut(s) will only be removed from CarryDock; original files on disk remain untouched.",
+	BatchDeleteDoneFmt:             "Deleted / removed %d item(s)",
+	BatchDeletePartialFmt:          "Succeeded %d, failed %d",
+	BatchStartMenuDoneFmt:          "Added %d item(s) to Start Menu",
+	BatchStartMenuNoneValid:        "None of the selected items have a valid executable.",
+	BatchMovedToGroupFmt:           "Moved %d item(s) to \"%s\"",
+	BatchShownInLauncherFmt:        "Shown %d item(s) in Launcher",
+	BatchHiddenInLauncherFmt:       "Hidden %d item(s) from Launcher",
+	BatchTileSize:                  "Size",
+	BatchTileColor:                 "Color",
+	BatchMergeFolder:               "Merge into Folder",
+	BatchMergeFolderDoneFmt:        "Merged %d tiles into a folder",
+	BatchMergeFolderNeedTwo:        "Select at least 2 non-folder tiles to merge",
+	BatchNewGroupTitle:             "New Group & Move Selected",
+	BatchColorPresets:              [10]string{"Sky Blue", "Cyan", "Mint", "Green", "Amber", "Peach", "Coral", "Rose", "Lavender", "Slate"},
 }
 
 // For 返回指定语言对应的文案集合。

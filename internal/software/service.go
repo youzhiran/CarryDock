@@ -1922,6 +1922,124 @@ func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArch
 	return nil
 }
 
+// BatchDeleteSummary 描述批量删除/移除软件的汇总结果。
+type BatchDeleteSummary struct {
+	Deleted int
+	Failed  []BatchArchiveFailure
+}
+
+// BatchDeleteSoftware 批量删除托管软件或安全移除外部快捷方式，单次读写列表并统一清理用户 Path。
+func (s *Service) BatchDeleteSoftware(items []model.Software, deleteInstallDir, deleteArchive bool) (*BatchDeleteSummary, error) {
+	summary := &BatchDeleteSummary{}
+	if len(items) == 0 {
+		return summary, nil
+	}
+	list, err := s.LoadManagedSoftware()
+	if err != nil {
+		return nil, err
+	}
+
+	persistedByID := make(map[string]model.Software, len(list))
+	for _, m := range list {
+		persistedByID[m.ID] = m
+	}
+
+	var dirsToClean []string
+	appendUniqueClean := func(d string) {
+		norm := winutil.NormalizePathEntry(d)
+		if norm != "" && !winutil.PathListContains(dirsToClean, norm) {
+			dirsToClean = append(dirsToClean, norm)
+		}
+	}
+
+	removedIDs := make(map[string]bool, len(items))
+	for _, sw := range items {
+		if sw.ID == "" || removedIDs[sw.ID] {
+			continue
+		}
+		persisted, hasPersisted := persistedByID[sw.ID]
+		isExternal := sw.IsExternal || (hasPersisted && persisted.IsExternal)
+
+		itemDelDir := deleteInstallDir
+		itemDelArch := deleteArchive
+		if isExternal {
+			// 外部快捷方式严格只读保护原文件
+			itemDelDir = false
+			itemDelArch = false
+		}
+
+		installPath := sw.InstallPath
+		if installPath == "" && hasPersisted {
+			installPath = persisted.InstallPath
+		}
+		archivePath := sw.ArchivePath
+		if archivePath == "" && hasPersisted {
+			archivePath = persisted.ArchivePath
+		}
+
+		if !isExternal && itemDelDir && installPath != "" && dirExists(installPath) {
+			if rmErr := os.RemoveAll(installPath); rmErr != nil {
+				summary.Failed = append(summary.Failed, BatchArchiveFailure{
+					Name:  sw.Name,
+					Error: fmt.Sprintf("删除安装目录失败: %v", rmErr),
+				})
+				continue
+			}
+		}
+		if !isExternal && itemDelArch && archivePath != "" && fileExists(archivePath) {
+			if rmErr := os.Remove(archivePath); rmErr != nil {
+				summary.Failed = append(summary.Failed, BatchArchiveFailure{
+					Name:  sw.Name,
+					Error: fmt.Sprintf("删除归档文件失败: %v", rmErr),
+				})
+				continue
+			}
+		}
+
+		for _, d := range sw.PathEntries {
+			appendUniqueClean(d)
+		}
+		if hasPersisted {
+			for _, d := range persisted.PathEntries {
+				appendUniqueClean(d)
+			}
+		}
+		if !isExternal && installPath != "" && (itemDelDir || !dirExists(installPath)) {
+			if userEntries, listErr := s.userPath.ListUserPath(); listErr == nil {
+				for _, entry := range userEntries {
+					if winutil.IsPathUnderOrEqual(entry, installPath) {
+						appendUniqueClean(entry)
+					}
+				}
+			}
+		}
+
+		removedIDs[sw.ID] = true
+		summary.Deleted++
+	}
+
+	filtered := make([]model.Software, 0, len(list))
+	removedFromList := false
+	for _, m := range list {
+		if removedIDs[m.ID] {
+			removedFromList = true
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+
+	dirsToClean = excludeReferencedPathDirs(dirsToClean, filtered, "")
+	s.removeUserPathDirsQuiet(dirsToClean, "BatchDelete")
+
+	if removedFromList {
+		if err := s.saveManagedSoftware(filtered); err != nil {
+			return nil, err
+		}
+	}
+	logger.Info("批量删除软件完成: 成功=%d, 失败=%d", summary.Deleted, len(summary.Failed))
+	return summary, nil
+}
+
 // ArchiveInstallSubdirectories 批量扫描安装目录一级子目录，纳管并可选创建备份，同时收集旧归档关联建议。
 func (s *Service) ArchiveInstallSubdirectories(
 	createBackup bool,

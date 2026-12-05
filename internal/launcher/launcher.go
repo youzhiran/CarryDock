@@ -1483,3 +1483,379 @@ func PlaceSoftwareBatch(layout Layout, softwareIDs []string, mode BatchPlacement
 		return out
 	}
 }
+
+func normalizeIDList(ids []string) ([]string, map[string]struct{}) {
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, seen
+}
+
+func matchAnyTileID(t TileConfig, idSet map[string]struct{}) bool {
+	for id := range idSet {
+		if t.matchesID(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// PlaceSoftwareInGroup 将指定软件批量移入指定 ID 的分组（同时取消隐藏；找不到目标组时回退默认分组）。
+func PlaceSoftwareInGroup(layout Layout, softwareIDs []string, targetGroupID string, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+	ids, idSet := normalizeIDList(softwareIDs)
+	if len(ids) == 0 {
+		return out
+	}
+	out.HiddenIDs = slices.DeleteFunc(out.HiddenIDs, func(id string) bool {
+		_, hit := idSet[id]
+		return hit
+	})
+	if len(out.Groups) == 0 {
+		out.Groups = []TileGroup{{ID: DefaultGroupID}}
+	}
+
+	targetIdx := -1
+	defaultIdx := -1
+	for i, g := range out.Groups {
+		if g.ID == targetGroupID {
+			targetIdx = i
+		}
+		if g.ID == DefaultGroupID && defaultIdx < 0 {
+			defaultIdx = i
+		}
+	}
+	if targetIdx < 0 {
+		if defaultIdx >= 0 {
+			targetIdx = defaultIdx
+		} else {
+			targetIdx = 0
+		}
+	}
+
+	// 从其他分组移除这些软件的基础磁贴
+	for gi := range out.Groups {
+		if gi == targetIdx {
+			continue
+		}
+		changed := false
+		kept := make([]TileConfig, 0, len(out.Groups[gi].Tiles))
+		for _, t := range out.Groups[gi].Tiles {
+			if t.IsFolder() {
+				var rem []TileConfig
+				for _, ch := range t.Children {
+					if !ch.IsPreset() {
+						if _, hit := idSet[ch.SoftwareID]; hit {
+							changed = true
+							continue
+						}
+					}
+					rem = append(rem, ch)
+				}
+				if len(rem) == 0 {
+					continue
+				}
+				if len(rem) == 1 {
+					last := rem[0]
+					last.Size = t.Size
+					last.X = t.X
+					last.Y = t.Y
+					last.HasPos = true
+					kept = append(kept, last)
+					continue
+				}
+				t.Children = rem
+				kept = append(kept, t)
+				continue
+			}
+			if !t.IsPreset() {
+				if _, hit := idSet[t.SoftwareID]; hit {
+					changed = true
+					continue
+				}
+			}
+			kept = append(kept, t)
+		}
+		if changed {
+			out.Groups[gi].Tiles = CompactGroupVertical(kept, cols)
+		}
+	}
+
+	present := make(map[string]struct{})
+	for _, t := range out.Groups[targetIdx].Tiles {
+		if t.IsFolder() {
+			for _, ch := range t.Children {
+				if !ch.IsPreset() && ch.SoftwareID != "" {
+					present[ch.SoftwareID] = struct{}{}
+				}
+			}
+			continue
+		}
+		if !t.IsPreset() && t.SoftwareID != "" {
+			present[t.SoftwareID] = struct{}{}
+		}
+	}
+	for _, id := range ids {
+		if _, ok := present[id]; ok {
+			continue
+		}
+		out.Groups[targetIdx].Tiles = append(out.Groups[targetIdx].Tiles, TileConfig{
+			ID:         "tile_" + id,
+			SoftwareID: id,
+			Size:       TileSizeMedium,
+			HasPos:     false,
+		})
+	}
+	out.Groups[targetIdx].Tiles = ResolveGroupLayout(out.Groups[targetIdx].Tiles, cols)
+	return out
+}
+
+// MoveTilesToGroup 批量将指定顶层磁贴（含文件夹与快捷预设磁贴）移至目标分组。
+func MoveTilesToGroup(layout Layout, tileIDs []string, targetGroupID string, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+	ids, idSet := normalizeIDList(tileIDs)
+	if len(ids) == 0 {
+		return out
+	}
+
+	targetIdx := -1
+	for i, g := range out.Groups {
+		if g.ID == targetGroupID {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return out
+	}
+
+	var moving []TileConfig
+	for gi := range out.Groups {
+		if gi == targetIdx {
+			continue
+		}
+		changed := false
+		kept := make([]TileConfig, 0, len(out.Groups[gi].Tiles))
+		for _, t := range out.Groups[gi].Tiles {
+			if matchAnyTileID(t, idSet) {
+				cp := cloneTile(t)
+				cp.HasPos = false
+				moving = append(moving, cp)
+				changed = true
+				continue
+			}
+			kept = append(kept, t)
+		}
+		if changed {
+			out.Groups[gi].Tiles = CompactGroupVertical(kept, cols)
+		}
+	}
+	if len(moving) > 0 {
+		out.Groups[targetIdx].Tiles = append(out.Groups[targetIdx].Tiles, moving...)
+		out.Groups[targetIdx].Tiles = ResolveGroupLayout(out.Groups[targetIdx].Tiles, cols)
+	}
+	return out
+}
+
+// MoveTilesToNewGroup 查找同名分组或创建新分组，并将选中顶层磁贴全部移入。
+func MoveTilesToNewGroup(layout Layout, tileIDs []string, groupTitle string, cols int) (Layout, TileGroup) {
+	trimmed := strings.TrimSpace(groupTitle)
+	if trimmed == "" {
+		return cloneLayout(layout), TileGroup{}
+	}
+	out := cloneLayout(layout)
+	targetIdx := -1
+	for i, g := range out.Groups {
+		if strings.EqualFold(strings.TrimSpace(g.Title), trimmed) {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		out, grp := CreateGroup(out, trimmed)
+		out = MoveTilesToGroup(out, tileIDs, grp.ID, cols)
+		for _, g := range out.Groups {
+			if g.ID == grp.ID {
+				return out, g
+			}
+		}
+		return out, grp
+	}
+	targetID := out.Groups[targetIdx].ID
+	out = MoveTilesToGroup(out, tileIDs, targetID, cols)
+	return out, out.Groups[targetIdx]
+}
+
+// SetTilesSize 批量调整指定顶层磁贴尺寸，并在所属分组内重新避让与收紧布局。
+func SetTilesSize(layout Layout, tileIDs []string, size TileSize, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+	norm := NormalizeTileSize(size)
+	ids, idSet := normalizeIDList(tileIDs)
+	if len(ids) == 0 {
+		return out
+	}
+
+	for gi := range out.Groups {
+		changed := false
+		for ti := range out.Groups[gi].Tiles {
+			t := &out.Groups[gi].Tiles[ti]
+			if !matchAnyTileID(*t, idSet) {
+				continue
+			}
+			targetSize := norm
+			if t.IsFolder() && targetSize == TileSizeSmall {
+				targetSize = TileSizeMedium
+			}
+			t.Size = targetSize
+			t.HasPos = false
+			changed = true
+		}
+		if changed {
+			out.Groups[gi].Tiles = CompactGroupVertical(ResolveGroupLayout(out.Groups[gi].Tiles, cols), cols)
+		}
+	}
+	return out
+}
+
+// SetTilesColor 批量更新指定顶层磁贴（含文件夹）的背景色。
+func SetTilesColor(layout Layout, tileIDs []string, color string) Layout {
+	out := cloneLayout(layout)
+	norm := NormalizeTileColor(color)
+	ids, idSet := normalizeIDList(tileIDs)
+	if len(ids) == 0 {
+		return out
+	}
+	for gi := range out.Groups {
+		for ti := range out.Groups[gi].Tiles {
+			if matchAnyTileID(out.Groups[gi].Tiles[ti], idSet) {
+				out.Groups[gi].Tiles[ti].BgColor = norm
+			}
+		}
+	}
+	return out
+}
+
+// HideTiles 批量取消固定/隐藏指定顶层磁贴。
+func HideTiles(layout Layout, tileIDs []string, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+	ids, idSet := normalizeIDList(tileIDs)
+	if len(ids) == 0 {
+		return out
+	}
+	for gi := range out.Groups {
+		changed := false
+		kept := make([]TileConfig, 0, len(out.Groups[gi].Tiles))
+		for _, t := range out.Groups[gi].Tiles {
+			if matchAnyTileID(t, idSet) {
+				changed = true
+				if t.IsFolder() {
+					for _, ch := range t.Children {
+						if !ch.IsPreset() && ch.SoftwareID != "" && !slices.Contains(out.HiddenIDs, ch.SoftwareID) {
+							out.HiddenIDs = append(out.HiddenIDs, ch.SoftwareID)
+						}
+					}
+				} else if !t.IsPreset() && t.SoftwareID != "" && !slices.Contains(out.HiddenIDs, t.SoftwareID) {
+					out.HiddenIDs = append(out.HiddenIDs, t.SoftwareID)
+				}
+				continue
+			}
+			kept = append(kept, t)
+		}
+		if changed {
+			out.Groups[gi].Tiles = CompactGroupVertical(kept, cols)
+		}
+	}
+	return out
+}
+
+// MergeTilesIntoFolder 将至少 2 个非文件夹顶层磁贴批量合并为一个新磁贴文件夹。
+func MergeTilesIntoFolder(layout Layout, tileIDs []string, folderName string, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+	ids, idSet := normalizeIDList(tileIDs)
+	if len(ids) < 2 {
+		return out
+	}
+
+	type hitPos struct {
+		gi int
+		ti int
+	}
+	var hits []hitPos
+	for gi := range out.Groups {
+		for ti, t := range out.Groups[gi].Tiles {
+			if !t.IsFolder() && matchAnyTileID(t, idSet) {
+				hits = append(hits, hitPos{gi: gi, ti: ti})
+			}
+		}
+	}
+	if len(hits) < 2 {
+		return out
+	}
+
+	anchorPos := hits[0]
+	anchor := out.Groups[anchorPos.gi].Tiles[anchorPos.ti]
+	folderSize := NormalizeTileSize(anchor.Size)
+	if folderSize == TileSizeSmall {
+		folderSize = TileSizeMedium
+	}
+
+	children := make([]TileConfig, 0, len(hits))
+	removeByGroup := make(map[int]map[int]bool)
+	for idx, h := range hits {
+		cp := cloneTile(out.Groups[h.gi].Tiles[h.ti])
+		cp.Size = TileSizeSmall
+		children = append(children, cp)
+		if idx > 0 {
+			if removeByGroup[h.gi] == nil {
+				removeByGroup[h.gi] = make(map[int]bool)
+			}
+			removeByGroup[h.gi][h.ti] = true
+		}
+	}
+
+	folderTile := TileConfig{
+		ID:       newFolderID(),
+		Name:     strings.TrimSpace(folderName),
+		Size:     folderSize,
+		X:        anchor.X,
+		Y:        anchor.Y,
+		HasPos:   true,
+		BgColor:  anchor.BgColor,
+		Children: children,
+	}
+	w, _ := TileSpan(folderTile.Size)
+	if folderTile.X+w > cols {
+		folderTile.X = max(0, cols-w)
+	}
+	out.Groups[anchorPos.gi].Tiles[anchorPos.ti] = folderTile
+
+	for gi, idxMap := range removeByGroup {
+		kept := make([]TileConfig, 0, len(out.Groups[gi].Tiles))
+		for ti, t := range out.Groups[gi].Tiles {
+			if idxMap[ti] {
+				continue
+			}
+			kept = append(kept, t)
+		}
+		out.Groups[gi].Tiles = CompactGroupVertical(kept, cols)
+	}
+
+	reflowed, _, _ := PlaceAndReflow(out.Groups[anchorPos.gi].Tiles, folderTile.ID, folderTile.X, folderTile.Y, cols)
+	out.Groups[anchorPos.gi].Tiles = CompactGroupVertical(reflowed, cols)
+	return out
+}

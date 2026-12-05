@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"carrydock/internal/launcher"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
@@ -2440,5 +2441,146 @@ func TestHomeFilterByExternalFolder(t *testing.T) {
 	tt.Frame()
 	if a.homeExternalRoot != "" {
 		t.Fatalf("expected stale homeExternalRoot cleared automatically, got %q", a.homeExternalRoot)
+	}
+}
+
+func TestHomeBatchManagementFlow(t *testing.T) {
+	a := newTestApp(t)
+	installDir := filepath.Join(t.TempDir(), "Portable")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.settingsSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+
+	extRoot := filepath.Join(t.TempDir(), "ToolboxRoot")
+	extDir := filepath.Join(extRoot, "CPUZ")
+	extExe := filepath.Join(extDir, "cpuz_x64.exe")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extExe, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 通过服务导入 1 个外部快捷方式与 1 个普通托管软件，以便测试完整持久化批量移除
+	sum, err := a.softwareSvc.ImportExternalShortcuts([]software.ExternalImportItem{{
+		Name:           "CPUZ",
+		InstallPath:    extDir,
+		ExecutablePath: extExe,
+		ExternalRoot:   extRoot,
+	}})
+	if err != nil || len(sum.Added) != 1 {
+		t.Fatalf("ImportExternalShortcuts failed: %v", err)
+	}
+	normalDir := filepath.Join(installDir, "NormalApp")
+	normalExe := filepath.Join(normalDir, "normal.exe")
+	if err := os.MkdirAll(normalDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(normalExe, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.softwareSvc.CompleteSoftwareAddition(software.PendingAddition{
+		SoftwareName: "NormalApp",
+		InstallPath:  normalDir,
+	}, normalExe); err != nil {
+		t.Fatalf("CompleteSoftwareAddition failed: %v", err)
+	}
+
+	managed, err := a.softwareSvc.LoadManagedSoftware()
+	if err != nil || len(managed) != 2 {
+		t.Fatalf("expected 2 managed items, got %d err=%v", len(managed), err)
+	}
+	a.managed = managed
+	a.homeNotConfigured = false
+	a.homeLoading = false
+
+	tt := ui.NewTester(a.View, 1020, 720)
+	// 1. 进入主页批量管理模式
+	clickLabel(t, tt, "批量管理")
+	if !a.homeBatchMode || !tt.HasText("已选 0 项") {
+		t.Fatalf("expected homeBatchMode active, mode=%v texts=%q", a.homeBatchMode, tt.Texts())
+	}
+
+	// 2. 先筛选「外部快捷方式 -> ToolboxRoot (1)」再点击「全选当前」，仅勾选 CPUZ
+	clickLabel(t, tt, "外部快捷方式")
+	clickLabel(t, tt, "ToolboxRoot (1)")
+	clickLabel(t, tt, "全选当前")
+	if len(a.selectedHomeSoftware()) != 1 || a.selectedHomeSoftware()[0].Name != "CPUZ" {
+		t.Fatalf("expected only CPUZ selected under external filter, got %+v", a.selectedHomeSoftware())
+	}
+
+	// 3. 切回全部，点击「反选」变为选中 NormalApp，再全选当前选中 2 项
+	clickLabel(t, tt, "全部")
+	clickLabel(t, tt, "反选")
+	if len(a.selectedHomeSoftware()) != 1 || a.selectedHomeSoftware()[0].Name != "NormalApp" {
+		t.Fatalf("expected NormalApp selected after invert, got %+v", a.selectedHomeSoftware())
+	}
+	clickLabel(t, tt, "全选当前")
+	if !tt.HasText("已选 2 项") {
+		t.Fatalf("expected '已选 2 项', texts=%q", tt.Texts())
+	}
+
+	// 4. 批量从启动器隐藏（精确点击批量操作栏的「启动器」按钮，避免匹配左侧导航栏）
+	var batchLauncherBtn *ui.AccessInfo
+	for _, item := range tt.AccessAll() {
+		if item.Name == "启动器" && item.Bounds.X > 210 {
+			cp := item
+			batchLauncherBtn = &cp
+		}
+	}
+	if batchLauncherBtn == nil {
+		t.Fatalf("expected batch bar '启动器' button, texts=%q", tt.Texts())
+	}
+	tt.ClickAt(batchLauncherBtn.Bounds.X+batchLauncherBtn.Bounds.W/2, batchLauncherBtn.Bounds.Y+batchLauncherBtn.Bounds.H/2)
+	tt.Frame()
+	clickLabel(t, tt, "从启动器隐藏")
+	for _, sw := range a.managed {
+		if !launcher.IsHidden(a.launcherLayout, sw.ID) {
+			t.Fatalf("expected %s hidden in launcher", sw.ID)
+		}
+	}
+
+	// 5. 打开批量删除弹窗，校验外部只读保护提示与普通软件勾选框，执行删除
+	clickLabel(t, tt, "删除 / 移除")
+	if !a.batchDeleteModalOpen || !tt.HasText("批量删除 / 移除 2 个项目") ||
+		!tt.HasText("其中 1 个外部快捷方式仅移除 CarryDock 记录，绝不删除磁盘原文件。") {
+		t.Fatalf("expected batch delete modal with external read-only note, open=%v texts=%q",
+			a.batchDeleteModalOpen, tt.Texts())
+	}
+	a.batchDeleteInstallDir = true // 模拟勾选删除托管目录，验证外部文件夹绝不会被删
+	tt.Frame()
+	var confirmBtn *ui.AccessInfo
+	for i := range tt.AccessAll() {
+		item := tt.AccessAll()[i]
+		if item.Role == ui.RoleButton && item.Name == "删除 / 移除" {
+			cp := item
+			confirmBtn = &cp
+		}
+	}
+	if confirmBtn == nil {
+		t.Fatalf("expected confirm button '删除 / 移除' in batch delete modal")
+	}
+	tt.ClickAt(confirmBtn.Bounds.X+confirmBtn.Bounds.W/2, confirmBtn.Bounds.Y+confirmBtn.Bounds.H/2)
+	tt.Frame()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.busyOpen && !a.homeBatchMode && len(a.managed) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+		tt.Frame()
+	}
+	if len(a.managed) != 0 {
+		t.Fatalf("expected all 2 items removed from managed list, got %+v", a.managed)
+	}
+	if _, err := os.Stat(normalDir); !os.IsNotExist(err) {
+		t.Fatalf("expected normalDir deleted when batchDeleteInstallDir=true")
+	}
+	if _, err := os.Stat(extExe); err != nil {
+		t.Fatalf("external executable must remain intact: %v", err)
 	}
 }

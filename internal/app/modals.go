@@ -39,6 +39,8 @@ func (a *App) modalsView(c *ui.Context) {
 	a.changelogModalView(c)
 	a.devIconTestModalView(c)
 	a.externalFolderModalView(c)
+	a.batchDeleteModalView(c)
+	a.batchNewGroupModalView(c)
 	a.launcherModalsView(c, false)
 }
 

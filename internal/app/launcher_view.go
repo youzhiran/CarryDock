@@ -169,91 +169,10 @@ func (a *App) launcherPageView(c *ui.Context) {
 		}
 	}
 
+	cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
 	ui.Column(c).Fill().Padding(20, 24).Gap(12).Children(func() {
 		// 顶部标题与操作栏
-		ui.Row(c.Key("launcher-header-bar")).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, tr.LauncherTitle).FontSize(22).Bold().SingleLine()
-			if visibleCount > 0 {
-				ui.Badge(c, strconv.Itoa(visibleCount)).Background(p.subtleBg).TextColor(t.Text)
-			}
-			ui.Spacer(c)
-
-			cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
-			if filterChip(c, "btn-launcher-cols", i18n.Fmt(tr.LauncherGridColsFmt, cols), -1, cols == 8).Clicked() {
-				nextCols := 8
-				if cols == 8 {
-					nextCols = 6
-				}
-				a.setLauncherGridCols = nextCols
-				_ = a.settingsSvc.SaveLauncherGridCols(nextCols)
-				a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
-					return launcher.SetGridCols(cur, nextCols)
-				})
-			}
-
-			hasPresets := len(presetApps) > 0
-			presetBtn := ui.Button(c.Key("btn-launcher-presets"), "").
-				Disabled(!hasPresets).Label(tr.LauncherPinPresetToolbar)
-			if hasPresets {
-				presetBtn.Tooltip(tr.LauncherPinPresetMenu)
-			} else {
-				presetBtn.Tooltip(tr.LauncherPinPresetEmptyTip)
-			}
-			presetBtn.Children(func() {
-				icoCol := t.TextMuted
-				if !hasPresets {
-					icoCol = t.TextMuted.Alpha(0.5)
-				}
-				ui.Icon(c, iconTerminal).FontSize(14).TextColor(icoCol)
-				ui.Text(c, tr.LauncherPinPresetToolbar).SingleLine()
-			})
-			if hasPresets {
-				presetAppsCopy := slices.Clone(presetApps)
-				layoutCopy := layout
-				presetBtn.PopoverMenuButton(func(m *ui.Menu) {
-					a.populatePinPresetsMenu(m, presetAppsCopy, layoutCopy, cols)
-				}, ui.PopoverMenuButtonOptions{
-					At:   ui.AnchorBottomEnd,
-					Self: ui.AnchorTopEnd,
-				})
-			}
-
-			hiddenLabel := tr.LauncherHiddenApps
-			if hiddenCount > 0 {
-				hiddenLabel = i18n.Fmt(tr.LauncherHiddenAppsFmt, hiddenCount)
-			}
-			if ui.Button(c.Key("btn-launcher-hidden"), "").Children(func() {
-				ui.Icon(c, iconEyeOff).FontSize(14).TextColor(t.TextMuted)
-				ui.Text(c, hiddenLabel).SingleLine()
-			}).Clicked() {
-				a.openHiddenTilesModal(false)
-			}
-
-			if ui.Button(c.Key("btn-launcher-new-group"), "").Children(func() {
-				ui.Icon(c, iconPlus).FontSize(14)
-				ui.Text(c, tr.LauncherNewGroup).SingleLine()
-			}).Clicked() {
-				a.openCreateGroupModal(false)
-			}
-
-			if ui.Button(c.Key("btn-launcher-ext-folder"), "").Children(func() {
-				ui.Icon(c, iconExternalLink).FontSize(14).TextColor(t.TextMuted)
-				ui.Text(c, tr.LauncherAddExternalFolder).SingleLine()
-			}).Clicked() {
-				a.startAddExternalFolderPicker()
-			}
-
-			if ui.PrimaryButton(c.Key("btn-launcher-popout"), "").Children(func() {
-				ui.Icon(c, iconTiles).FontSize(14)
-				ui.Text(c, tr.LauncherOpenFloating).SingleLine()
-			}).Clicked() {
-				a.ShowFloatingLauncher()
-			}
-
-			if iconButton(c, "btn-launcher-refresh", iconRefresh, tr.Refresh, false, false, nil).Clicked() {
-				a.reloadHome()
-			}
-		})
+		a.launcherHeaderBar(c, layout, visibleCount, hiddenCount, presetApps, cols)
 
 		// 搜索与交互提示条
 		var searchSubmitted bool
@@ -264,6 +183,9 @@ func (a *App) launcherPageView(c *ui.Context) {
 				ui.Spacer(c)
 				ui.Text(c, tr.LauncherKeyboardHint).FontSize(11).TextColor(t.TextMuted).SingleLine()
 			})
+			if a.launcherBatchMode {
+				a.launcherBatchBar(c, layout, cols)
+			}
 		}
 
 		// 主体内容
@@ -301,6 +223,521 @@ func (a *App) launcherPageView(c *ui.Context) {
 				Background(boardSurfaceBg).Border(1, p.cardBorder).Children(func() {
 				a.renderLauncherBoard(c, &a.launcherPage, false, availW, searchSubmitted)
 			})
+		}
+	})
+}
+
+func (a *App) launcherHeaderBar(
+	c *ui.Context,
+	layout launcher.Layout,
+	visibleCount, hiddenCount int,
+	presetApps []model.Software,
+	cols int,
+) {
+	t := c.Theme()
+	p := paletteOf(t)
+	tr := a.tr()
+
+	row := ui.Row(c.Key("launcher-header-bar")).Gap(10).AlignItems(ui.Center)
+
+	winW, _ := c.Size()
+	sideW := float32(204)
+	if !a.sidebarOpen {
+		sideW = 56
+	}
+	headerAvailW := winW - sideW - 49
+	if headerAvailW <= 0 {
+		headerAvailW = row.Bounds().W
+	}
+	if headerAvailW <= 0 {
+		headerAvailW = 760
+	}
+
+	row.Children(func() {
+		ui.Text(c, tr.LauncherTitle).FontSize(22).Bold().SingleLine()
+		if visibleCount > 0 {
+			ui.Badge(c, strconv.Itoa(visibleCount)).Background(p.subtleBg).TextColor(t.Text)
+		}
+		ui.Spacer(c)
+
+		if a.launcherBatchMode {
+			if ui.PrimaryButton(c.Key("btn-launcher-batch-finish"), "").Children(func() {
+				ui.Icon(c, iconCheck).FontSize(14)
+				ui.Text(c, tr.Finish).SingleLine()
+			}).Clicked() {
+				a.exitLauncherBatchMode()
+			}
+			return
+		}
+
+		setCols := func(nextCols int) {
+			if cols == nextCols {
+				return
+			}
+			a.setLauncherGridCols = nextCols
+			_ = a.settingsSvc.SaveLauncherGridCols(nextCols)
+			a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+				return launcher.SetGridCols(cur, nextCols)
+			})
+		}
+
+		// 估算左侧标题区与右侧主按钮「悬浮面板」所占宽度，动态计算可展开的工具栏按钮预算
+		titleW, _ := c.MeasureText(0, ui.Span{Text: tr.LauncherTitle, Size: 22, Weight: 700})
+		if titleW <= 0 {
+			titleW = float32(len([]rune(tr.LauncherTitle))) * 22
+		}
+		leftW := titleW
+		if visibleCount > 0 {
+			leftW += 10 + 36
+		}
+		popTextW, _ := c.MeasureText(0, ui.Span{Text: tr.LauncherOpenFloating, Size: 13})
+		if popTextW <= 0 {
+			popTextW = float32(len([]rune(tr.LauncherOpenFloating))) * 13
+		}
+		popBtnW := 10 + 14 + 6 + popTextW + 28
+		minSpacerW := float32(20)
+		toolbarBudget := headerAvailW - leftW - minSpacerW - popBtnW
+
+		type toolbarItem struct {
+			width      float32
+			render     func(hasNextInline bool)
+			renderMenu func(m *ui.Menu)
+		}
+
+		var items []toolbarItem
+
+		// 1. 网格列数分段切换器（6 列 / 8 列）
+		col6Label := i18n.Fmt(tr.LauncherGridColsFmt, 6)
+		col8Label := i18n.Fmt(tr.LauncherGridColsFmt, 8)
+		items = append(items, toolbarItem{
+			width: 87, // 66px 分段控件 + 10px 间距 + 1px 分隔线 + 10px 间距
+			render: func(hasNextInline bool) {
+				ui.Row(c.Key("launcher-cols-seg")).Padding(3).Radius(8).
+					Background(p.subtleBg).Border(1, p.cardBorder).Gap(2).AlignItems(ui.Center).Children(func() {
+					segBtn := func(key, text, tip string, active bool) bool {
+						b := ui.ButtonBase(c.Key(key)).Size(28, 24).Radius(6).Center().
+							Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
+						fg := t.TextMuted
+						switch {
+						case active:
+							b.Background(p.card).Shadow(0, 1, 2, 0, p.shadow)
+							fg = t.Accent
+						case b.Hovered():
+							b.Background(t.Text.Alpha(0.06))
+							fg = t.Text
+						}
+						b.Children(func() {
+							txt := ui.Text(c, text).FontSize(12).TextColor(fg).SingleLine()
+							if active {
+								txt.Bold()
+							}
+						})
+						return b.Clicked()
+					}
+					if segBtn("btn-launcher-cols-6", "6", col6Label, cols == 6) {
+						setCols(6)
+					}
+					if segBtn("btn-launcher-cols-8", "8", col8Label, cols == 8) {
+						setCols(8)
+					}
+				})
+				if hasNextInline {
+					verticalSep(c)
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if cols == 8 {
+					if m.Item(col6Label).Icon(menuIconGrid).Chosen() {
+						setCols(6)
+					}
+				} else {
+					if m.Item(col8Label).Icon(menuIconGrid).Chosen() {
+						setCols(8)
+					}
+				}
+			},
+		})
+
+		// 2. 快捷启动预设固定菜单
+		hasPresets := len(presetApps) > 0
+		presetAppsCopy := slices.Clone(presetApps)
+		layoutCopy := layout
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				presetBtn := ui.ButtonBase(c.Key("btn-launcher-presets")).Size(30, 30).Radius(6).Center().
+					Disabled(!hasPresets).Label(tr.LauncherPinPresetToolbar)
+				if hasPresets {
+					presetBtn.Tooltip(tr.LauncherPinPresetMenu)
+				} else {
+					presetBtn.Tooltip(tr.LauncherPinPresetEmptyTip)
+				}
+				fg := applyHoverIconStyle(presetBtn, t, !hasPresets, false, nil)
+				if !hasPresets {
+					fg = t.TextMuted.Alpha(0.45)
+				}
+				presetBtn.Children(func() {
+					ui.Icon(c, iconTerminal).FontSize(15).TextColor(fg)
+				})
+				if hasPresets {
+					presetBtn.PopoverMenuButton(func(m *ui.Menu) {
+						a.populatePinPresetsMenu(m, presetAppsCopy, layoutCopy, cols)
+					}, ui.PopoverMenuButtonOptions{
+						At:   ui.AnchorBottomEnd,
+						Self: ui.AnchorTopEnd,
+					})
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				sub := m.Submenu(tr.LauncherPinPresetToolbar, func(subMenu *ui.Menu) {
+					a.populatePinPresetsMenu(subMenu, presetAppsCopy, layoutCopy, cols)
+				}).Icon(menuIconTerminal)
+				if !hasPresets {
+					sub.Disabled(true)
+				}
+			},
+		})
+
+		// 3. 已隐藏磁贴管理
+		hiddenLabel := tr.LauncherHiddenApps
+		if hiddenCount > 0 {
+			hiddenLabel = i18n.Fmt(tr.LauncherHiddenAppsFmt, hiddenCount)
+		}
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				hiddenBtn := ui.ButtonBase(c.Key("btn-launcher-hidden")).Size(30, 30).Radius(6).Center().
+					Label(hiddenLabel).Tooltip(hiddenLabel)
+				fg := applyHoverIconStyle(hiddenBtn, t, false, false, nil)
+				hiddenBtn.Children(func() {
+					ui.Icon(c, iconEyeOff).FontSize(15).TextColor(fg)
+					if hiddenCount > 0 {
+						ui.Box(c.Key("btn-launcher-hidden-dot")).Size(6, 6).Radius(3).
+							Absolute().Top(4).Right(4).Background(t.Accent).PassThrough()
+					}
+				})
+				if hiddenBtn.Clicked() {
+					a.openHiddenTilesModal(false)
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if m.Item(hiddenLabel).Icon(menuIconEyeOff).Chosen() {
+					a.openHiddenTilesModal(false)
+				}
+			},
+		})
+
+		// 4. 批量管理
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				if iconButton(c, "btn-launcher-batch", iconCheckSquare, tr.BatchManage, visibleCount == 0, false, nil).Clicked() {
+					a.enterLauncherBatchMode()
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if m.Item(tr.BatchManage).Icon(menuIconCheckSquare).Disabled(visibleCount == 0).Chosen() {
+					a.enterLauncherBatchMode()
+				}
+			},
+		})
+
+		// 5. 新建分组
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				if iconButton(c, "btn-launcher-new-group", iconPlus, tr.LauncherNewGroup, false, false, nil).Clicked() {
+					a.openCreateGroupModal(false)
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if m.Item(tr.LauncherNewGroup).Icon(menuIconPlus).Chosen() {
+					a.openCreateGroupModal(false)
+				}
+			},
+		})
+
+		// 6. 添加外部文件夹
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				if iconButton(c, "btn-launcher-ext-folder", iconExternalLink, tr.LauncherAddExternalFolder, false, false, nil).Clicked() {
+					a.startAddExternalFolderPicker()
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if m.Item(tr.LauncherAddExternalFolder).Icon(menuIconExternalLink).Chosen() {
+					a.startAddExternalFolderPicker()
+				}
+			},
+		})
+
+		// 7. 刷新
+		items = append(items, toolbarItem{
+			width: 40,
+			render: func(_ bool) {
+				if iconButton(c, "btn-launcher-refresh", iconRefresh, tr.Refresh, false, false, nil).Clicked() {
+					a.reloadHome()
+				}
+			},
+			renderMenu: func(m *ui.Menu) {
+				if m.Item(tr.Refresh).Icon(menuIconRefresh).Chosen() {
+					a.reloadHome()
+				}
+			},
+		})
+
+		var totalW float32
+		for _, it := range items {
+			totalW += it.width
+		}
+
+		inlineCount := len(items)
+		if totalW > toolbarBudget {
+			const moreBtnW = float32(40)
+			budget := toolbarBudget - moreBtnW
+			var used float32
+			inlineCount = 0
+			for _, it := range items {
+				if used+it.width <= budget {
+					used += it.width
+					inlineCount++
+				} else {
+					break
+				}
+			}
+		}
+
+		overflowItems := items[inlineCount:]
+		hasMoreBtn := len(overflowItems) > 0
+		for i := 0; i < inlineCount; i++ {
+			hasNext := i+1 < inlineCount || hasMoreBtn
+			items[i].render(hasNext)
+		}
+
+		// 当空间不足导致部分工具栏按钮未完全显示时，自动收纳进「...」更多菜单
+		if hasMoreBtn {
+			moreBtn := ui.ButtonBase(c.Key("btn-launcher-more")).Size(30, 30).Radius(6).Center().
+				Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
+			moreColor := applyHoverIconStyle(moreBtn, t, false, false, nil)
+			moreBtn.Children(func() {
+				ui.Icon(c, iconMore).FontSize(15).TextColor(moreColor)
+			})
+			moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+				for _, ov := range overflowItems {
+					ov.renderMenu(m)
+				}
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
+		}
+
+		// 右侧唯一主按钮：呼出悬浮面板
+		if ui.PrimaryButton(c.Key("btn-launcher-popout"), "").Children(func() {
+			ui.Icon(c, iconTiles).FontSize(14)
+			ui.Text(c, tr.LauncherOpenFloating).SingleLine()
+		}).Clicked() {
+			a.ShowFloatingLauncher()
+		}
+	})
+}
+
+func (a *App) launcherBatchBar(c *ui.Context, layout launcher.Layout, cols int) {
+	t := c.Theme()
+	p := paletteOf(t)
+	tr := a.tr()
+
+	managedByID := make(map[string]model.Software, len(a.managed))
+	for _, sw := range a.managed {
+		managedByID[sw.ID] = sw
+	}
+
+	var selectableIDs []string
+	trimmedQuery := strings.TrimSpace(a.launcherPage.searchQuery)
+	if trimmedQuery != "" {
+		matched := launcher.FilterTiles(layout, managedByID, trimmedQuery, a.displayNameFor)
+		for _, tl := range matched {
+			if tid := tl.EffectiveID(); tid != "" {
+				selectableIDs = append(selectableIDs, tid)
+			}
+		}
+	} else {
+		for _, g := range layout.Groups {
+			if g.Collapsed {
+				continue
+			}
+			for _, tl := range g.Tiles {
+				if tid := tl.EffectiveID(); tid != "" {
+					selectableIDs = append(selectableIDs, tid)
+				}
+			}
+		}
+	}
+
+	selectedIDs, nonFolderSelectedIDs := a.launcherBatchSelectedIDs(layout)
+	selectedCount := len(selectedIDs)
+
+	ui.Row(c.Key("launcher-batch-bar")).Padding(10, 14).Radius(10).Background(p.accentTint).
+		Border(1, t.Accent.Alpha(0.32)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Icon(c, iconCheckSquare).FontSize(15).TextColor(t.Accent)
+		ui.Text(c, i18n.Fmt(tr.BatchSelectedCountFmt, selectedCount)).FontSize(13).Bold().TextColor(t.Text)
+
+		if ui.Button(c.Key("lbatch-sel-all"), tr.BatchSelectAll).
+			Disabled(len(selectableIDs) == 0).Clicked() {
+			if a.launcherBatchSelected == nil {
+				a.launcherBatchSelected = make(map[string]bool)
+			}
+			for _, id := range selectableIDs {
+				a.launcherBatchSelected[id] = true
+			}
+		}
+		if ui.Button(c.Key("lbatch-invert"), tr.BatchInvertSelection).
+			Disabled(len(selectableIDs) == 0).Clicked() {
+			if a.launcherBatchSelected == nil {
+				a.launcherBatchSelected = make(map[string]bool)
+			}
+			for _, id := range selectableIDs {
+				if a.launcherBatchSelected[id] {
+					delete(a.launcherBatchSelected, id)
+				} else {
+					a.launcherBatchSelected[id] = true
+				}
+			}
+		}
+		if ui.Button(c.Key("lbatch-clear"), tr.BatchClearSelection).
+			Disabled(selectedCount == 0).Clicked() {
+			a.launcherBatchSelected = make(map[string]bool)
+		}
+
+		ui.Spacer(c)
+
+		// 1. 移动到分组
+		moveBtn := ui.Button(c.Key("lbatch-move"), "").Disabled(selectedCount == 0).Children(func() {
+			ui.Icon(c, iconFolder).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchMoveToGroup).SingleLine()
+			ui.Icon(c, iconDown).FontSize(12).TextColor(t.TextMuted)
+		})
+		if selectedCount > 0 {
+			idsCopy := slices.Clone(selectedIDs)
+			groupsCopy := slices.Clone(layout.Groups)
+			moveBtn.PopoverMenuButton(func(m *ui.Menu) {
+				for _, g := range groupsCopy {
+					gid := g.ID
+					gName := a.groupDisplayName(g, tr)
+					if m.Item(gName).Icon(menuIconFolder).Chosen() {
+						a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+							return launcher.MoveTilesToGroup(cur, idsCopy, gid, cols)
+						})
+						a.launcherBatchSelected = make(map[string]bool)
+						a.toast(tr.Success, i18n.Fmt(tr.BatchMovedToGroupFmt, len(idsCopy), gName))
+					}
+				}
+				m.Separator()
+				if m.Item(tr.BatchNewGroupAndMove).Icon(menuIconPlus).Chosen() {
+					a.openBatchNewGroupModal("launcher", idsCopy)
+				}
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
+		}
+
+		// 2. 调整尺寸
+		sizeBtn := ui.Button(c.Key("lbatch-size"), "").Disabled(selectedCount == 0).Children(func() {
+			ui.Icon(c, iconTiles).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchTileSize).SingleLine()
+			ui.Icon(c, iconDown).FontSize(12).TextColor(t.TextMuted)
+		})
+		if selectedCount > 0 {
+			idsCopy := slices.Clone(selectedIDs)
+			sizeBtn.PopoverMenuButton(func(m *ui.Menu) {
+				sizeItems := []struct {
+					label string
+					size  launcher.TileSize
+				}{
+					{tr.LauncherTileSizeSmall, launcher.TileSizeSmall},
+					{tr.LauncherTileSizeMedium, launcher.TileSizeMedium},
+					{tr.LauncherTileSizeWide, launcher.TileSizeWide},
+					{tr.LauncherTileSizeLarge, launcher.TileSizeLarge},
+				}
+				for _, item := range sizeItems {
+					sz := item.size
+					if m.Item(item.label).Chosen() {
+						a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+							return launcher.SetTilesSize(cur, idsCopy, sz, cols)
+						})
+					}
+				}
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
+		}
+
+		// 3. 调整配色
+		colorBtn := ui.Button(c.Key("lbatch-color"), "").Disabled(selectedCount == 0).Children(func() {
+			ui.Icon(c, iconPalette).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchTileColor).SingleLine()
+			ui.Icon(c, iconDown).FontSize(12).TextColor(t.TextMuted)
+		})
+		if selectedCount > 0 {
+			idsCopy := slices.Clone(selectedIDs)
+			colorBtn.PopoverMenuButton(func(m *ui.Menu) {
+				if m.Item(tr.LauncherTileColorDefault).Chosen() {
+					a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+						return launcher.SetTilesColor(cur, idsCopy, "")
+					})
+				}
+				if m.Item(tr.LauncherTileColorAccent).Chosen() {
+					a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+						return launcher.SetTilesColor(cur, idsCopy, launcher.ColorAccent)
+					})
+				}
+				m.Separator()
+				for i, hexCol := range launcher.PresetTileColors {
+					colSpec := hexCol
+					lbl := hexCol
+					if i < len(tr.BatchColorPresets) && tr.BatchColorPresets[i] != "" {
+						lbl = tr.BatchColorPresets[i]
+					}
+					if m.Item(lbl).Chosen() {
+						a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+							return launcher.SetTilesColor(cur, idsCopy, colSpec)
+						})
+					}
+				}
+			}, ui.PopoverMenuButtonOptions{
+				At:   ui.AnchorBottomEnd,
+				Self: ui.AnchorTopEnd,
+			})
+		}
+
+		// 4. 合并为磁贴文件夹
+		if ui.Button(c.Key("lbatch-merge"), "").Disabled(len(nonFolderSelectedIDs) < 2).Children(func() {
+			ui.Icon(c, iconFolder).FontSize(14).TextColor(t.TextMuted)
+			ui.Text(c, tr.BatchMergeFolder).SingleLine()
+		}).Clicked() {
+			nfCopy := slices.Clone(nonFolderSelectedIDs)
+			a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+				return launcher.MergeTilesIntoFolder(cur, nfCopy, "", cols)
+			})
+			a.launcherBatchSelected = make(map[string]bool)
+			a.toast(tr.Success, i18n.Fmt(tr.BatchMergeFolderDoneFmt, len(nfCopy)))
+		}
+
+		// 5. 批量隐藏
+		if ui.Button(c.Key("lbatch-hide"), "").Disabled(selectedCount == 0).
+			TextColor(t.Danger).Children(func() {
+			ui.Icon(c, iconEyeOff).FontSize(14).TextColor(t.Danger)
+			ui.Text(c, tr.LauncherTileHide).TextColor(t.Danger).SingleLine()
+		}).Clicked() {
+			idsCopy := slices.Clone(selectedIDs)
+			a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+				return launcher.HideTiles(cur, idsCopy, cols)
+			})
+			a.launcherBatchSelected = make(map[string]bool)
+			a.toast(tr.Success, i18n.Fmt(tr.BatchHiddenInLauncherFmt, len(idsCopy)))
 		}
 	})
 }
@@ -596,6 +1033,7 @@ func (a *App) renderLauncherBoard(c *ui.Context, st *launcherViewState, isOverla
 	if isOverlay {
 		modalActive = a.hasOverlayModalOpen()
 	}
+	inBatchMode := !isOverlay && a.launcherBatchMode
 	if !modalActive && st.editingGroupID == "" && !st.editingFolderTitle {
 		if st.hasPendingNavDir {
 			dir := st.pendingNavDir
@@ -604,7 +1042,7 @@ func (a *App) renderLauncherBoard(c *ui.Context, st *launcherViewState, isOverla
 				st.selectedID = launcher.NavigateSpatial(navItems, st.selectedID, dir)
 			}
 		}
-		if (searchSubmitted || c.Shortcut(0, ui.KeyEnter)) && len(navItems) > 0 {
+		if !inBatchMode && (searchSubmitted || c.Shortcut(0, ui.KeyEnter)) && len(navItems) > 0 {
 			targetID := st.selectedID
 			if targetID == "" {
 				targetID = navItems[0].TileID
@@ -795,18 +1233,21 @@ func (a *App) renderLauncherGroup(
 		keyPrefix = "ov-lgrp-"
 	}
 
+	inBatchMode := !isOverlay && a.launcherBatchMode
 	col := ui.Column(c.Key(keyPrefix + g.ID)).Width(gridW).Gap(6)
-	if gp, over := ui.DragOver[groupDragPayload](col); over && gp.GroupID != g.ID {
-		col.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(ui.Rect{X: r.X - 4, Y: r.Y, W: 3, H: 28}, t.Accent, 1.5)
-		})
-	}
-	if dropped, ok := ui.Drop[groupDragPayload](col); ok && dropped.GroupID != "" && dropped.GroupID != g.ID {
-		srcGID := dropped.GroupID
-		dstGID := g.ID
-		a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
-			return launcher.ReorderGroupBefore(cur, srcGID, dstGID)
-		})
+	if !inBatchMode {
+		if gp, over := ui.DragOver[groupDragPayload](col); over && gp.GroupID != g.ID {
+			col.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+				painter.Fill(ui.Rect{X: r.X - 4, Y: r.Y, W: 3, H: 28}, t.Accent, 1.5)
+			})
+		}
+		if dropped, ok := ui.Drop[groupDragPayload](col); ok && dropped.GroupID != "" && dropped.GroupID != g.ID {
+			srcGID := dropped.GroupID
+			dstGID := g.ID
+			a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+				return launcher.ReorderGroupBefore(cur, srcGID, dstGID)
+			})
+		}
 	}
 
 	col.Children(func() {
@@ -818,7 +1259,7 @@ func (a *App) renderLauncherGroup(
 		hdrHovered := hdr.Hovered()
 
 		hdr.Children(func() {
-			if totalGroups > 1 {
+			if !inBatchMode && totalGroups > 1 {
 				grip := ui.Box(c.Key(headerKey+"-grip")).Size(20, 22).Radius(4).Center().
 					Cursor(ui.CursorPointer).Tooltip(tr.LauncherGroupMoveUp)
 				if !hdrHovered && !grip.Hovered() {
@@ -830,7 +1271,7 @@ func (a *App) renderLauncherGroup(
 				})
 			}
 
-			if st.editingGroupID == g.ID {
+			if !inBatchMode && st.editingGroupID == g.ID {
 				commitRename := func() {
 					newName := strings.TrimSpace(st.editingGroupText)
 					gid := g.ID
@@ -856,6 +1297,11 @@ func (a *App) renderLauncherGroup(
 				} else if in.FocusLeft() {
 					commitRename()
 				}
+			} else if inBatchMode {
+				ui.Row(c.Key(headerKey+"-title-static")).Height(26).Padding(0, 6).
+					AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
+					ui.Text(c, groupTitle).FontSize(13).Bold().TextColor(t.Text).SingleLine().MinWidth(0)
+				})
 			} else {
 				titleBtn := ui.ButtonBase(c.Key(headerKey+"-title")).Height(26).Padding(0, 6).Radius(5).
 					Justify(ui.Start).AlignItems(ui.Center).Grow(1).MinWidth(0).
@@ -870,6 +1316,47 @@ func (a *App) renderLauncherGroup(
 					st.editingGroupID = g.ID
 					st.editingGroupText = groupTitle
 					st.focusGroupEdit = true
+				}
+			}
+
+			if inBatchMode && len(g.Tiles) > 0 {
+				allGroupChecked := true
+				for _, tl := range g.Tiles {
+					if !a.launcherBatchSelected[tl.EffectiveID()] {
+						allGroupChecked = false
+						break
+					}
+				}
+				grpBtnLabel := tr.BatchSelectGroup
+				if allGroupChecked {
+					grpBtnLabel = tr.BatchDeselectGroup
+				}
+				grpSelBtn := ui.ButtonBase(c.Key(headerKey+"-batch-sel")).Height(22).Padding(0, 8).Radius(999).
+					Center().Cursor(ui.CursorPointer).Label(grpBtnLabel)
+				if allGroupChecked {
+					grpSelBtn.Background(p.accentTint).Border(1, t.Accent.Alpha(0.4))
+				} else if grpSelBtn.Hovered() {
+					grpSelBtn.Background(t.Text.Alpha(0.08))
+				}
+				grpSelBtn.Children(func() {
+					fg := t.TextMuted
+					if allGroupChecked {
+						fg = t.Accent
+					}
+					ui.Text(c, grpBtnLabel).FontSize(11).TextColor(fg).SingleLine()
+				})
+				if grpSelBtn.Clicked() {
+					if a.launcherBatchSelected == nil {
+						a.launcherBatchSelected = make(map[string]bool)
+					}
+					for _, tl := range g.Tiles {
+						tid := tl.EffectiveID()
+						if allGroupChecked {
+							delete(a.launcherBatchSelected, tid)
+						} else {
+							a.launcherBatchSelected[tid] = true
+						}
+					}
 				}
 			}
 
@@ -895,7 +1382,7 @@ func (a *App) renderLauncherGroup(
 				})
 			}
 
-			if totalGroups > 1 {
+			if !inBatchMode && totalGroups > 1 {
 				delBtn := ui.ButtonBase(c.Key(headerKey+"-del")).Size(24, 24).Radius(5).Center().
 					Label(tr.LauncherGroupDelete).Tooltip(tr.LauncherGroupDelete)
 				if !hdrHovered && !delBtn.Hovered() {
@@ -996,7 +1483,7 @@ func (a *App) renderLauncherGroup(
 				}
 				cw, rh := launcher.TileSpan(tl.Size)
 				tx, ty, tw, th := launcher.TilePixelRect(tl.X, tl.Y, cw, rh, tileGridUnit, tileGridGap)
-				a.renderTileCard(c, st, isOverlay, g.ID, tl, sw, tx, ty, tw, th, baseLayout, managedByID, cols, true, pointerOver, winMX, winMY)
+				a.renderTileCard(c, st, isOverlay, g.ID, tl, sw, tx, ty, tw, th, baseLayout, managedByID, cols, !inBatchMode, pointerOver, winMX, winMY)
 			}
 		})
 
@@ -1029,6 +1516,8 @@ func (a *App) renderTileCard(
 	tid := tile.EffectiveID()
 	size := launcher.NormalizeTileSize(tile.Size)
 	label := a.tileDisplayName(tile, sw, tr)
+	inBatchMode := !isOverlay && a.launcherBatchMode
+	isBatchChecked := inBatchMode && a.launcherBatchSelected[tid]
 	isDraggingThis := st.drag.active && st.drag.tileID == tid
 	isMergeCandidate := st.drag.active && st.drag.mergeCandidateID == tid
 	isSelected := !tile.IsFolder() && st.selectedID == tid
@@ -1153,6 +1642,9 @@ func (a *App) renderTileCard(
 	if !isDraggingThis {
 		btn.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			switch {
+			case isBatchChecked:
+				painter.Fill(r, t.Accent.Alpha(0.14), tileRadius)
+				painter.Stroke(r, t.Accent, tileRadius, 2)
 			case isMergeCandidate && st.drag.mergeReady:
 				painter.Fill(r, t.Accent.Alpha(0.24), tileRadius)
 				painter.Stroke(r, t.Accent, tileRadius, 2)
@@ -1172,12 +1664,14 @@ func (a *App) renderTileCard(
 		})
 	}
 
-	// 右键上下文菜单
+	// 右键上下文菜单（非批量管理模式）
 	tileCopy := tile
 	swCopy := sw
-	btn.PopoverMenu(func(m *ui.Menu) {
-		a.buildLauncherTileContextMenu(m, swCopy, tileCopy, baseLayout, cols, isOverlay)
-	})
+	if !inBatchMode {
+		btn.PopoverMenu(func(m *ui.Menu) {
+			a.buildLauncherTileContextMenu(m, swCopy, tileCopy, baseLayout, cols, isOverlay)
+		})
+	}
 
 	// 磁贴内部视图（固定内边距，确保悬停时文字位置绝不偏移）
 	btn.Children(func() {
@@ -1186,12 +1680,30 @@ func (a *App) renderTileCard(
 		}
 		if tile.IsFolder() {
 			a.renderFolderTileContent(c, tile, label, fg, p, w, h, managedByID)
-			return
+		} else {
+			a.renderTileContent(c, tile, sw, size, label, fg, mutedFg)
 		}
-		a.renderTileContent(c, tile, sw, size, label, fg, mutedFg)
+		if inBatchMode {
+			badge := ui.Box(c.Key(keyPrefix+"batch-mark-"+tid)).Size(18, 18).Radius(9).
+				Absolute().Top(5).Right(5).Center().PassThrough()
+			if isBatchChecked {
+				badge.Background(t.Accent).Children(func() {
+					ui.Icon(c, iconCheck).FontSize(11).TextColor(ui.Hex("#ffffff"))
+				})
+			} else {
+				badge.Background(p.card.Alpha(0.85)).Border(1.5, p.borderStrong)
+			}
+		}
 	})
 
 	if btn.Clicked() {
+		if inBatchMode {
+			if a.launcherBatchSelected == nil {
+				a.launcherBatchSelected = make(map[string]bool)
+			}
+			a.launcherBatchSelected[tid] = !isBatchChecked
+			return
+		}
 		if tile.IsFolder() {
 			if st.expandedFolderID == tid {
 				st.expandedFolderID = ""

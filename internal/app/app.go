@@ -148,6 +148,8 @@ type App struct {
 	homeFilter        homeFilterMode
 	homeExternalRoot  string
 	homeFocusSearch   bool
+	homeBatchMode     bool
+	homeBatchSelected map[string]bool
 	homeListState     ui.ListState
 	homeScrollState   ui.ScrollState
 
@@ -417,6 +419,19 @@ type App struct {
 	launcherTileColorDraft       ui.Color
 	launcherHiddenModalOpen      bool
 	launcherHiddenModalOverlay   bool
+	launcherBatchMode            bool
+	launcherBatchSelected        map[string]bool
+
+	// 批量删除与批量新建分组弹窗
+	batchDeleteModalOpen   bool
+	batchDeleteItems       []model.Software
+	batchDeleteInstallDir  bool
+	batchDeleteArchive     bool
+	batchNewGroupModalOpen bool
+	batchNewGroupTarget    string
+	batchNewGroupIDs       []string
+	batchNewGroupName      string
+	batchNewGroupErr       string
 
 	// 后台异步任务与启动器布局串行持久化状态
 	bgWG                sync.WaitGroup
@@ -668,6 +683,8 @@ func (a *App) navigateNow(target pageID) {
 	a.stopHotkeyRecording(true)
 	a.page = target
 	a.reorderMode = false
+	a.exitHomeBatchMode()
+	a.exitLauncherBatchMode()
 	switch target {
 	case pageHome:
 		a.reloadHome()
@@ -705,7 +722,9 @@ func (a *App) anyModalOpen() bool {
 		a.launcherGroupModalOpen ||
 		a.launcherTileModalOpen ||
 		a.launcherHiddenModalOpen ||
-		a.extFolderModalOpen
+		a.extFolderModalOpen ||
+		a.batchDeleteModalOpen ||
+		a.batchNewGroupModalOpen
 }
 
 // applyTheme 将全局主题模式、强调色与字体栈应用到当前窗口上下文。
@@ -779,8 +798,15 @@ func (a *App) View(c *ui.Context) {
 		} else if c.Shortcut(ui.Cmd, ui.Key5) || c.Shortcut(ui.Cmd, ui.KeyL) {
 			a.requestNavigate(pageLauncher)
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyN) && a.page == pageHome && !a.reorderMode {
+		if c.Shortcut(ui.Cmd, ui.KeyN) && a.page == pageHome && !a.reorderMode && !a.homeBatchMode {
 			a.startAddSoftwarePicker()
+		}
+		if c.Shortcut(0, ui.KeyEscape) {
+			if a.page == pageHome && a.homeBatchMode {
+				a.exitHomeBatchMode()
+			} else if a.page == pageLauncher && a.launcherBatchMode && a.launcherPage.editingGroupID == "" {
+				a.exitLauncherBatchMode()
+			}
 		}
 	}
 

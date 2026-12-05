@@ -375,3 +375,63 @@ func TestPlaceSoftwareBatch(t *testing.T) {
 		t.Fatalf("expected only ext2 remaining in group, got %+v", l4.Groups[1].Tiles)
 	}
 }
+
+func TestLauncherBatchOperations(t *testing.T) {
+	base := Layout{
+		Version:  2,
+		GridCols: 6,
+		Groups: []TileGroup{
+			{
+				ID: DefaultGroupID,
+				Tiles: []TileConfig{
+					{ID: "tile_a", SoftwareID: "a", Size: TileSizeMedium, X: 0, Y: 0, HasPos: true},
+					{ID: "tile_b", SoftwareID: "b", Size: TileSizeMedium, X: 2, Y: 0, HasPos: true},
+					{ID: "tile_c", SoftwareID: "c", Size: TileSizeMedium, X: 4, Y: 0, HasPos: true},
+				},
+			},
+			{ID: "g2", Title: "Tools"},
+		},
+		HiddenIDs: []string{"d"},
+	}
+
+	// 1. PlaceSoftwareInGroup（含已隐藏项 d 与已有项 a）
+	l1 := PlaceSoftwareInGroup(base, []string{"a", "d"}, "g2", 6)
+	if IsHidden(l1, "d") {
+		t.Fatalf("expected d unhidden by PlaceSoftwareInGroup")
+	}
+	if len(l1.Groups[1].Tiles) != 2 || len(l1.Groups[0].Tiles) != 2 {
+		t.Fatalf("expected g2=2 tiles and default=2 tiles, got g0=%d g1=%d", len(l1.Groups[0].Tiles), len(l1.Groups[1].Tiles))
+	}
+
+	// 2. 批量改尺寸与配色
+	l2 := SetTilesSize(l1, []string{"tile_a", "tile_d"}, TileSizeSmall, 6)
+	if FindTile(l2, "tile_a").Size != TileSizeSmall || FindTile(l2, "tile_d").Size != TileSizeSmall {
+		t.Fatalf("expected tile_a and tile_d resized to small")
+	}
+	l2 = SetTilesColor(l2, []string{"tile_a", "tile_d"}, "#DBEAFE")
+	if FindTile(l2, "tile_a").BgColor != "#dbeafe" || FindTile(l2, "tile_d").BgColor != "#dbeafe" {
+		t.Fatalf("expected normalized #dbeafe color")
+	}
+
+	// 3. 批量合并为文件夹（小于 2 项不合并；>=2 项合并）
+	if same := MergeTilesIntoFolder(l2, []string{"tile_a"}, "One", 6); len(same.Groups[1].Tiles) != 2 {
+		t.Fatalf("expected single tile merge to be no-op")
+	}
+	l3 := MergeTilesIntoFolder(l2, []string{"tile_a", "tile_d"}, "BatchFolder", 6)
+	if len(l3.Groups[1].Tiles) != 1 || !l3.Groups[1].Tiles[0].IsFolder() || len(l3.Groups[1].Tiles[0].Children) != 2 {
+		t.Fatalf("expected 1 folder tile with 2 children in g2, got %+v", l3.Groups[1].Tiles)
+	}
+	folderID := l3.Groups[1].Tiles[0].EffectiveID()
+
+	// 4. 批量移动顶层磁贴（包含文件夹）到新分组
+	l4, newGrp := MoveTilesToNewGroup(l3, []string{folderID, "tile_b"}, "精选集", 6)
+	if newGrp.Title != "精选集" || len(newGrp.Tiles) != 2 {
+		t.Fatalf("expected 精选集 with 2 tiles, got %+v", newGrp)
+	}
+
+	// 5. 批量隐藏（含文件夹内子项 a, d 与普通磁贴 b）
+	l5 := HideTiles(l4, []string{folderID, "tile_b"}, 6)
+	if !IsHidden(l5, "a") || !IsHidden(l5, "d") || !IsHidden(l5, "b") {
+		t.Fatalf("expected a, d, b all hidden, HiddenIDs=%v", l5.HiddenIDs)
+	}
+}

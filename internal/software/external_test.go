@@ -290,3 +290,75 @@ func TestExternalRealToolboxReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchDeleteSoftwareRespectsExternalReadOnly(t *testing.T) {
+	svc, _, installDir := newTestService(t)
+
+	// 创建 1 个普通托管软件 + 1 个外部快捷方式
+	normalZip := filepath.Join(t.TempDir(), "NormalApp.zip")
+	makeZip(t, normalZip, map[string]string{"normal.exe": "stub"})
+	if res := svc.AddSoftwareFromFile(normalZip); res.Type != AddSuccess {
+		t.Fatalf("AddSoftwareFromFile failed: %+v", res)
+	}
+
+	extRoot := filepath.Join(t.TempDir(), "ExtSuite")
+	extDir := filepath.Join(extRoot, "ExtTool")
+	extExe := filepath.Join(extDir, "ext.exe")
+	createEmptyTestFile(t, extExe)
+	extSum, err := svc.ImportExternalShortcuts([]ExternalImportItem{{
+		Name:           "ExtTool",
+		InstallPath:    extDir,
+		ExecutablePath: extExe,
+		ExternalRoot:   extRoot,
+	}})
+	if err != nil || len(extSum.Added) != 1 {
+		t.Fatalf("ImportExternalShortcuts failed: sum=%+v err=%v", extSum, err)
+	}
+
+	managed, err := svc.LoadManagedSoftware()
+	if err != nil || len(managed) != 2 {
+		t.Fatalf("expected 2 managed items, got %d err=%v", len(managed), err)
+	}
+
+	mockPath := &mockUserPathManager{
+		entries: []string{
+			managed[0].InstallPath,
+			extDir,
+			filepath.Join(extDir, "shared-keep"),
+		},
+	}
+	svc.SetUserPathManager(mockPath)
+	if _, err := svc.RegisterSoftwarePath(managed[0].ID, []string{managed[0].InstallPath}); err != nil {
+		t.Fatalf("RegisterSoftwarePath normal failed: %v", err)
+	}
+	if _, err := svc.RegisterSoftwarePath(managed[1].ID, []string{extDir}); err != nil {
+		t.Fatalf("RegisterSoftwarePath ext failed: %v", err)
+	}
+	managed, _ = svc.LoadManagedSoftware()
+
+	// 批量删除时传入 deleteInstallDir=true, deleteArchive=true：
+	// 普通托管软件必须连带删除目录与归档，而外部快捷方式必须严格保留原目录和原文件
+	sum, err := svc.BatchDeleteSoftware(managed, true, true)
+	if err != nil {
+		t.Fatalf("BatchDeleteSoftware failed: %v", err)
+	}
+	if sum.Deleted != 2 || len(sum.Failed) != 0 {
+		t.Fatalf("expected deleted=2 failed=0, got %+v", sum)
+	}
+	if dirExists(filepath.Join(installDir, "NormalApp")) {
+		t.Fatalf("expected NormalApp install dir deleted")
+	}
+	if !dirExists(extDir) || !fileExists(extExe) {
+		t.Fatalf("external dir/exe must NOT be deleted: dir=%s exe=%s", extDir, extExe)
+	}
+	if !winutil.PathListContains(mockPath.entries, filepath.Join(extDir, "shared-keep")) {
+		t.Fatalf("expected unregistered external subdir path preserved, entries=%v", mockPath.entries)
+	}
+	if winutil.PathListContains(mockPath.entries, extDir) {
+		t.Fatalf("expected registered extDir path cleaned, entries=%v", mockPath.entries)
+	}
+	remaining, _ := svc.LoadManagedSoftware()
+	if len(remaining) != 0 {
+		t.Fatalf("expected 0 managed items remaining, got %d", len(remaining))
+	}
+}

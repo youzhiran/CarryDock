@@ -657,3 +657,113 @@ func TestHandleSecondInstanceBehavior(t *testing.T) {
 		t.Fatalf("expected pendingShowMain=true when main window is not yet attached")
 	}
 }
+
+func TestLauncherBatchManagementFlow(t *testing.T) {
+	a := newTestApp(t)
+	setupLauncherTestManaged(t, a)
+	a.page = pageLauncher
+
+	tt := ui.NewTester(a.View, 1120, 760)
+	if !tt.HasText("批量管理") {
+		t.Fatalf("expected '批量管理' button in launcher toolbar, texts=%q", tt.Texts())
+	}
+
+	// 1. 进入启动器批量管理模式，验证出现组头「全选本组」与操作栏
+	clickLabel(t, tt, "批量管理")
+	if !a.launcherBatchMode || !tt.HasText("已选 0 项") || !tt.HasText("全选本组") {
+		t.Fatalf("expected launcherBatchMode active with group select button, texts=%q", tt.Texts())
+	}
+
+	// 2. 点击「全选本组」选中全部 3 个磁贴
+	clickLabel(t, tt, "全选本组")
+	if !tt.HasText("已选 3 项") || !tt.HasText("取消本组") {
+		t.Fatalf("expected 3 tiles selected, texts=%q", tt.Texts())
+	}
+
+	// 3. 批量修改尺寸为 小 (1×1)
+	clickLabel(t, tt, "尺寸")
+	clickLabel(t, tt, "小 (1×1)")
+	for _, id := range []string{"sw-vscode", "sw-7zip", "sw-git"} {
+		if tl := launcher.FindTile(a.launcherLayout, id); tl == nil || tl.Size != launcher.TileSizeSmall {
+			t.Fatalf("expected %s resized to small, got %+v", id, tl)
+		}
+	}
+
+	// 4. 批量修改背景配色为 雾蓝 (#dbeafe)
+	clickLabel(t, tt, "配色")
+	clickLabel(t, tt, "雾蓝")
+	for _, id := range []string{"sw-vscode", "sw-7zip", "sw-git"} {
+		if tl := launcher.FindTile(a.launcherLayout, id); tl == nil || tl.BgColor != "#dbeafe" {
+			t.Fatalf("expected %s colored #dbeafe, got %+v", id, tl)
+		}
+	}
+
+	// 5. 批量合并为磁贴文件夹（需 >=2 个非文件夹磁贴）
+	clickLabel(t, tt, "合并为文件夹")
+	if len(a.launcherLayout.Groups[0].Tiles) != 1 || !a.launcherLayout.Groups[0].Tiles[0].IsFolder() ||
+		len(a.launcherLayout.Groups[0].Tiles[0].Children) != 3 {
+		t.Fatalf("expected 1 merged folder tile with 3 children, got %+v", a.launcherLayout.Groups[0].Tiles)
+	}
+	folderID := a.launcherLayout.Groups[0].Tiles[0].EffectiveID()
+
+	// 6. 点击磁贴文件夹勾选，再批量移动到新建分组
+	clickLabel(t, tt, "全选本组")
+	if len(a.launcherBatchSelected) != 1 || !a.launcherBatchSelected[folderID] {
+		t.Fatalf("expected merged folder selected, map=%v", a.launcherBatchSelected)
+	}
+	clickLabel(t, tt, "移至分组")
+	clickLabel(t, tt, "新建分组并移入...")
+	if !a.batchNewGroupModalOpen {
+		t.Fatalf("expected batchNewGroupModalOpen=true")
+	}
+	a.batchNewGroupName = "办公套件"
+	tt.Frame()
+	clickLabel(t, tt, "确认")
+	if len(a.launcherLayout.Groups) != 2 || a.launcherLayout.Groups[1].Title != "办公套件" ||
+		len(a.launcherLayout.Groups[1].Tiles) != 1 {
+		t.Fatalf("expected folder moved to new group '办公套件', groups=%+v", a.launcherLayout.Groups)
+	}
+
+	// 7. 退出批量管理模式
+	clickLabel(t, tt, "完成")
+	if a.launcherBatchMode {
+		t.Fatalf("expected launcherBatchMode exited")
+	}
+}
+
+func TestLauncherToolbarStyleAndOverflow(t *testing.T) {
+	a := newTestApp(t)
+	setupLauncherTestManaged(t, a)
+	a.page = pageLauncher
+
+	// 1. 宽窗口（1120px）：工具栏精简图标按钮完整内联展示，右侧主操作为「悬浮面板」
+	wide := ui.NewTester(a.View, 1120, 760)
+	for _, label := range []string{"6 列网格", "8 列网格", "快捷启动", "已隐藏", "批量管理", "新建分组", "外部文件夹", "刷新", "悬浮面板"} {
+		if _, ok := wide.Access(label); !ok {
+			t.Fatalf("expected launcher toolbar item %q visible in wide window", label)
+		}
+	}
+
+	// 2. 窄窗口（560px）：尾部按钮自动收纳到「更多操作」菜单中，保持单行整洁不溢出
+	narrow := ui.NewTester(a.View, 560, 760)
+	if _, ok := narrow.Access("刷新"); ok {
+		t.Fatalf("expected '刷新' collapsed into overflow menu in narrow window")
+	}
+	var toolbarMore ui.AccessInfo
+	foundMore := false
+	for _, item := range narrow.AccessAll() {
+		if item.Name == "更多操作" && item.Bounds.Y < 80 {
+			toolbarMore = item
+			foundMore = true
+			break
+		}
+	}
+	if !foundMore {
+		t.Fatalf("expected launcher toolbar overflow button '更多操作' in narrow window")
+	}
+	narrow.ClickAt(toolbarMore.Bounds.X+toolbarMore.Bounds.W/2, toolbarMore.Bounds.Y+toolbarMore.Bounds.H/2)
+	narrow.Frame()
+	if !narrow.HasText("刷新") || !narrow.HasText("外部文件夹") {
+		t.Fatalf("expected overflow menu to contain collapsed launcher items, texts: %q", narrow.Texts())
+	}
+}
