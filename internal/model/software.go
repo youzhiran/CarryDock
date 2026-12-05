@@ -33,10 +33,14 @@ type Software struct {
 	AltLaunchArgs  map[string]string `json:"altLaunchArgs,omitempty"`
 	LaunchPresets  []LaunchPreset    `json:"launchPresets,omitempty"`
 	PathEntries    []string          `json:"pathEntries,omitempty"`
+	IsExternal     bool              `json:"isExternal,omitempty"`
+	ExternalRoot   string            `json:"externalRoot,omitempty"`
+	CustomName     string            `json:"customName,omitempty"`
 
 	// 以下为运行时状态字段，不持久化到 software_list.json。
-	ArchiveExists   bool           `json:"-"`
-	InstallExists   bool           `json:"-"`
-	Status          SoftwareStatus `json:"-"`
-	IsBackupArchive bool           `json:"-"`
+	ArchiveExists    bool           `json:"-"`
+	InstallExists    bool           `json:"-"`
+	ExecutableExists bool           `json:"-"`
+	Status           SoftwareStatus `json:"-"`
+	IsBackupArchive  bool           `json:"-"`
 }

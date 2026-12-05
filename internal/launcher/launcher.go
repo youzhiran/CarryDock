@@ -1292,3 +1292,194 @@ func newFolderID() string {
 	}
 	return fmt.Sprintf("fld_%d", os.Getpid())
 }
+
+// BatchPlacementMode 定义批量导入软件在启动器中的放置策略。
+type BatchPlacementMode string
+
+const (
+	// PlacementNewGroup 按源目录名称新建（或复用同名）分组并放入其中。
+	PlacementNewGroup BatchPlacementMode = "new_group"
+	// PlacementDefaultGroup 放入默认分组。
+	PlacementDefaultGroup BatchPlacementMode = "default_group"
+	// PlacementHidden 暂不显示在启动器（加入 HiddenIDs）。
+	PlacementHidden BatchPlacementMode = "hidden"
+)
+
+// PlaceSoftwareBatch 按指定策略批量排布一组软件的基础磁贴，并保持布局与隐藏列表幂等一致。
+func PlaceSoftwareBatch(layout Layout, softwareIDs []string, mode BatchPlacementMode, groupTitle string, cols int) Layout {
+	out := cloneLayout(layout)
+	cols = NormalizeGridCols(cols)
+
+	seenInput := make(map[string]struct{}, len(softwareIDs))
+	ids := make([]string, 0, len(softwareIDs))
+	for _, raw := range softwareIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seenInput[id]; dup {
+			continue
+		}
+		seenInput[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return out
+	}
+
+	removeFromGroup := func(g *TileGroup, targets map[string]struct{}) bool {
+		changed := false
+		kept := make([]TileConfig, 0, len(g.Tiles))
+		for _, t := range g.Tiles {
+			if t.IsFolder() {
+				var rem []TileConfig
+				for _, ch := range t.Children {
+					if !ch.IsPreset() {
+						if _, hit := targets[ch.SoftwareID]; hit {
+							changed = true
+							continue
+						}
+					}
+					rem = append(rem, ch)
+				}
+				if len(rem) == 0 {
+					continue
+				}
+				if len(rem) == 1 {
+					last := rem[0]
+					last.Size = t.Size
+					last.X = t.X
+					last.Y = t.Y
+					last.HasPos = true
+					kept = append(kept, last)
+					continue
+				}
+				t.Children = rem
+				kept = append(kept, t)
+				continue
+			}
+			if !t.IsPreset() {
+				if _, hit := targets[t.SoftwareID]; hit {
+					changed = true
+					continue
+				}
+			}
+			kept = append(kept, t)
+		}
+		if changed {
+			g.Tiles = CompactGroupVertical(kept, cols)
+		}
+		return changed
+	}
+
+	collectGroupBaseIDs := func(g TileGroup) map[string]struct{} {
+		present := make(map[string]struct{})
+		for _, t := range g.Tiles {
+			if t.IsFolder() {
+				for _, ch := range t.Children {
+					if !ch.IsPreset() && ch.SoftwareID != "" {
+						present[ch.SoftwareID] = struct{}{}
+					}
+				}
+				continue
+			}
+			if !t.IsPreset() && t.SoftwareID != "" {
+				present[t.SoftwareID] = struct{}{}
+			}
+		}
+		return present
+	}
+
+	switch mode {
+	case PlacementHidden:
+		for gi := range out.Groups {
+			removeFromGroup(&out.Groups[gi], seenInput)
+		}
+		for _, id := range ids {
+			if !slices.Contains(out.HiddenIDs, id) {
+				out.HiddenIDs = append(out.HiddenIDs, id)
+			}
+		}
+		return out
+
+	case PlacementNewGroup:
+		trimmedTitle := strings.TrimSpace(groupTitle)
+		if trimmedTitle != "" {
+			out.HiddenIDs = slices.DeleteFunc(out.HiddenIDs, func(id string) bool {
+				_, hit := seenInput[id]
+				return hit
+			})
+
+			targetIdx := -1
+			for i, g := range out.Groups {
+				if strings.EqualFold(strings.TrimSpace(g.Title), trimmedTitle) {
+					targetIdx = i
+					break
+				}
+			}
+			for gi := range out.Groups {
+				if gi == targetIdx {
+					continue
+				}
+				removeFromGroup(&out.Groups[gi], seenInput)
+			}
+			if targetIdx < 0 {
+				out.Groups = append(out.Groups, TileGroup{
+					ID:    newGroupID(),
+					Title: trimmedTitle,
+				})
+				targetIdx = len(out.Groups) - 1
+			}
+			present := collectGroupBaseIDs(out.Groups[targetIdx])
+			for _, id := range ids {
+				if _, ok := present[id]; ok {
+					continue
+				}
+				out.Groups[targetIdx].Tiles = append(out.Groups[targetIdx].Tiles, TileConfig{
+					ID:         "tile_" + id,
+					SoftwareID: id,
+					Size:       TileSizeMedium,
+					HasPos:     false,
+				})
+			}
+			out.Groups[targetIdx].Tiles = ResolveGroupLayout(out.Groups[targetIdx].Tiles, cols)
+			return out
+		}
+		fallthrough
+
+	default: // PlacementDefaultGroup
+		out.HiddenIDs = slices.DeleteFunc(out.HiddenIDs, func(id string) bool {
+			_, hit := seenInput[id]
+			return hit
+		})
+		if len(out.Groups) == 0 {
+			out.Groups = []TileGroup{{ID: DefaultGroupID}}
+		}
+		presentAll := make(map[string]struct{})
+		defaultIdx := -1
+		for gi, g := range out.Groups {
+			if g.ID == DefaultGroupID && defaultIdx < 0 {
+				defaultIdx = gi
+			}
+			for id := range collectGroupBaseIDs(g) {
+				presentAll[id] = struct{}{}
+			}
+		}
+		if defaultIdx < 0 {
+			defaultIdx = 0
+		}
+		for _, id := range ids {
+			if _, ok := presentAll[id]; ok {
+				continue
+			}
+			out.Groups[defaultIdx].Tiles = append(out.Groups[defaultIdx].Tiles, TileConfig{
+				ID:         "tile_" + id,
+				SoftwareID: id,
+				Size:       TileSizeMedium,
+				HasPos:     false,
+			})
+		}
+		out.Groups[defaultIdx].Tiles = ResolveGroupLayout(out.Groups[defaultIdx].Tiles, cols)
+		return out
+	}
+}

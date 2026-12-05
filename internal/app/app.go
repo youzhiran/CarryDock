@@ -38,6 +38,7 @@ type homeFilterMode string
 const (
 	homeFilterAll       homeFilterMode = "all"
 	homeFilterManaged   homeFilterMode = "managed"
+	homeFilterExternal  homeFilterMode = "external"
 	homeFilterUnmanaged homeFilterMode = "unmanaged"
 )
 
@@ -145,6 +146,7 @@ type App struct {
 	reorderMode       bool
 	searchQuery       string
 	homeFilter        homeFilterMode
+	homeExternalRoot  string
 	homeFocusSearch   bool
 	homeListState     ui.ListState
 	homeScrollState   ui.ScrollState
@@ -382,6 +384,22 @@ type App struct {
 	setLauncherHideOnBlur   bool
 	setCloseToTray          bool
 	setLauncherGridCols     int
+
+	// 外部文件夹扫描预览弹窗状态
+	extFolderModalOpen bool
+	extFolderRoot      string
+	extFolderLoading   bool
+	extFolderError     string
+	extFolderMode      software.ExternalScanMode
+	extFolderDepth     int
+	extFolderResult    *software.ExternalScanResult
+	extFolderChecked   map[string]bool
+	extFolderExeChoice map[string]string
+	extFolderSearch    string
+	extFolderPlacement launcher.BatchPlacementMode
+	extFolderGroupName string
+	extFolderScroll    ui.ScrollState
+	extFolderScanSeq   uint64
 
 	// 启动器分组、磁贴自定义与隐藏管理弹窗
 	launcherGroupModalOpen       bool
@@ -686,7 +704,8 @@ func (a *App) anyModalOpen() bool {
 		a.changelogModalOpen ||
 		a.launcherGroupModalOpen ||
 		a.launcherTileModalOpen ||
-		a.launcherHiddenModalOpen
+		a.launcherHiddenModalOpen ||
+		a.extFolderModalOpen
 }
 
 // applyTheme 将全局主题模式、强调色与字体栈应用到当前窗口上下文。
@@ -1060,6 +1079,9 @@ func (a *App) clearSoftwareCaches() {
 }
 
 func (a *App) displayNameFor(sw model.Software) string {
+	if strings.TrimSpace(sw.CustomName) != "" {
+		return sw.CustomName
+	}
 	if sw.Status == model.StatusManaged && sw.ExecutablePath != "" {
 		if meta := a.ensureExeMeta(sw.ExecutablePath); meta != nil && meta.desc != "" {
 			return meta.desc

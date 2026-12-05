@@ -237,6 +237,7 @@ func (s *Service) resolveSoftwarePaths(sw *model.Software) {
 	sw.ArchivePath = s.settings.ResolvePath(sw.ArchivePath)
 	sw.BackupPath = s.settings.ResolvePath(sw.BackupPath)
 	sw.IconPath = s.settings.ResolvePath(sw.IconPath)
+	sw.ExternalRoot = s.settings.ResolvePath(sw.ExternalRoot)
 	if len(sw.PathEntries) > 0 {
 		resolved := make([]string, 0, len(sw.PathEntries))
 		for _, p := range sw.PathEntries {
@@ -278,6 +279,7 @@ func (s *Service) formatSoftwarePathsForStorage(sw model.Software) (formatted mo
 	sw.ArchivePath = formatField(sw.ArchivePath)
 	sw.BackupPath = formatField(sw.BackupPath)
 	sw.IconPath = formatField(sw.IconPath)
+	sw.ExternalRoot = formatField(sw.ExternalRoot)
 	if len(sw.PathEntries) > 0 {
 		formattedEntries := make([]string, 0, len(sw.PathEntries))
 		for _, entry := range sw.PathEntries {
@@ -347,6 +349,9 @@ func (s *Service) SetRelativePathsMode(enabled bool) (PathMigrationSummary, erro
 					summary.SoftwareConverted++
 				}
 				if strings.TrimSpace(orig.IconPath) != formatted.IconPath {
+					summary.SoftwareConverted++
+				}
+				if strings.TrimSpace(orig.ExternalRoot) != formatted.ExternalRoot {
 					summary.SoftwareConverted++
 				}
 				for idx, fEntry := range formatted.PathEntries {
@@ -424,8 +429,9 @@ func (s *Service) LoadManagedSoftware() ([]model.Software, error) {
 		sw := &list[i]
 		sw.ArchiveExists = sw.ArchivePath != "" && fileExists(sw.ArchivePath)
 		sw.InstallExists = sw.InstallPath != "" && dirExists(sw.InstallPath)
-		sw.IsBackupArchive = (sw.BackupPath != "" && fileExists(sw.BackupPath)) ||
-			(sw.ArchivePath != "" && s.isBackupFilePath(sw.ArchivePath) && sw.ArchiveExists)
+		sw.ExecutableExists = sw.ExecutablePath != "" && fileExists(sw.ExecutablePath)
+		sw.IsBackupArchive = !sw.IsExternal && ((sw.BackupPath != "" && fileExists(sw.BackupPath)) ||
+			(sw.ArchivePath != "" && s.isBackupFilePath(sw.ArchivePath) && sw.ArchiveExists))
 	}
 	logger.Debug("已加载托管软件列表: 共 %d 项 (%s)", len(list), listPath)
 	return list, nil
@@ -629,6 +635,9 @@ func (s *Service) LinkArchiveToSoftware(softwareID, archivePath string) error {
 	}
 	if idx < 0 {
 		return fmt.Errorf("未找到指定软件 (ID: %s)", softwareID)
+	}
+	if list[idx].IsExternal {
+		return errors.New("外部快捷方式不支持关联归档或备份文件")
 	}
 	if s.isBackupFilePath(archivePath) {
 		for i := range list {
@@ -1499,6 +1508,9 @@ func (s *Service) CompleteSoftwareRehost(existingID, installPath, sourceArchive,
 
 // RenameSoftwareFolder 安全重命名/迁移软件安装文件夹，优先使用原子 os.Rename，并同步更新主程序路径。
 func (s *Service) RenameSoftwareFolder(sw model.Software, newFolderName string) error {
+	if sw.IsExternal {
+		return errors.New("外部快捷方式不支持修改磁盘文件夹，请使用重命名快捷方式功能")
+	}
 	newFolderName = strings.TrimSpace(newFolderName)
 	if newFolderName == "" {
 		return errors.New("文件夹名称不能为空")
@@ -1835,10 +1847,23 @@ func (s *Service) UpdateManagedSoftwareOrder(orderedIDs []string) error {
 
 // DeleteSoftware 删除软件记录，并按选项删除安装目录或归档文件，同时自动清理该软件注册的系统用户 Path。
 func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArchive bool) error {
-	logger.Info("删除软件: 名称=%s (删除安装目录=%v, 删除归档=%v)", sw.Name, deleteInstallDir, deleteArchive)
+	logger.Info("删除软件: 名称=%s (删除安装目录=%v, 删除归档=%v, 外部快捷方式=%v)", sw.Name, deleteInstallDir, deleteArchive, sw.IsExternal)
 	list, err := s.LoadManagedSoftware()
 	if err != nil {
 		return err
+	}
+
+	isExternal := sw.IsExternal
+	for _, item := range list {
+		if item.ID == sw.ID && item.IsExternal {
+			isExternal = true
+			break
+		}
+	}
+	// 外部快捷方式严格只读保护原文件，强制忽略任何删除磁盘目录或归档文件的选项
+	if isExternal {
+		deleteInstallDir = false
+		deleteArchive = false
 	}
 
 	var dirsToClean []string
@@ -1852,12 +1877,12 @@ func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArch
 		appendUniqueClean(d)
 	}
 
-	if deleteInstallDir && sw.InstallPath != "" && dirExists(sw.InstallPath) {
+	if !isExternal && deleteInstallDir && sw.InstallPath != "" && dirExists(sw.InstallPath) {
 		if err := os.RemoveAll(sw.InstallPath); err != nil {
 			return fmt.Errorf("删除安装目录失败: %w", err)
 		}
 	}
-	if deleteArchive && sw.ArchivePath != "" && fileExists(sw.ArchivePath) {
+	if !isExternal && deleteArchive && sw.ArchivePath != "" && fileExists(sw.ArchivePath) {
 		if err := os.Remove(sw.ArchivePath); err != nil {
 			return fmt.Errorf("删除归档文件失败: %w", err)
 		}
@@ -1877,8 +1902,8 @@ func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArch
 		filtered = append(filtered, item)
 	}
 
-	// 若安装目录已删除或已不存在，一并扫描用户 Path 中落在该目录下的失效条目进行兜底清理。
-	if sw.InstallPath != "" && (deleteInstallDir || !dirExists(sw.InstallPath)) {
+	// 若非外部快捷方式且安装目录已删除或已不存在，一并扫描用户 Path 中落在该目录下的失效条目进行兜底清理。
+	if !isExternal && sw.InstallPath != "" && (deleteInstallDir || !dirExists(sw.InstallPath)) {
 		if userEntries, listErr := s.userPath.ListUserPath(); listErr == nil {
 			for _, entry := range userEntries {
 				if winutil.IsPathUnderOrEqual(entry, sw.InstallPath) {
@@ -2448,7 +2473,7 @@ func (s *Service) findMatchingManagedForIncoming(incomingName string, incomingEx
 
 	for i := range managed {
 		sw := managed[i]
-		if sw.Status != model.StatusManaged {
+		if sw.Status != model.StatusManaged || sw.IsExternal {
 			continue
 		}
 		var swMeta winutil.FileMetadata
@@ -2836,6 +2861,9 @@ func (s *Service) syncManagedBackups(list []model.Software, claimEmpty bool) boo
 
 	changed := false
 	for i := range list {
+		if list[i].IsExternal {
+			continue
+		}
 		if list[i].BackupPath != "" && fileExists(list[i].BackupPath) {
 			continue
 		}

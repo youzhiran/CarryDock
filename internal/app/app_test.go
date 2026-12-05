@@ -2210,3 +2210,235 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 		t.Fatalf("expected rendered Markdown in update modal, texts: %q", tt.Texts())
 	}
 }
+
+func TestExternalFolderShortcutsFilterDisplayAndModal(t *testing.T) {
+	a := newTestApp(t)
+	installDir := filepath.Join(t.TempDir(), "Portable")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatalf("mkdir installDir: %v", err)
+	}
+	if err := a.settingsSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatalf("SaveInstallPath: %v", err)
+	}
+	extDir := filepath.Join(t.TempDir(), "ExtSuite")
+	toolDir := filepath.Join(extDir, "CPUZ")
+	if err := os.MkdirAll(toolDir, 0o755); err != nil {
+		t.Fatalf("mkdir toolDir: %v", err)
+	}
+	toolExe := filepath.Join(toolDir, "cpuz_x64.exe")
+	if err := os.WriteFile(toolExe, []byte("stub"), 0o644); err != nil {
+		t.Fatalf("write toolExe: %v", err)
+	}
+
+	a.managed = []model.Software{
+		{
+			ID:             "m1",
+			Name:           "LocalApp",
+			InstallPath:    `C:\Portable\LocalApp`,
+			ExecutablePath: `C:\Portable\LocalApp\app.exe`,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+		{
+			ID:               "ext1",
+			Name:             "OldExt",
+			CustomName:       "CPU-Z 自定义",
+			InstallPath:      filepath.Join(t.TempDir(), "OldTool"),
+			ExecutablePath:   filepath.Join(t.TempDir(), "old.exe"),
+			ExternalRoot:     extDir,
+			IsExternal:       true,
+			Status:           model.StatusManaged,
+			InstallExists:    true,
+			ExecutableExists: true,
+		},
+	}
+
+	if got := a.displayNameFor(a.managed[1]); got != "CPU-Z 自定义" {
+		t.Fatalf("expected CustomName priority, got %q", got)
+	}
+
+	// 验证外部筛选标签、外部徽章与切换筛选
+	tt := ui.NewTester(a.View, 1020, 720)
+	if !tt.HasText("外部快捷方式") || !tt.HasText("外部") || !tt.HasText("CPU-Z 自定义") {
+		t.Fatalf("expected external filter chip and badge, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "外部快捷方式")
+	clickLabel(t, tt, "全部外部文件夹 (1)")
+	if a.homeFilter != homeFilterExternal {
+		t.Fatalf("expected homeFilterExternal, got %v", a.homeFilter)
+	}
+	managed, _ := a.visibleHomeItems()
+	if len(managed) != 1 || managed[0].ID != "ext1" {
+		t.Fatalf("expected only ext1 under external filter, got %+v", managed)
+	}
+
+	// 验证只读删除弹窗不提供磁盘删除勾选框
+	a.openDeleteSoftwareModal(a.managed[1])
+	tt.Frame()
+	if !tt.HasText("移除外部快捷方式 \"CPU-Z 自定义\"") || tt.HasText("同时删除软件安装目录") {
+		t.Fatalf("expected read-only remove dialog without delete dir checkbox, texts: %q", tt.Texts())
+	}
+	a.deleteModalOpen = false
+	tt.Frame()
+
+	// 验证拖放文件夹触发外部文件夹扫描预览弹窗并导入到新建启动器分组
+	a.handleDroppedPaths([]string{extDir})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if a.extFolderModalOpen && !a.extFolderLoading && a.extFolderResult != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if !a.extFolderModalOpen || a.extFolderResult == nil || len(a.extFolderResult.Candidates) != 1 {
+		t.Fatalf("expected external folder modal with 1 candidate, open=%v res=%+v err=%q",
+			a.extFolderModalOpen, a.extFolderResult, a.extFolderError)
+	}
+	if !tt.HasText("添加外部文件夹快捷方式") || !tt.HasText("CPUZ") || !tt.HasText("导入所选 (1)") {
+		t.Fatalf("expected external folder modal texts, got: %q", tt.Texts())
+	}
+
+	clickLabel(t, tt, "导入所选 (1)")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.busyOpen && len(a.managed) == 1 && a.managed[0].Name == "CPUZ" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if len(a.managed) != 1 || !a.managed[0].IsExternal || a.managed[0].Name != "CPUZ" {
+		t.Fatalf("expected imported CPUZ in managed list, got %+v", a.managed)
+	}
+	hasExtGroup := false
+	for _, g := range a.launcherLayout.Groups {
+		if g.Title == "ExtSuite" && len(g.Tiles) == 1 && g.Tiles[0].SoftwareID == a.managed[0].ID {
+			hasExtGroup = true
+			break
+		}
+	}
+	if !hasExtGroup {
+		t.Fatalf("expected ExtSuite launcher group with imported tile, groups=%+v", a.launcherLayout.Groups)
+	}
+}
+
+func TestHomeFilterByExternalFolder(t *testing.T) {
+	a := newTestApp(t)
+	a.managed = []model.Software{
+		{
+			ID:             "m1",
+			Name:           "LocalApp",
+			InstallPath:    `C:\Portable\LocalApp`,
+			ExecutablePath: `C:\Portable\LocalApp\app.exe`,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+		{
+			ID:             "e1",
+			Name:           "CPUZ",
+			InstallPath:    `C:\图吧工具箱\图吧工具箱202608\tools\CPUZ`,
+			ExecutablePath: `C:\图吧工具箱\图吧工具箱202608\tools\CPUZ\cpuz_x64.exe`,
+			ExternalRoot:   `C:\图吧工具箱\图吧工具箱202608`,
+			IsExternal:     true,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+		{
+			ID:             "e2",
+			Name:           "Dism++",
+			InstallPath:    `C:\图吧工具箱\图吧工具箱202608\tools\Dism++`,
+			ExecutablePath: `C:\图吧工具箱\图吧工具箱202608\tools\Dism++\Dism++x64.exe`,
+			ExternalRoot:   `C:\图吧工具箱\图吧工具箱202608`,
+			IsExternal:     true,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+		{
+			ID:             "e3",
+			Name:           "AlphaTool",
+			InstallPath:    `D:\DriveA\Tools\Alpha`,
+			ExecutablePath: `D:\DriveA\Tools\Alpha\alpha.exe`,
+			ExternalRoot:   `D:\DriveA\Tools`,
+			IsExternal:     true,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+		{
+			ID:             "e4",
+			Name:           "BetaTool",
+			InstallPath:    `E:\DriveB\Tools\Beta`,
+			ExecutablePath: `E:\DriveB\Tools\Beta\beta.exe`,
+			ExternalRoot:   `E:\DriveB\Tools`,
+			IsExternal:     true,
+			Status:         model.StatusManaged,
+			InstallExists:  true,
+		},
+	}
+
+	tt := ui.NewTester(a.View, 1020, 720)
+
+	// 1. 验证合并后的单一「外部快捷方式」下拉筛选芯片与同名外部文件夹消歧标签
+	if tt.HasText("按外部文件夹") || !tt.HasText("外部快捷方式") {
+		t.Fatalf("expected merged '外部快捷方式' chip without separate '按外部文件夹' button, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "外部快捷方式")
+	if !tt.HasText("全部外部文件夹 (4)") || !tt.HasText("图吧工具箱202608 (2)") ||
+		!tt.HasText("Tools (DriveA) (1)") || !tt.HasText("Tools (DriveB) (1)") {
+		t.Fatalf("expected external folder options in dropdown menu, texts: %q", tt.Texts())
+	}
+
+	// 2. 选择特定外部文件夹（图吧工具箱202608）
+	clickLabel(t, tt, "图吧工具箱202608 (2)")
+	if a.homeFilter != homeFilterExternal || a.homeExternalRoot != normalizePathKey(`C:\图吧工具箱\图吧工具箱202608`) {
+		t.Fatalf("unexpected filter state: filter=%v root=%q", a.homeFilter, a.homeExternalRoot)
+	}
+	managed, _ := a.visibleHomeItems()
+	if len(managed) != 2 || managed[0].ID != "e1" || managed[1].ID != "e2" {
+		t.Fatalf("expected [e1 e2], got %+v", managed)
+	}
+	if !tt.HasText("CPUZ") || !tt.HasText("Dism++") || tt.HasText("AlphaTool") || tt.HasText("LocalApp") {
+		t.Fatalf("expected only 图吧工具箱202608 items rendered, texts: %q", tt.Texts())
+	}
+
+	// 3. 叠加搜索关键词过滤
+	a.searchQuery = "cpuz"
+	tt.Frame()
+	managed, _ = a.visibleHomeItems()
+	if len(managed) != 1 || managed[0].ID != "e1" {
+		t.Fatalf("expected only e1 when combining folder filter and search, got %+v", managed)
+	}
+	a.searchQuery = ""
+	tt.Frame()
+
+	// 4. 在下拉菜单切换回「全部外部文件夹 (4)」
+	clickLabel(t, tt, "图吧工具箱202608")
+	clickLabel(t, tt, "全部外部文件夹 (4)")
+	if a.homeFilter != homeFilterExternal || a.homeExternalRoot != "" {
+		t.Fatalf("expected cleared homeExternalRoot, got filter=%v root=%q", a.homeFilter, a.homeExternalRoot)
+	}
+	managed, _ = a.visibleHomeItems()
+	if len(managed) != 4 {
+		t.Fatalf("expected all 4 external items, got %d", len(managed))
+	}
+
+	// 5. 选中某外部文件夹后切到「已托管」应清空 homeExternalRoot
+	clickLabel(t, tt, "外部快捷方式")
+	clickLabel(t, tt, "Tools (DriveA) (1)")
+	if a.homeExternalRoot == "" {
+		t.Fatalf("expected homeExternalRoot set for Tools (DriveA)")
+	}
+	clickLabel(t, tt, "已托管")
+	if a.homeFilter != homeFilterManaged || a.homeExternalRoot != "" {
+		t.Fatalf("expected homeFilterManaged and empty homeExternalRoot, got filter=%v root=%q", a.homeFilter, a.homeExternalRoot)
+	}
+
+	// 6. 选中文件夹的外部软件全部被移除时自动清空失效的 homeExternalRoot
+	a.homeFilter = homeFilterExternal
+	a.homeExternalRoot = normalizePathKey(`D:\DriveA\Tools`)
+	a.managed = a.managed[:3] // 移除 e3 和 e4
+	tt.Frame()
+	if a.homeExternalRoot != "" {
+		t.Fatalf("expected stale homeExternalRoot cleared automatically, got %q", a.homeExternalRoot)
+	}
+}

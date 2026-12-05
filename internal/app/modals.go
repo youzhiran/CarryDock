@@ -38,6 +38,7 @@ func (a *App) modalsView(c *ui.Context) {
 	a.reinstallConfirmModalView(c)
 	a.changelogModalView(c)
 	a.devIconTestModalView(c)
+	a.externalFolderModalView(c)
 	a.launcherModalsView(c, false)
 }
 
@@ -384,6 +385,18 @@ func (a *App) deleteModalView(c *ui.Context) {
 				ui.Text(c, title).FontSize(16).Bold()
 				ui.Text(c, hint).FontSize(13)
 				ui.Text(c, target.Name).FontSize(12).TextColor(t.TextMuted).Selectable()
+			} else if target.IsExternal {
+				ui.Text(c, i18n.Fmt(tr.DeleteExternalTitleFmt, a.displayNameFor(target))).FontSize(16).Bold()
+				ui.Text(c, tr.DeleteExternalHint).FontSize(13)
+				if len(target.PathEntries) > 0 {
+					p := paletteOf(t)
+					ui.Row(c).Padding(8, 10).Radius(8).Background(p.accentTint).
+						Border(1, t.Accent.Alpha(0.32)).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconPathEnv).FontSize(14).TextColor(t.Accent).Shrink(0)
+						ui.Text(c, i18n.Fmt(tr.DeletePathCleanupHintFmt, len(target.PathEntries))).
+							FontSize(12).TextColor(t.Text).Grow(1)
+					})
+				}
 			} else {
 				ui.Text(c, i18n.Fmt(tr.DeleteSoftwareFmt, target.Name)).FontSize(16).Bold()
 				if target.Status != model.StatusManaged {
@@ -414,11 +427,15 @@ func (a *App) deleteModalView(c *ui.Context) {
 				if ui.Button(c.Key("del-cancel"), tr.Cancel).Clicked() {
 					a.deleteModalOpen = false
 				}
-				delBtn := ui.PrimaryButton(c.Key("del-confirm"), tr.Delete).Background(t.Danger)
+				confirmLabel := tr.Delete
+				if !a.deleteIsArchiveMgr && target.IsExternal {
+					confirmLabel = tr.RemoveShortcut
+				}
+				delBtn := ui.PrimaryButton(c.Key("del-confirm"), confirmLabel).Background(t.Danger)
 				if delBtn.Clicked() {
 					isMgr := a.deleteIsArchiveMgr
-					delDir := a.deleteInstallDir
-					delArch := a.deleteArchive
+					delDir := a.deleteInstallDir && !target.IsExternal
+					delArch := a.deleteArchive && !target.IsExternal
 					a.deleteModalOpen = false
 					a.busyOpen = true
 					a.busyMsg = tr.HomeDeleting
@@ -465,30 +482,59 @@ func (a *App) renameFolderModalView(c *ui.Context) {
 		}
 		a.renameModalOpen = false
 		a.busyOpen = true
-		a.busyMsg = tr.TileMigrating
+		if target.IsExternal {
+			a.busyMsg = tr.HomeProcessingFiles
+		} else {
+			a.busyMsg = tr.TileMigrating
+		}
 
 		a.runAsync(func() {
-			err := a.softwareSvc.RenameSoftwareFolder(target, newName)
+			var err error
+			if target.IsExternal {
+				err = a.softwareSvc.RenameExternalSoftware(target.ID, newName)
+			} else {
+				err = a.softwareSvc.RenameSoftwareFolder(target, newName)
+			}
 			a.update(func() {
 				a.busyOpen = false
 				if err != nil {
-					a.showInfo(a.tr().Error, i18n.Fmt(a.tr().TileMigrateFailedFmt, err.Error()))
+					if target.IsExternal {
+						a.showInfo(a.tr().Error, i18n.Fmt(a.tr().RenameExternalFailedFmt, err.Error()))
+					} else {
+						a.showInfo(a.tr().Error, i18n.Fmt(a.tr().TileMigrateFailedFmt, err.Error()))
+					}
 					return
 				}
-				a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
+				if target.IsExternal {
+					a.toast(a.tr().Success, a.tr().RenameExternalSuccess)
+				} else {
+					a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
+				}
 				a.reloadHome()
 			})
 		})
 	}
 
+	title := tr.TileChangeFolderTitle
+	label := tr.TileNewFolderName
+	placeholder := tr.TileNewFolderPlaceholder
+	if target.IsExternal {
+		title = tr.RenameExternalTitle
+		label = tr.RenameExternalLabel
+		placeholder = tr.RenameExternalPlaceholder
+	}
+
 	ui.Modal(c.Key("modal-rename"), &a.renameModalOpen, func() {
 		ui.Column(c).Width(440).Gap(10).Children(func() {
-			ui.Text(c, tr.TileChangeFolderTitle).FontSize(16).Bold()
+			ui.Text(c, title).FontSize(16).Bold()
+			if target.IsExternal {
+				ui.Text(c, tr.RenameExternalHint).FontSize(12).TextColor(t.TextMuted)
+			}
 			ui.Text(c, tr.TileCurrentPath).FontSize(12).TextColor(t.TextMuted)
 			ui.Text(c, target.InstallPath).FontSize(12).Selectable()
-			ui.Text(c, tr.TileNewFolderName).FontSize(13).Bold()
+			ui.Text(c, label).FontSize(13).Bold()
 			if ui.TextInput(c.Key("rename-input"), &a.renameInput).
-				Placeholder(tr.TileNewFolderPlaceholder).AutoFocus().Submitted() {
+				Placeholder(placeholder).AutoFocus().Submitted() {
 				submit()
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
@@ -1193,6 +1239,33 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 
 	applyFolderRename := func() {
 		newName := strings.TrimSpace(a.swSetRenameInput)
+		if target.IsExternal {
+			if newName == "" || newName == a.displayNameFor(target) || a.swSetRenameBusy {
+				return
+			}
+			a.swSetRenameError = ""
+			a.swSetRenameBusy = true
+			a.runAsync(func() {
+				err := a.softwareSvc.RenameExternalSoftware(target.ID, newName)
+				if err != nil {
+					a.update(func() {
+						a.swSetRenameBusy = false
+						a.swSetRenameError = err.Error()
+					})
+					return
+				}
+				a.update(func() {
+					a.swSetRenameBusy = false
+					a.swSetTarget.Name = newName
+					a.swSetTarget.CustomName = newName
+					a.swSetRenameInput = newName
+					a.clearSoftwareCaches()
+					a.toast(a.tr().Success, a.tr().RenameExternalSuccess)
+					a.reloadHome()
+				})
+			})
+			return
+		}
 		if newName == "" || !target.InstallExists || newName == filepath.Base(target.InstallPath) || a.swSetRenameBusy {
 			return
 		}
@@ -1368,18 +1441,22 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 									if ver := formatVersionBadge(a.versionFor(target)); ver != "" {
 										versionPillBadge(c, ver, i18n.Fmt(tr.HomeVersionTooltipFmt, a.versionFor(target)))
 									}
-									if target.ArchiveExists {
-										pillBadge(c, tr.TileArchiveExists, p.successTint, t.Success)
+									if target.IsExternal {
+										pillBadge(c, tr.SwSetExternalBadge, p.accentTint, t.Accent)
 									} else {
-										pillBadge(c, tr.TileArchiveNotExists, p.dangerTint, t.Danger)
-									}
-									if target.IsBackupArchive {
-										pillBadge(c, tr.TileBackupDetected, p.accentTint, t.Accent)
+										if target.ArchiveExists {
+											pillBadge(c, tr.TileArchiveExists, p.successTint, t.Success)
+										} else {
+											pillBadge(c, tr.TileArchiveNotExists, p.dangerTint, t.Danger)
+										}
+										if target.IsBackupArchive {
+											pillBadge(c, tr.TileBackupDetected, p.accentTint, t.Accent)
+										}
 									}
 								})
 
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-									if !target.InstallExists && (target.ArchiveExists || target.IsBackupArchive) {
+									if !target.IsExternal && !target.InstallExists && (target.ArchiveExists || target.IsBackupArchive) {
 										if modalIconButton(c, "sw-gen-rehost", iconRefresh, tr.HomeRehost, true).Clicked() {
 											a.swSettingsModalOpen = false
 											a.startRehostSoftware(target)
@@ -1390,10 +1467,12 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 											a.launchSoftware(target, "")
 										}
 									}
-									if modalIconButton(c, "sw-gen-backup", iconRestore, tr.TileCreateBackup, false).
-										Disabled(!target.InstallExists).Clicked() {
-										a.swSettingsModalOpen = false
-										a.runCreateBackupForSoftware(target)
+									if !target.IsExternal {
+										if modalIconButton(c, "sw-gen-backup", iconRestore, tr.TileCreateBackup, false).
+											Disabled(!target.InstallExists).Clicked() {
+											a.swSettingsModalOpen = false
+											a.runCreateBackupForSoftware(target)
+										}
 									}
 									if modalIconButton(c, "sw-gen-startmenu", iconPin, tr.TileAddToStartMenu, false).
 										Disabled(!target.InstallExists || target.ExecutablePath == "").Clicked() {
@@ -1413,7 +1492,14 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 										}
 									})
 								}
-								if target.ArchivePath != "" {
+								if target.IsExternal && target.ExternalRoot != "" && !winutil.SamePath(target.ExternalRoot, target.InstallPath) {
+									ui.Column(c).FillWidth().Gap(2).Children(func() {
+										ui.Text(c, tr.SwSetExternalRootLabel).FontSize(11).TextColor(t.TextMuted)
+										ui.Text(c, target.ExternalRoot).Font(monoFont).FontSize(11).
+											SingleLine().TruncateMiddle().Selectable()
+									})
+								}
+								if !target.IsExternal && target.ArchivePath != "" {
 									ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 											ui.Text(c, tr.SwSetArchivePathLabel).FontSize(11).TextColor(t.TextMuted)
@@ -1457,27 +1543,36 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 								}
 							})
 
-							// 3. 修改软件文件夹卡片
+							// 3. 修改软件文件夹 / 重命名快捷方式卡片
 							ui.Column(c).Padding(12).Radius(10).Background(p.subtleBg).
 								Border(1, p.cardBorder).Gap(8).FillWidth().Children(func() {
+								renameCardTitle := tr.TileChangeFolderTitle
+								renamePlaceholder := tr.TileNewFolderPlaceholder
+								renameTrimmed := strings.TrimSpace(a.swSetRenameInput)
+								renameInputDisabled := !target.InstallExists || a.swSetRenameBusy
+								renameBtnDisabled := renameInputDisabled || renameTrimmed == "" || renameTrimmed == filepath.Base(target.InstallPath)
+								if target.IsExternal {
+									renameCardTitle = tr.RenameExternalTitle
+									renamePlaceholder = tr.RenameExternalPlaceholder
+									renameInputDisabled = a.swSetRenameBusy
+									renameBtnDisabled = a.swSetRenameBusy || renameTrimmed == "" || renameTrimmed == a.displayNameFor(target)
+								}
 								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 									ui.Icon(c, iconEdit).FontSize(15).TextColor(t.Accent)
-									ui.Text(c, tr.TileChangeFolderTitle).FontSize(13).Bold()
+									ui.Text(c, renameCardTitle).FontSize(13).Bold()
 								})
-								renameTrimmed := strings.TrimSpace(a.swSetRenameInput)
-								renameDisabled := !target.InstallExists || a.swSetRenameBusy || renameTrimmed == "" || renameTrimmed == filepath.Base(target.InstallPath)
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 									in := ui.TextInput(c.Key("sw-rename-input"), &a.swSetRenameInput).
-										Placeholder(tr.TileNewFolderPlaceholder).
-										Disabled(!target.InstallExists || a.swSetRenameBusy).Grow(1)
+										Placeholder(renamePlaceholder).
+										Disabled(renameInputDisabled).Grow(1)
 									if in.Changed() {
 										a.swSetRenameError = ""
 									}
-									if in.Submitted() && !renameDisabled {
+									if in.Submitted() && !renameBtnDisabled {
 										applyFolderRename()
 									}
 									if ui.Button(c.Key("sw-rename-apply"), tr.SwSetRenameApplyBtn).
-										Disabled(renameDisabled).Clicked() {
+										Disabled(renameBtnDisabled).Clicked() {
 										applyFolderRename()
 									}
 								})
@@ -1489,11 +1584,17 @@ func (a *App) softwareSettingsModalView(c *ui.Context) {
 							// 4. 移除或删除危险操作区
 							ui.Row(c).Padding(12).Radius(10).Background(p.dangerTint).
 								Border(1, t.Danger.Alpha(0.28)).Gap(10).AlignItems(ui.Center).FillWidth().Children(func() {
+								dangerDesc := tr.SwSetDangerDesc
+								dangerBtnLabel := tr.Delete
+								if target.IsExternal {
+									dangerDesc = tr.SwSetDangerExternalDesc
+									dangerBtnLabel = tr.RemoveShortcut
+								}
 								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 									ui.Text(c, tr.SwSetDangerSection).FontSize(13).Bold().TextColor(t.Danger)
-									ui.Text(c, tr.SwSetDangerDesc).FontSize(11).TextColor(t.TextMuted).FillWidth()
+									ui.Text(c, dangerDesc).FontSize(11).TextColor(t.TextMuted).FillWidth()
 								})
-								if ui.Button(c.Key("sw-set-delete"), tr.Delete).TextColor(t.Danger).Clicked() {
+								if ui.Button(c.Key("sw-set-delete"), dangerBtnLabel).TextColor(t.Danger).Clicked() {
 									a.swSettingsModalOpen = false
 									a.openDeleteSoftwareModal(target)
 								}

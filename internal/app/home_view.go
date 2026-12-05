@@ -68,6 +68,7 @@ func (a *App) filteredSoftware(items []model.Software) []model.Software {
 		if strings.Contains(name, q) ||
 			strings.Contains(strings.ToLower(s.Name), q) ||
 			strings.Contains(strings.ToLower(s.InstallPath), q) ||
+			strings.Contains(strings.ToLower(s.ExternalRoot), q) ||
 			strings.Contains(strings.ToLower(filepath.Base(s.ExecutablePath)), q) ||
 			(ver != "" && (strings.Contains(ver, q) || strings.Contains(verBadge, q))) {
 			out = append(out, s)
@@ -147,6 +148,9 @@ func (a *App) homeView(c *ui.Context) {
 						ui.Row(c).Gap(8).Padding(6, 0, 0, 0).Children(func() {
 							if ui.PrimaryButton(c, tr.Add).Clicked() {
 								a.startAddSoftwarePicker()
+							}
+							if ui.Button(c, tr.HomeAddExternalFolderBtn).Clicked() {
+								a.startAddExternalFolderPicker()
 							}
 							if ui.Button(c, tr.HomeScanCurrentDir).Clicked() {
 								a.openScanConfirmModal()
@@ -327,6 +331,7 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 					if iconButton(c, "btn-reorder", iconSort, tr.HomeReorder, false, false, nil).Clicked() {
 						a.searchQuery = ""
 						a.homeFilter = homeFilterAll
+						a.homeExternalRoot = ""
 						a.reorderMode = true
 					}
 				},
@@ -334,6 +339,7 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 					if m.Item(tr.HomeReorder).Icon(menuIconSort).Chosen() {
 						a.searchQuery = ""
 						a.homeFilter = homeFilterAll
+						a.homeExternalRoot = ""
 						a.reorderMode = true
 					}
 				},
@@ -431,20 +437,127 @@ func (a *App) homeHeaderBar(c *ui.Context) {
 			})
 		}
 
-		// 添加软件主按钮
-		if ui.PrimaryButton(c.Key("btn-add-sw"), "").Children(func() {
+		// 添加软件主按钮（含添加外部文件夹快捷方式入口）
+		addBtn := ui.PrimaryButton(c.Key("btn-add-sw"), "").Children(func() {
 			ui.Icon(c, iconPlus).FontSize(14)
 			ui.Text(c, tr.Add).SingleLine()
-		}).Clicked() {
-			a.startAddSoftwarePicker()
-		}
+		})
+		addBtn.PopoverMenuButton(func(m *ui.Menu) {
+			if m.Item(tr.HomeAddSoftwareItem).Icon(menuIconPlus).Chosen() {
+				a.startAddSoftwarePicker()
+			}
+			if m.Item(tr.HomeAddExternalFolderItem).Icon(menuIconExternalLink).Chosen() {
+				a.startAddExternalFolderPicker()
+			}
+		}, ui.PopoverMenuButtonOptions{
+			At:   ui.AnchorBottomEnd,
+			Self: ui.AnchorTopEnd,
+		})
 	})
 }
 
+type externalFolderOption struct {
+	key   string
+	path  string
+	label string
+	count int
+}
+
+func softwareExternalRoot(sw model.Software) string {
+	if root := strings.TrimSpace(sw.ExternalRoot); root != "" {
+		return root
+	}
+	return strings.TrimSpace(sw.InstallPath)
+}
+
+func collectExternalFolderOptions(managed []model.Software) []externalFolderOption {
+	idxByKey := make(map[string]int)
+	var opts []externalFolderOption
+	for _, sw := range managed {
+		if !sw.IsExternal {
+			continue
+		}
+		rawRoot := softwareExternalRoot(sw)
+		if rawRoot == "" {
+			continue
+		}
+		clean := filepath.Clean(rawRoot)
+		key := normalizePathKey(clean)
+		if idx, exists := idxByKey[key]; exists {
+			opts[idx].count++
+			continue
+		}
+		base := filepath.Base(clean)
+		if base == "" || base == "." || base == string(filepath.Separator) {
+			base = clean
+		}
+		idxByKey[key] = len(opts)
+		opts = append(opts, externalFolderOption{
+			key:   key,
+			path:  clean,
+			label: base,
+			count: 1,
+		})
+	}
+	if len(opts) == 0 {
+		return nil
+	}
+
+	// 若多个不同路径的外部文件夹同名，追加父目录名进行消歧
+	baseCount := make(map[string]int, len(opts))
+	for _, opt := range opts {
+		baseCount[strings.ToLower(opt.label)]++
+	}
+	for i := range opts {
+		if baseCount[strings.ToLower(opts[i].label)] > 1 {
+			parent := filepath.Base(filepath.Dir(opts[i].path))
+			if parent != "" && parent != "." && parent != string(filepath.Separator) {
+				opts[i].label = fmt.Sprintf("%s (%s)", opts[i].label, parent)
+			} else {
+				opts[i].label = opts[i].path
+			}
+		}
+	}
+
+	sort.Slice(opts, func(i, j int) bool {
+		li := strings.ToLower(opts[i].label)
+		lj := strings.ToLower(opts[j].label)
+		if li != lj {
+			return li < lj
+		}
+		return opts[i].key < opts[j].key
+	})
+	return opts
+}
+
 func (a *App) homeFilterBar(c *ui.Context) {
+	t := c.Theme()
+	p := paletteOf(t)
 	tr := a.tr()
-	if a.homeFilter == "" {
+	normalCount, externalCount := 0, 0
+	for _, sw := range a.managed {
+		if sw.IsExternal {
+			externalCount++
+		} else {
+			normalCount++
+		}
+	}
+	extFolders := collectExternalFolderOptions(a.managed)
+	var activeFolder *externalFolderOption
+	if a.homeExternalRoot != "" {
+		for i := range extFolders {
+			if extFolders[i].key == a.homeExternalRoot {
+				activeFolder = &extFolders[i]
+				break
+			}
+		}
+		if activeFolder == nil {
+			a.homeExternalRoot = ""
+		}
+	}
+	if a.homeFilter == "" || (a.homeFilter == homeFilterExternal && externalCount == 0) {
 		a.homeFilter = homeFilterAll
+		a.homeExternalRoot = ""
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		sf := ui.SearchField(c.Key("home-search"), &a.searchQuery).
@@ -456,16 +569,90 @@ func (a *App) homeFilterBar(c *ui.Context) {
 
 		ui.Spacer(c)
 
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 			if filterChip(c, "home-filter-all", tr.FilterAll, len(a.managed)+len(a.unmanaged), a.homeFilter == homeFilterAll).Clicked() {
 				a.homeFilter = homeFilterAll
+				a.homeExternalRoot = ""
 			}
-			if filterChip(c, "home-filter-managed", tr.FilterManaged, len(a.managed), a.homeFilter == homeFilterManaged).Clicked() {
+			if filterChip(c, "home-filter-managed", tr.FilterManaged, normalCount, a.homeFilter == homeFilterManaged).Clicked() {
 				a.homeFilter = homeFilterManaged
+				a.homeExternalRoot = ""
+			}
+			if externalCount > 0 {
+				isExternalActive := a.homeFilter == homeFilterExternal
+				chipLabel := tr.FilterExternal
+				chipCount := externalCount
+				chipTip := tr.FilterExternalFolderAllTip
+				if isExternalActive && activeFolder != nil {
+					chipLabel = activeFolder.label
+					chipCount = activeFolder.count
+					chipTip = i18n.Fmt(tr.FilterExternalFolderTipFmt, activeFolder.path)
+				}
+				btn := ui.ButtonBase(c.Key("home-filter-external")).Height(28).Padding(0, 10).Radius(999).
+					Center().Gap(5).Cursor(ui.CursorPointer).Label(chipLabel).Tooltip(chipTip)
+				switch {
+				case isExternalActive:
+					btn.Background(p.accentTint).Border(1, t.Accent.Alpha(0.42))
+				case btn.Hovered():
+					btn.Background(t.SurfaceHover).Border(1, p.cardBorder)
+				default:
+					btn.Background(p.card).Border(1, p.cardBorder)
+				}
+				btn.Children(func() {
+					fg := t.TextMuted
+					if isExternalActive {
+						fg = t.Accent
+					} else if btn.Hovered() {
+						fg = t.Text
+					}
+					if isExternalActive && activeFolder != nil {
+						ui.Icon(c, iconFolder).FontSize(13).TextColor(fg)
+					}
+					txt := ui.Text(c, chipLabel).FontSize(12).TextColor(fg).SingleLine()
+					if isExternalActive {
+						txt.Bold()
+					}
+					badgeBg := p.subtleBg
+					badgeFg := t.TextMuted
+					if isExternalActive {
+						badgeBg = t.Accent.Alpha(0.18)
+						badgeFg = t.Accent
+					}
+					ui.Row(c).Padding(0, 6).Radius(999).Background(badgeBg).Center().Children(func() {
+						ui.Text(c, fmt.Sprintf("%d", chipCount)).FontSize(11).TextColor(badgeFg).SingleLine()
+					})
+					ui.Icon(c, iconDown).FontSize(12).TextColor(fg)
+				})
+				foldersCopy := slices.Clone(extFolders)
+				extCountCopy := externalCount
+				btn.PopoverMenuButton(func(m *ui.Menu) {
+					allLabel := fmt.Sprintf("%s (%d)", tr.FilterAllExternalFolders, extCountCopy)
+					if m.Item(allLabel).Icon(menuIconFolder).
+						Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == "").Chosen() {
+						a.homeFilter = homeFilterExternal
+						a.homeExternalRoot = ""
+					}
+					if len(foldersCopy) > 0 {
+						m.Separator()
+						for _, opt := range foldersCopy {
+							optCopy := opt
+							itemLabel := fmt.Sprintf("%s (%d)", optCopy.label, optCopy.count)
+							if m.Item(itemLabel).Subtitle(optCopy.path).
+								Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == optCopy.key).Chosen() {
+								a.homeFilter = homeFilterExternal
+								a.homeExternalRoot = optCopy.key
+							}
+						}
+					}
+				}, ui.PopoverMenuButtonOptions{
+					At:   ui.AnchorBottomEnd,
+					Self: ui.AnchorTopEnd,
+				})
 			}
 			if len(a.unmanaged) > 0 {
 				if filterChip(c, "home-filter-unmanaged", tr.FilterUnmanaged, len(a.unmanaged), a.homeFilter == homeFilterUnmanaged).Clicked() {
 					a.homeFilter = homeFilterUnmanaged
+					a.homeExternalRoot = ""
 				}
 			}
 		})
@@ -473,10 +660,31 @@ func (a *App) homeFilterBar(c *ui.Context) {
 }
 
 func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
-	if a.homeFilter != homeFilterUnmanaged {
+	switch a.homeFilter {
+	case homeFilterManaged:
+		var normal []model.Software
+		for _, s := range a.managed {
+			if !s.IsExternal {
+				normal = append(normal, s)
+			}
+		}
+		managed = a.filteredSoftware(normal)
+	case homeFilterExternal:
+		var ext []model.Software
+		for _, s := range a.managed {
+			if !s.IsExternal {
+				continue
+			}
+			if a.homeExternalRoot != "" && normalizePathKey(softwareExternalRoot(s)) != a.homeExternalRoot {
+				continue
+			}
+			ext = append(ext, s)
+		}
+		managed = a.filteredSoftware(ext)
+	case homeFilterUnmanaged:
+		unmanaged = a.filteredSoftware(a.unmanaged)
+	default:
 		managed = a.filteredSoftware(a.managed)
-	}
-	if a.homeFilter != homeFilterManaged {
 		unmanaged = a.filteredSoftware(a.unmanaged)
 	}
 	return managed, unmanaged
@@ -490,6 +698,7 @@ func (a *App) homeListContentView(c *ui.Context) {
 		if emptySearchView(c, tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter) {
 			a.searchQuery = ""
 			a.homeFilter = homeFilterAll
+			a.homeExternalRoot = ""
 		}
 		return
 	}
@@ -558,6 +767,7 @@ func (a *App) homeGridContentView(c *ui.Context) {
 		if emptySearchView(c, tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter) {
 			a.searchQuery = ""
 			a.homeFilter = homeFilterAll
+			a.homeExternalRoot = ""
 		}
 		return
 	}
@@ -601,7 +811,12 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 
 	switch sw.Status {
 	case model.StatusManaged:
-		if !sw.InstallExists {
+		if isExternalPathMissing(sw) {
+			subtitle = tr.HomeExternalPathMissing
+			statusBadge = tr.HomeExternalPathMissing
+			titleColor = t.Warning
+			iconBoxBg = p.warningTint
+		} else if !sw.InstallExists {
 			subtitle = tr.HomeSoftwareDirDeleted
 			statusBadge = tr.HomeSoftwareDirDeleted
 			titleColor = t.Warning
@@ -651,25 +866,29 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 						pillBadge(c, statusBadge, p.warningTint, t.Warning)
 					}
 					if sw.Status == model.StatusManaged {
-						ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-							// 归档状态徽章（绿/红）
-							archColor := t.Danger
-							archTip := tr.TileArchiveNotExists
-							if sw.ArchiveExists {
-								archColor = t.Success
-								archTip = tr.TileArchiveExists
-							}
-							statusPill(c, iconArchive, archColor, archTip)
+						if sw.IsExternal {
+							pillBadgeWithTip(c, tr.HomeExternalBadge, p.accentTint, t.Accent, externalTooltip(sw, tr))
+						} else {
+							ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
+								// 归档状态徽章（绿/红）
+								archColor := t.Danger
+								archTip := tr.TileArchiveNotExists
+								if sw.ArchiveExists {
+									archColor = t.Success
+									archTip = tr.TileArchiveExists
+								}
+								statusPill(c, iconArchive, archColor, archTip)
 
-							// 备份状态徽章（蓝/灰）
-							bakColor := t.TextMuted
-							bakTip := tr.TileBackupNotDetected
-							if sw.IsBackupArchive {
-								bakColor = t.Accent
-								bakTip = tr.TileBackupDetected
-							}
-							statusPill(c, iconRestore, bakColor, bakTip)
-						})
+								// 备份状态徽章（蓝/灰）
+								bakColor := t.TextMuted
+								bakTip := tr.TileBackupNotDetected
+								if sw.IsBackupArchive {
+									bakColor = t.Accent
+									bakTip = tr.TileBackupDetected
+								}
+								statusPill(c, iconRestore, bakColor, bakTip)
+							})
+						}
 					}
 					if len(sw.PathEntries) > 0 {
 						pillBadgeWithTip(c, tr.TilePathBadge, p.successTint, t.Success,
@@ -785,7 +1004,11 @@ func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
 	titleColor := t.Text
 	iconMedBg := p.subtleBg
 	var badgeText string
-	if sw.Status == model.StatusManaged && !sw.InstallExists {
+	if sw.Status == model.StatusManaged && isExternalPathMissing(sw) {
+		titleColor = t.Warning
+		iconMedBg = p.warningTint
+		badgeText = tr.HomeExternalPathMissing
+	} else if sw.Status == model.StatusManaged && !sw.InstallExists {
 		titleColor = t.Warning
 		iconMedBg = p.warningTint
 		badgeText = tr.HomeSoftwareDirDeleted
@@ -821,21 +1044,25 @@ func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
 			pillBadge(c, badgeText, p.warningTint, t.Warning)
 		} else if sw.Status == model.StatusManaged {
 			ui.Row(c).Gap(6).Center().Children(func() {
-				archColor := t.Danger
-				archTip := tr.TileArchiveNotExists
-				if sw.ArchiveExists {
-					archColor = t.Success
-					archTip = tr.TileArchiveExists
-				}
-				statusMiniPill(c, iconArchive, archColor, archTip)
+				if sw.IsExternal {
+					statusMiniPill(c, iconExternalLink, t.Accent, externalTooltip(sw, tr))
+				} else {
+					archColor := t.Danger
+					archTip := tr.TileArchiveNotExists
+					if sw.ArchiveExists {
+						archColor = t.Success
+						archTip = tr.TileArchiveExists
+					}
+					statusMiniPill(c, iconArchive, archColor, archTip)
 
-				bakColor := t.TextMuted
-				bakTip := tr.TileBackupNotDetected
-				if sw.IsBackupArchive {
-					bakColor = t.Accent
-					bakTip = tr.TileBackupDetected
+					bakColor := t.TextMuted
+					bakTip := tr.TileBackupNotDetected
+					if sw.IsBackupArchive {
+						bakColor = t.Accent
+						bakTip = tr.TileBackupDetected
+					}
+					statusMiniPill(c, iconRestore, bakColor, bakTip)
 				}
-				statusMiniPill(c, iconRestore, bakColor, bakTip)
 
 				if len(sw.PathEntries) > 0 {
 					statusMiniPill(c, iconPathEnv, t.Success, i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
@@ -904,13 +1131,19 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		a.openSoftwareInstallDir(swCopy)
 	}
 	if swCopy.Status == model.StatusManaged {
-		if m.Item(tr.TileChangeFolder).Icon(menuIconEdit).Disabled(!swCopy.InstallExists).Chosen() {
+		renameLabel := tr.TileChangeFolder
+		renameDisabled := !swCopy.InstallExists
+		if swCopy.IsExternal {
+			renameLabel = tr.TileRenameExternal
+			renameDisabled = false
+		}
+		if m.Item(renameLabel).Icon(menuIconEdit).Disabled(renameDisabled).Chosen() {
 			a.openRenameFolderModal(swCopy)
 		}
 		if m.Item(tr.TileAddToStartMenu).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).Chosen() {
 			a.runAddToStartMenu(swCopy)
 		}
-		if !swCopy.InstallExists && (swCopy.ArchiveExists || swCopy.IsBackupArchive) {
+		if !swCopy.IsExternal && !swCopy.InstallExists && (swCopy.ArchiveExists || swCopy.IsBackupArchive) {
 			if m.Item(tr.HomeRehost).Icon(menuIconRefresh).Chosen() {
 				a.startRehostSoftware(swCopy)
 			}
@@ -926,7 +1159,11 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		}
 	}
 	m.Separator()
-	if m.Item(tr.Delete).Icon(menuIconTrash).Danger().Chosen() {
+	delLabel := tr.Delete
+	if swCopy.IsExternal {
+		delLabel = tr.RemoveShortcut
+	}
+	if m.Item(delLabel).Icon(menuIconTrash).Danger().Chosen() {
 		a.openDeleteSoftwareModal(swCopy)
 	}
 }
@@ -967,15 +1204,21 @@ func (a *App) handleDroppedPaths(paths []string) {
 	}
 	allowedExecs := a.settingsSvc.GetExecutableExtensions()
 	var valid []string
+	var dirs []string
 	seen := make(map[string]bool)
 
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil || info.IsDir() {
+		if err != nil {
 			continue
 		}
 		key := strings.ToLower(filepath.Clean(p))
 		if seen[key] {
+			continue
+		}
+		if info.IsDir() {
+			seen[key] = true
+			dirs = append(dirs, p)
 			continue
 		}
 		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
@@ -984,11 +1227,15 @@ func (a *App) handleDroppedPaths(paths []string) {
 			valid = append(valid, p)
 		}
 	}
-	if len(valid) == 0 {
-		a.showInfo(a.tr().HomeUnrecognizedDropTitle, a.tr().HomeUnrecognizedDropMsg)
+	if len(valid) > 0 {
+		a.addFilesSequentially(valid)
 		return
 	}
-	a.addFilesSequentially(valid)
+	if len(dirs) > 0 {
+		a.openExternalFolderScanModal(dirs[0])
+		return
+	}
+	a.showInfo(a.tr().HomeUnrecognizedDropTitle, a.tr().HomeUnrecognizedDropMsg)
 }
 
 func (a *App) addFilesSequentially(paths []string) {
@@ -1187,7 +1434,9 @@ func (a *App) launchSoftwareWithPreset(sw model.Software, preset model.LaunchPre
 func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName string) {
 	tr := a.tr()
 	if st, err := os.Stat(sw.InstallPath); err != nil || !st.IsDir() {
-		if sw.ArchiveExists || sw.IsBackupArchive {
+		if sw.IsExternal {
+			a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchMissingExt)
+		} else if sw.ArchiveExists || sw.IsBackupArchive {
 			a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchMissingDir)
 		} else {
 			a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchNoArchive)
@@ -1197,6 +1446,12 @@ func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName
 	if sw.Status != model.StatusManaged || target == "" {
 		a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchNoExe)
 		return
+	}
+	if sw.IsExternal {
+		if st, err := os.Stat(target); err != nil || st.IsDir() {
+			a.showInfo(tr.HomeCannotLaunchTitle, tr.HomeCannotLaunchMissingExt)
+			return
+		}
 	}
 	if presetName != "" {
 		logger.Info("快捷启动软件: %s [%s] -> %s (参数=%q, 环境变量=%d项)", sw.Name, presetName, target, args, len(sw.LaunchEnv))
@@ -1268,7 +1523,11 @@ func (a *App) openSoftwareArchiveDir(sw model.Software) {
 
 func (a *App) openRenameFolderModal(sw model.Software) {
 	a.renameTarget = sw
-	a.renameInput = filepath.Base(sw.InstallPath)
+	if sw.IsExternal {
+		a.renameInput = a.displayNameFor(sw)
+	} else {
+		a.renameInput = filepath.Base(sw.InstallPath)
+	}
 	a.renameModalOpen = true
 }
 
@@ -1285,7 +1544,9 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetTab = swSetTabGeneral
 	a.swSetExecChoices = a.collectSoftwareExecutables(sw)
 	a.swSetMainExeChoice = sw.ExecutablePath
-	if sw.InstallPath != "" {
+	if sw.IsExternal {
+		a.swSetRenameInput = a.displayNameFor(sw)
+	} else if sw.InstallPath != "" {
 		a.swSetRenameInput = filepath.Base(sw.InstallPath)
 	} else {
 		a.swSetRenameInput = ""
@@ -1554,9 +1815,27 @@ func (a *App) openDeleteSoftwareModal(sw model.Software) {
 	a.deleteTarget = sw
 	a.deleteIsArchiveMgr = false
 	a.deleteIsBackup = false
-	a.deleteInstallDir = sw.Status == model.StatusUnknownInstall
-	a.deleteArchive = sw.Status == model.StatusUnknownArchive
+	a.deleteInstallDir = !sw.IsExternal && sw.Status == model.StatusUnknownInstall
+	a.deleteArchive = !sw.IsExternal && sw.Status == model.StatusUnknownArchive
 	a.deleteModalOpen = true
+}
+
+func isExternalPathMissing(sw model.Software) bool {
+	if !sw.IsExternal {
+		return false
+	}
+	if !sw.InstallExists {
+		return true
+	}
+	return sw.ExecutablePath != "" && !sw.ExecutableExists
+}
+
+func externalTooltip(sw model.Software, tr i18n.Strings) string {
+	src := strings.TrimSpace(sw.ExternalRoot)
+	if src == "" {
+		src = sw.InstallPath
+	}
+	return i18n.Fmt(tr.HomeExternalTooltipFmt, src)
 }
 
 func (a *App) runCreateBackupForSoftware(sw model.Software) {

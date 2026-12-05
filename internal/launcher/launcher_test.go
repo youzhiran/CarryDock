@@ -331,3 +331,47 @@ func TestDistributeGroupsToColumns(t *testing.T) {
 		t.Fatalf("expected single column with 3 groups, got %+v", cols1)
 	}
 }
+
+func TestPlaceSoftwareBatch(t *testing.T) {
+	base := Layout{
+		Version:  2,
+		GridCols: 6,
+		Groups: []TileGroup{
+			{ID: DefaultGroupID, Tiles: []TileConfig{{ID: "tile_a", SoftwareID: "a", Size: TileSizeMedium}}},
+		},
+		HiddenIDs: []string{"ext1"},
+	}
+
+	// 1. 新建分组模式（同时把已隐藏的 ext1 恢复并放入新分组）
+	l1 := PlaceSoftwareBatch(base, []string{"ext1", "ext2", "ext1"}, PlacementNewGroup, "图吧工具箱", 6)
+	if IsHidden(l1, "ext1") {
+		t.Fatalf("expected ext1 removed from HiddenIDs")
+	}
+	if len(l1.Groups) != 2 || l1.Groups[1].Title != "图吧工具箱" || len(l1.Groups[1].Tiles) != 2 {
+		t.Fatalf("expected new group '图吧工具箱' with 2 tiles, got %+v", l1.Groups)
+	}
+
+	// 2. 同名分组幂等复用
+	l2 := PlaceSoftwareBatch(l1, []string{"ext2", "ext3"}, PlacementNewGroup, "图吧工具箱", 6)
+	if len(l2.Groups) != 2 || len(l2.Groups[1].Tiles) != 3 {
+		t.Fatalf("expected existing group reused with 3 unique tiles, got %+v", l2.Groups)
+	}
+
+	// 3. 放入默认分组
+	l3 := PlaceSoftwareBatch(base, []string{"ext1", "ext4"}, PlacementDefaultGroup, "", 6)
+	if IsHidden(l3, "ext1") {
+		t.Fatalf("expected ext1 unhidden in PlacementDefaultGroup")
+	}
+	if len(l3.Groups[0].Tiles) != 3 {
+		t.Fatalf("expected 3 tiles in default group, got %d", len(l3.Groups[0].Tiles))
+	}
+
+	// 4. 暂不显示在启动器（加入 HiddenIDs 并从原分组移除）
+	l4 := PlaceSoftwareBatch(l2, []string{"ext1", "ext3"}, PlacementHidden, "", 6)
+	if !IsHidden(l4, "ext1") || !IsHidden(l4, "ext3") {
+		t.Fatalf("expected ext1 and ext3 hidden, HiddenIDs=%v", l4.HiddenIDs)
+	}
+	if len(l4.Groups[1].Tiles) != 1 || l4.Groups[1].Tiles[0].SoftwareID != "ext2" {
+		t.Fatalf("expected only ext2 remaining in group, got %+v", l4.Groups[1].Tiles)
+	}
+}

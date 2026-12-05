@@ -509,10 +509,16 @@ func (a *App) renderArchiveItemIcon(c *ui.Context, item model.Software, isBackup
 
 func (a *App) openManualLinkModal(item model.Software, isBackup bool) {
 	tr := a.tr()
-	managed, err := a.softwareSvc.LoadManagedSoftware()
+	allManaged, err := a.softwareSvc.LoadManagedSoftware()
 	if err != nil {
 		a.showInfo(tr.Error, err.Error())
 		return
+	}
+	managed := make([]model.Software, 0, len(allManaged))
+	for _, m := range allManaged {
+		if !m.IsExternal {
+			managed = append(managed, m)
+		}
 	}
 	if len(managed) == 0 {
 		a.showInfo(tr.ArchiveNoAvailableSw, tr.ArchiveNoAvailableSwHint)
@@ -544,10 +550,16 @@ func (a *App) openManualLinkModal(item model.Software, isBackup bool) {
 
 func (a *App) openCreateBackupModal() {
 	tr := a.tr()
-	managed, err := a.softwareSvc.LoadManagedSoftware()
+	allManaged, err := a.softwareSvc.LoadManagedSoftware()
 	if err != nil {
 		a.showInfo(tr.Error, err.Error())
 		return
+	}
+	managed := make([]model.Software, 0, len(allManaged))
+	for _, m := range allManaged {
+		if !m.IsExternal {
+			managed = append(managed, m)
+		}
 	}
 	if len(managed) == 0 {
 		a.showInfo(tr.ArchiveNoAvailableSw, tr.ArchiveNoAvailableSwHint)

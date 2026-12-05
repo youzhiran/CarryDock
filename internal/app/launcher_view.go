@@ -236,6 +236,13 @@ func (a *App) launcherPageView(c *ui.Context) {
 				a.openCreateGroupModal(false)
 			}
 
+			if ui.Button(c.Key("btn-launcher-ext-folder"), "").Children(func() {
+				ui.Icon(c, iconExternalLink).FontSize(14).TextColor(t.TextMuted)
+				ui.Text(c, tr.LauncherAddExternalFolder).SingleLine()
+			}).Clicked() {
+				a.startAddExternalFolderPicker()
+			}
+
 			if ui.PrimaryButton(c.Key("btn-launcher-popout"), "").Children(func() {
 				ui.Icon(c, iconTiles).FontSize(14)
 				ui.Text(c, tr.LauncherOpenFloating).SingleLine()

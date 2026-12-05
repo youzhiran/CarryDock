@@ -611,6 +611,56 @@ type Strings struct {
 	SettingsLauncherGridCols           string
 	SettingsLauncherGridColsDesc       string
 	SettingsLauncherTestOpen           string
+
+	// External Folder Shortcuts
+	HomeAddSoftwareItem           string
+	HomeAddExternalFolderItem     string
+	HomeAddExternalFolderBtn      string
+	FilterExternal                string
+	FilterAllExternalFolders      string
+	FilterExternalFolderTipFmt    string
+	FilterExternalFolderAllTip    string
+	HomeExternalBadge             string
+	HomeExternalTooltipFmt        string
+	HomeExternalPathMissing       string
+	HomeCannotLaunchMissingExt    string
+	TileRenameExternal            string
+	RemoveShortcut                string
+	DeleteExternalTitleFmt        string
+	DeleteExternalHint            string
+	RenameExternalTitle           string
+	RenameExternalHint            string
+	RenameExternalLabel           string
+	RenameExternalPlaceholder     string
+	RenameExternalSuccess         string
+	RenameExternalFailedFmt       string
+	SwSetExternalBadge            string
+	SwSetExternalRootLabel        string
+	SwSetDangerExternalDesc       string
+	ExtFolderModalTitle           string
+	ExtFolderPickTitle            string
+	ExtFolderChangeDir            string
+	ExtFolderModeByDir            string
+	ExtFolderModeByExe            string
+	ExtFolderDepthFmt             string
+	ExtFolderSearchPlaceholder    string
+	ExtFolderSelectAll            string
+	ExtFolderDeselectAll          string
+	ExtFolderStatsFmt             string
+	ExtFolderScanning             string
+	ExtFolderEmptyTitle           string
+	ExtFolderEmptyHint            string
+	ExtFolderAlreadyAdded         string
+	ExtFolderRootDirLabel         string
+	ExtFolderPlacementLabel       string
+	ExtFolderPlacementNewGroup    string
+	ExtFolderPlacementDefault     string
+	ExtFolderPlacementHidden      string
+	ExtFolderGroupNamePlaceholder string
+	ExtFolderImportBtnFmt         string
+	ExtFolderImportSuccessFmt     string
+	ExtFolderImportSkippedFmt     string
+	LauncherAddExternalFolder     string
 }
 
 var zhStrings = Strings{
@@ -663,11 +713,11 @@ var zhStrings = Strings{
 	HomeOpenInstallDir:         "打开安装目录",
 	HomeScanCurrentDir:         "扫描当前目录软件",
 	HomeNoSoftware:             "尚未添加任何软件",
-	HomeNoSoftwareHint:         "点击右上角「添加」按钮，或将压缩包 / 可执行文件直接拖入窗口。",
+	HomeNoSoftwareHint:         "点击右上角「添加」按钮，或将压缩包 / 可执行文件 / 文件夹直接拖入窗口。",
 	HomeConfigureInstallFirst:  "尚未配置绿色软件安装目录",
 	HomeGoToSettings:           "前往设置",
 	HomeDropToAdd:              "松开以添加软件",
-	HomeDropHint:               "支持 ZIP / TAR / GZ / BZ2 / XZ / RAR / 7Z 压缩包或已配置的可执行文件",
+	HomeDropHint:               "支持 ZIP / TAR / GZ / BZ2 / XZ / RAR / 7Z 压缩包、可执行文件或外部软件文件夹",
 	HomeUnknownFolder:          "未知文件夹",
 	HomeUnknownArchiveFile:     "未知归档文件",
 	HomeSoftwareDirDeleted:     "软件目录已删除",
@@ -1186,6 +1236,55 @@ var zhStrings = Strings{
 	SettingsLauncherGridCols:           "默认分组网格列数",
 	SettingsLauncherGridColsDesc:       "每个磁贴分组的水平网格列数（6 列或 8 列）",
 	SettingsLauncherTestOpen:           "立即呼出悬浮启动器",
+
+	HomeAddSoftwareItem:           "添加软件（压缩包 / 可执行文件）",
+	HomeAddExternalFolderItem:     "添加外部文件夹快捷方式...",
+	HomeAddExternalFolderBtn:      "添加外部文件夹",
+	FilterExternal:                "外部快捷方式",
+	FilterAllExternalFolders:      "全部外部文件夹",
+	FilterExternalFolderTipFmt:    "当前外部文件夹：%s",
+	FilterExternalFolderAllTip:    "按来源外部文件夹过滤快捷方式",
+	HomeExternalBadge:             "外部",
+	HomeExternalTooltipFmt:        "外部文件夹快捷方式（不复制原文件）\n来源：%s",
+	HomeExternalPathMissing:       "外部路径失效",
+	HomeCannotLaunchMissingExt:    "外部目录或主程序文件已不存在，请检查磁盘原路径或更改主程序。",
+	TileRenameExternal:            "重命名快捷方式",
+	RemoveShortcut:                "移除快捷方式",
+	DeleteExternalTitleFmt:        "移除外部快捷方式 \"%s\"",
+	DeleteExternalHint:            "此操作仅从 CarryDock 列表和启动器中移除该快捷方式记录，绝不会删除或修改磁盘上的原文件夹与任何文件。",
+	RenameExternalTitle:           "重命名快捷方式",
+	RenameExternalHint:            "仅修改在 CarryDock 中的显示名称，不会改动磁盘上的原文件夹。",
+	RenameExternalLabel:           "显示名称：",
+	RenameExternalPlaceholder:     "输入快捷方式显示名称",
+	RenameExternalSuccess:         "快捷方式名称已更新",
+	RenameExternalFailedFmt:       "重命名快捷方式失败：%s",
+	SwSetExternalBadge:            "外部快捷方式",
+	SwSetExternalRootLabel:        "外部源目录",
+	SwSetDangerExternalDesc:       "仅从 CarryDock 移除快捷方式记录（不删除原文件）",
+	ExtFolderModalTitle:           "添加外部文件夹快捷方式",
+	ExtFolderPickTitle:            "选择要扫描添加快捷方式的外部文件夹",
+	ExtFolderChangeDir:            "更换文件夹",
+	ExtFolderModeByDir:            "按目录聚合",
+	ExtFolderModeByExe:            "按文件平铺",
+	ExtFolderDepthFmt:             "深度：%d 层",
+	ExtFolderSearchPlaceholder:    "筛选软件名称、子路径或程序...",
+	ExtFolderSelectAll:            "全选",
+	ExtFolderDeselectAll:          "取消全选",
+	ExtFolderStatsFmt:             "已选 %d / 可导入 %d（已添加 %d）",
+	ExtFolderScanning:             "正在只读扫描文件夹中的软件...",
+	ExtFolderEmptyTitle:           "未识别到可用软件",
+	ExtFolderEmptyHint:            "尝试增大扫描深度，或切换为「按文件平铺」模式。",
+	ExtFolderAlreadyAdded:         "已添加",
+	ExtFolderRootDirLabel:         "根目录",
+	ExtFolderPlacementLabel:       "启动器放置",
+	ExtFolderPlacementNewGroup:    "新建分组（推荐）",
+	ExtFolderPlacementDefault:     "放入默认分组",
+	ExtFolderPlacementHidden:      "暂不显示在启动器",
+	ExtFolderGroupNamePlaceholder: "输入启动器分组名称",
+	ExtFolderImportBtnFmt:         "导入所选 (%d)",
+	ExtFolderImportSuccessFmt:     "已添加 %d 个外部快捷方式",
+	ExtFolderImportSkippedFmt:     "已添加 %d 个外部快捷方式（跳过 %d 个已存在项）",
+	LauncherAddExternalFolder:     "外部文件夹",
 }
 
 var enStrings = Strings{
@@ -1238,11 +1337,11 @@ var enStrings = Strings{
 	HomeOpenInstallDir:         "Open Install Dir",
 	HomeScanCurrentDir:         "Scan Directory for Software",
 	HomeNoSoftware:             "No software added yet",
-	HomeNoSoftwareHint:         "Click Add above, or drag & drop an archive or executable into this window.",
+	HomeNoSoftwareHint:         "Click Add above, or drag & drop an archive, executable, or folder into this window.",
 	HomeConfigureInstallFirst:  "Installation directory is not configured",
 	HomeGoToSettings:           "Open Settings",
 	HomeDropToAdd:              "Drop to add software",
-	HomeDropHint:               "Supports ZIP / TAR / GZ / BZ2 / XZ / RAR / 7Z archives or configured executables",
+	HomeDropHint:               "Supports ZIP / TAR / GZ / BZ2 / XZ / RAR / 7Z archives, executables, or external folders",
 	HomeUnknownFolder:          "Unknown Folder",
 	HomeUnknownArchiveFile:     "Unknown Archive",
 	HomeSoftwareDirDeleted:     "Install directory missing",
@@ -1761,6 +1860,55 @@ var enStrings = Strings{
 	SettingsLauncherGridCols:           "Default Group Grid Columns",
 	SettingsLauncherGridColsDesc:       "Horizontal grid columns per group (6 or 8 columns)",
 	SettingsLauncherTestOpen:           "Open Floating Launcher",
+
+	HomeAddSoftwareItem:           "Add Software (Archive / Executable)",
+	HomeAddExternalFolderItem:     "Add External Folder Shortcuts...",
+	HomeAddExternalFolderBtn:      "Add External Folder",
+	FilterExternal:                "External",
+	FilterAllExternalFolders:      "All External Folders",
+	FilterExternalFolderTipFmt:    "External folder: %s",
+	FilterExternalFolderAllTip:    "Filter shortcuts by source external folder",
+	HomeExternalBadge:             "External",
+	HomeExternalTooltipFmt:        "External folder shortcut (read-only reference)\nSource: %s",
+	HomeExternalPathMissing:       "Path Missing",
+	HomeCannotLaunchMissingExt:    "The external folder or executable no longer exists on disk.",
+	TileRenameExternal:            "Rename Shortcut",
+	RemoveShortcut:                "Remove Shortcut",
+	DeleteExternalTitleFmt:        "Remove External Shortcut \"%s\"",
+	DeleteExternalHint:            "This only removes the shortcut record from CarryDock and the launcher. Original folders and files on disk will never be deleted or modified.",
+	RenameExternalTitle:           "Rename Shortcut",
+	RenameExternalHint:            "Only updates the display name in CarryDock without touching the folder on disk.",
+	RenameExternalLabel:           "Display Name:",
+	RenameExternalPlaceholder:     "Enter display name",
+	RenameExternalSuccess:         "Shortcut name updated.",
+	RenameExternalFailedFmt:       "Failed to rename shortcut: %s",
+	SwSetExternalBadge:            "External Shortcut",
+	SwSetExternalRootLabel:        "External Source Root",
+	SwSetDangerExternalDesc:       "Remove shortcut record from CarryDock only (keeps original files)",
+	ExtFolderModalTitle:           "Add External Folder Shortcuts",
+	ExtFolderPickTitle:            "Select an external folder to scan for software",
+	ExtFolderChangeDir:            "Change Folder",
+	ExtFolderModeByDir:            "By Folder",
+	ExtFolderModeByExe:            "Flat Files",
+	ExtFolderDepthFmt:             "Depth: %d",
+	ExtFolderSearchPlaceholder:    "Filter by name, relative path, or executable...",
+	ExtFolderSelectAll:            "Select All",
+	ExtFolderDeselectAll:          "Deselect All",
+	ExtFolderStatsFmt:             "Selected %d / Available %d (Added %d)",
+	ExtFolderScanning:             "Scanning external folder for software...",
+	ExtFolderEmptyTitle:           "No Software Detected",
+	ExtFolderEmptyHint:            "Try increasing scan depth or switching to Flat Files mode.",
+	ExtFolderAlreadyAdded:         "Added",
+	ExtFolderRootDirLabel:         "Root Folder",
+	ExtFolderPlacementLabel:       "Launcher Placement",
+	ExtFolderPlacementNewGroup:    "New Group (Recommended)",
+	ExtFolderPlacementDefault:     "Default Group",
+	ExtFolderPlacementHidden:      "Hide from Launcher",
+	ExtFolderGroupNamePlaceholder: "Enter launcher group name",
+	ExtFolderImportBtnFmt:         "Import Selected (%d)",
+	ExtFolderImportSuccessFmt:     "Added %d external shortcut(s)",
+	ExtFolderImportSkippedFmt:     "Added %d external shortcut(s) (%d already existed)",
+	LauncherAddExternalFolder:     "External Folder",
 }
 
 // For 返回指定语言对应的文案集合。

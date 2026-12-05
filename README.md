@@ -31,6 +31,7 @@ CarryDock is a portable software manager built for Windows. Rewritten in pure Go
     </td>
   </tr>
 </table>
+
 ## Key Features
 
 - **Centralized Portable App Management**: Manage portable apps with instant search, list & grid views, drag-and-drop & arrow reordering, native executable version badges, compact archive/backup status indicators, unknown folder detection, and in-place version replacement/update.
