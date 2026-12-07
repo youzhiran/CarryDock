@@ -516,8 +516,7 @@ func (a *App) renderArchiveItemIcon(item model.Software, isBackup bool) {
 			exePath := a.archiveIconExePath(item, isBackup)
 			if exePath != "" {
 				ui.Dynamic(func() {
-					_ = a.metaRev.Get()
-					meta := a.ensureExeMeta(exePath)
+					meta := a.trackExeMeta(exePath)
 					switch {
 					case meta != nil && meta.loading:
 						ui.Spinner().Style(s.Width(16), s.Height(16))

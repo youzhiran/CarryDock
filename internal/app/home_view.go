@@ -23,16 +23,33 @@ import (
 )
 
 func (a *App) reloadHome() {
-	a.homeLoading = true
-	a.homeNotConfigured = false
-	a.clearSoftwareCaches()
-	a.bumpHome()
+	a.reloadHomeInternal(false)
+}
+
+// refreshHomeForce 清空可执行文件与备选程序缓存并强制从磁盘重新加载（用于手动刷新/F5）。
+func (a *App) refreshHomeForce() {
+	a.reloadHomeInternal(true)
+}
+
+func (a *App) reloadHomeInternal(forceClearCaches bool) {
+	firstLoad := !a.homeLoaded && len(a.managed) == 0 && len(a.unmanaged) == 0
+	if firstLoad {
+		a.homeLoading = true
+		a.homeNotConfigured = false
+		a.bumpHome()
+	} else {
+		a.homeNotConfigured = false
+	}
+	if forceClearCaches {
+		a.clearSoftwareCaches()
+	}
 
 	a.runAsync(func() {
 		list, err := a.softwareSvc.GetSoftwareList()
 		a.update(func() {
 			defer a.bumpHome()
 			a.homeLoading = false
+			a.homeLoaded = true
 			if errors.Is(err, software.ErrInstallPathNotConfigured) {
 				a.homeNotConfigured = true
 				a.managed = nil
@@ -132,19 +149,39 @@ func (a *App) homeView() {
 				})
 			})
 
-			// 主体内容
-			ui.Dynamic(func() {
+			// 主体内容（按高阶视图模式切换，避免搜索/筛选/勾选时销毁重建虚拟滚动列表）
+			ui.DynamicOn(func() int {
 				_ = a.homeRev.Get()
 				_ = a.searchQuery.Get()
 
 				switch {
 				case a.homeLoading:
+					return 1
+				case a.homeNotConfigured:
+					return 2
+				case len(a.managed) == 0 && len(a.unmanaged) == 0:
+					return 3
+				case a.reorderMode:
+					return 4
+				default:
+					managed, unmanaged := a.visibleHomeItems()
+					if len(managed) == 0 && len(unmanaged) == 0 {
+						return 5
+					}
+					if a.useGrid {
+						return 6
+					}
+					return 7
+				}
+			}, func(mode int) {
+				switch mode {
+				case 1:
 					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
 						ui.Spinner().Style(style.Width(28), style.Height(28))
 						ui.Text(tr.Loading).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 					})
 
-				case a.homeNotConfigured:
+				case 2:
 					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
 						ui.Column().Style(
 							style.MaxWidth(440), style.Padding(32, 36), style.Gap(12), style.Radius(14),
@@ -165,7 +202,7 @@ func (a *App) homeView() {
 						})
 					})
 
-				case len(a.managed) == 0 && len(a.unmanaged) == 0:
+				case 3:
 					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
 						ui.Column().Style(
 							style.MaxWidth(460), style.Padding(32, 36), style.Gap(12), style.Radius(14),
@@ -192,10 +229,18 @@ func (a *App) homeView() {
 						})
 					})
 
-				case a.reorderMode:
+				case 4:
 					a.homeReorderListView()
 
-				case a.useGrid:
+				case 5:
+					emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
+						a.searchQuery.Set("")
+						a.homeFilter = homeFilterAll
+						a.homeExternalRoot = ""
+						a.bumpHome()
+					})
+
+				case 6:
 					a.homeGridContentView()
 
 				default:
@@ -407,12 +452,12 @@ func (a *App) homeHeaderBar() {
 				width: 40,
 				render: func(_ bool) {
 					iconButton("btn-refresh", iconRefresh, tr.Refresh, false, false, nil).OnClick(func() {
-						a.reloadHome()
+						a.refreshHomeForce()
 					})
 				},
 				renderMenu: func(m *ui.Menu) {
 					m.Item(tr.Refresh).Icon(menuIconRefresh).OnClick(func() {
-						a.reloadHome()
+						a.refreshHomeForce()
 					})
 				},
 			})
@@ -769,6 +814,7 @@ func (a *App) homeBatchBar() {
 
 	ui.Dynamic(func() {
 		_ = a.homeRev.Get()
+		_ = a.homeBatchSelRev.Get()
 		_ = a.searchQuery.Get()
 		_ = a.launcherRev.Get()
 
@@ -792,7 +838,7 @@ func (a *App) homeBatchBar() {
 				for _, sw := range visibleManaged {
 					a.homeBatchSelected[sw.ID] = true
 				}
-				a.bumpHome()
+				bumpSig(a.homeBatchSelRev)
 			})
 			ui.Button(tr.BatchInvertSelection).Key("home-batch-invert").
 				Disabled(len(visibleManaged) == 0).OnClick(func() {
@@ -806,12 +852,12 @@ func (a *App) homeBatchBar() {
 						a.homeBatchSelected[sw.ID] = true
 					}
 				}
-				a.bumpHome()
+				bumpSig(a.homeBatchSelRev)
 			})
 			ui.Button(tr.BatchClearSelection).Key("home-batch-clear").
 				Disabled(selectedCount == 0).OnClick(func() {
 				a.homeBatchSelected = make(map[string]bool)
-				a.bumpHome()
+				bumpSig(a.homeBatchSelRev)
 			})
 
 			ui.Spacer()
@@ -874,36 +920,66 @@ func (a *App) homeBatchBar() {
 	})
 }
 
+type homeListEntry struct {
+	key         string
+	isHeader    bool
+	headerCount int
+	sw          model.Software
+	batchMode   bool
+}
+
 func (a *App) homeListContentView() {
 	tr := a.tr()
-	managed, unmanaged := a.visibleHomeItems()
 
-	if len(managed) == 0 && len(unmanaged) == 0 {
-		emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
-			a.searchQuery.Set("")
-			a.homeFilter = homeFilterAll
-			a.homeExternalRoot = ""
-			a.bumpHome()
-		})
-		return
-	}
-
-	ui.ScrollView().Key("home-list-scroll").TrackScroll(a.homeScrollState).Style(style.Grow(1)).Children(func() {
-		ui.Column().Style(style.Gap(8), style.Padding(2, 4, 16, 0)).Children(func() {
-			for i := range managed {
-				a.softwareListRow(managed[i])
-			}
-
-			if len(unmanaged) > 0 {
-				ui.Row().Style(style.Padding(12, 4, 2, 4)).Children(func() {
-					sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
+	list := ui.List(func() []homeListEntry {
+		_ = a.homeRev.Get()
+		_ = a.searchQuery.Get()
+		managed, unmanaged := a.visibleHomeItems()
+		total := len(managed) + len(unmanaged)
+		if len(unmanaged) > 0 {
+			total++
+		}
+		entries := make([]homeListEntry, 0, total)
+		batch := a.homeBatchMode
+		for i := range managed {
+			entries = append(entries, homeListEntry{
+				key:       "m-" + managed[i].ID,
+				sw:        managed[i],
+				batchMode: batch,
+			})
+		}
+		if len(unmanaged) > 0 {
+			entries = append(entries, homeListEntry{
+				key:         "hdr-unmanaged",
+				isHeader:    true,
+				headerCount: len(unmanaged),
+			})
+			for i := range unmanaged {
+				entries = append(entries, homeListEntry{
+					key:       "u-" + unmanaged[i].ID,
+					sw:        unmanaged[i],
+					batchMode: batch,
 				})
-				for i := range unmanaged {
-					a.softwareListRow(unmanaged[i])
-				}
 			}
-		})
+		}
+		return entries
+	}, func(it homeListEntry) string {
+		return it.key
+	}, func(it homeListEntry, _ ui.ListRow) {
+		if it.isHeader {
+			ui.Row().Style(style.Padding(12, 4, 2, 4)).Children(func() {
+				sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, it.headerCount)
+			})
+			return
+		}
+		a.softwareListRow(it.sw, it.batchMode)
 	})
+	list.EstimatedRowHeight(74).
+		Overscan(3).
+		RowStyle(style.Of(style.Padding(0, 4, 8, 0), style.Background(style.Transparent))).
+		Style(style.Grow(1), style.MinHeight(0)).
+		Key("home-list-scroll").
+		TrackScroll(a.homeScrollState)
 }
 
 func (a *App) homeReorderListView() {
@@ -928,8 +1004,7 @@ func (a *App) homeReorderListView() {
 			})
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				ui.Text(func() string {
-					_ = a.metaRev.Get()
-					return a.displayNameFor(sw)
+					return a.trackedDisplayNameFor(sw)
 				}).Style(style.FontSize(14), style.FontWeight(style.Bold), style.SingleLine(true))
 				ui.Text(sw.InstallPath).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle()
 			})
@@ -966,51 +1041,107 @@ func (a *App) homeReorderListView() {
 		})
 	}).RowLabel(func(sw model.Software) string {
 		return a.displayNameFor(sw)
-	}).Reorder(func(rows []int, to int) {
+	}).EstimatedRowHeight(64).Reorder(func(rows []int, to int) {
 		a.managed = reorderSlice(a.managed, rows, to)
 		a.bumpHome()
-	}).Style(style.Grow(1)).Key("home-reorder-list")
+	}).Style(style.Grow(1), style.MinHeight(0)).Key("home-reorder-list")
+}
+
+type homeGridRow struct {
+	key         string
+	isHeader    bool
+	headerCount int
+	items       []model.Software
+	batchMode   bool
 }
 
 func (a *App) homeGridContentView() {
+	c := ui.Current()
+	sizeR := c.Size()
 	tr := a.tr()
-	managed, unmanaged := a.visibleHomeItems()
 
-	if len(managed) == 0 && len(unmanaged) == 0 {
-		emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
-			a.searchQuery.Set("")
-			a.homeFilter = homeFilterAll
-			a.homeExternalRoot = ""
-			a.bumpHome()
-		})
-		return
-	}
+	const cardW = float32(176)
+	const cardGap = float32(14)
 
-	ui.ScrollView().Key("home-grid-scroll").TrackScroll(a.homeScrollState).Style(style.Grow(1)).Children(func() {
-		ui.Column().Style(style.Gap(16), style.Padding(2, 4, 16, 0)).Children(func() {
-			if len(managed) > 0 {
-				ui.Row().Style(style.Wrap(true), style.Gap(14)).Children(func() {
-					for i := range managed {
-						a.softwareGridCard(managed[i])
-					}
+	colsMemo := ui.NewMemo(func() int {
+		winW := sizeR.Get().Width
+		sideW := float32(204)
+		if !a.sidebarOpen.Get() {
+			sideW = 56
+		}
+		availW := winW - sideW - 56
+		if availW <= cardW {
+			return 1
+		}
+		cols := int((availW + cardGap) / (cardW + cardGap))
+		if cols < 1 {
+			cols = 1
+		}
+		return cols
+	})
+
+	gridList := ui.List(func() []homeGridRow {
+		_ = a.homeRev.Get()
+		_ = a.searchQuery.Get()
+		cols := colsMemo.Get()
+		managed, unmanaged := a.visibleHomeItems()
+		batch := a.homeBatchMode
+
+		mRows := (len(managed) + cols - 1) / cols
+		uRows := (len(unmanaged) + cols - 1) / cols
+		total := mRows + uRows
+		if len(unmanaged) > 0 {
+			total++
+		}
+		rows := make([]homeGridRow, 0, total)
+		for i := 0; i < len(managed); i += cols {
+			end := min(i+cols, len(managed))
+			rows = append(rows, homeGridRow{
+				key:       fmt.Sprintf("gm-%d-%d", cols, i),
+				items:     managed[i:end],
+				batchMode: batch,
+			})
+		}
+		if len(unmanaged) > 0 {
+			rows = append(rows, homeGridRow{
+				key:         "hdr-grid-unmanaged",
+				isHeader:    true,
+				headerCount: len(unmanaged),
+			})
+			for i := 0; i < len(unmanaged); i += cols {
+				end := min(i+cols, len(unmanaged))
+				rows = append(rows, homeGridRow{
+					key:       fmt.Sprintf("gu-%d-%d", cols, i),
+					items:     unmanaged[i:end],
+					batchMode: batch,
 				})
 			}
-
-			if len(unmanaged) > 0 {
-				ui.Row().Style(style.Padding(4, 2, 0, 2)).Children(func() {
-					sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
-				})
-				ui.Row().Style(style.Wrap(true), style.Gap(14)).Children(func() {
-					for i := range unmanaged {
-						a.softwareGridCard(unmanaged[i])
-					}
-				})
+		}
+		return rows
+	}, func(r homeGridRow) string {
+		return r.key
+	}, func(r homeGridRow, _ ui.ListRow) {
+		if r.isHeader {
+			ui.Row().Style(style.Padding(4, 2, 0, 2)).Children(func() {
+				sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, r.headerCount)
+			})
+			return
+		}
+		ui.Row().Style(style.Gap(cardGap)).Children(func() {
+			for i := range r.items {
+				a.softwareGridCard(r.items[i], r.batchMode)
 			}
 		})
 	})
+	gridList.EstimatedRowHeight(188).
+		Overscan(2).
+		RowStyle(style.Of(style.Padding(0, 4, 14, 0), style.Background(style.Transparent))).
+		Style(style.Grow(1), style.MinHeight(0)).
+		Key("home-grid-scroll").
+		TrackScroll(a.homeScrollState)
 }
 
-func (a *App) softwareListRow(sw model.Software) {
+func (a *App) softwareListRow(sw model.Software, batchMode bool) {
 	p := palette()
 	tr := a.tr()
 
@@ -1046,21 +1177,32 @@ func (a *App) softwareListRow(sw model.Software) {
 		iconBoxBg = p.warningTint
 	}
 
-	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
-	checked := inBatch && a.homeBatchSelected[sw.ID]
+	inBatch := batchMode && sw.Status == model.StatusManaged
+	swID := sw.ID
 
-	rowStateAttr := style.Of(
+	defaultStateAttr := style.Of(
 		style.Background(p.card),
 		style.BorderWidth(1),
 		style.BorderColor(p.cardBorder),
 		style.Hover(style.Background(p.cardHover), style.BorderColor(p.borderStrong)),
 	)
-	if checked {
-		rowStateAttr = style.Of(
-			style.Background(p.accentTint),
-			style.BorderWidth(1.5),
-			style.BorderColor(style.Palette.Accent),
-		)
+	checkedStateAttr := style.Of(
+		style.Background(p.accentTint),
+		style.BorderWidth(1.5),
+		style.BorderColor(style.Palette.Accent),
+	)
+
+	var rowStateAttr style.Attr
+	if inBatch {
+		rowStateAttr = style.Dynamic(func() style.Attr {
+			_ = a.homeBatchSelRev.Get()
+			if a.homeBatchSelected[swID] {
+				return checkedStateAttr
+			}
+			return defaultStateAttr
+		})
+	} else {
+		rowStateAttr = defaultStateAttr
 	}
 
 	row := ui.Row().Key("row-"+sw.ID).Style(
@@ -1080,13 +1222,20 @@ func (a *App) softwareListRow(sw model.Software) {
 
 	row.Children(func() {
 		if inBatch {
-			cbSig := ui.NewSignal(checked)
+			cbSig := ui.NewSignal(a.homeBatchSelected[swID])
+			ui.Watch(a.homeBatchSelRev.Get, func(_, _ uint64) {
+				cbSig.Set(a.homeBatchSelected[swID])
+			})
 			ui.Checkbox(cbSig, "").Key("home-batch-cb-" + sw.ID).OnChange(func() {
 				if a.homeBatchSelected == nil {
 					a.homeBatchSelected = make(map[string]bool)
 				}
-				a.homeBatchSelected[sw.ID] = cbSig.Peek()
-				a.bumpHome()
+				if cbSig.Peek() {
+					a.homeBatchSelected[swID] = true
+				} else {
+					delete(a.homeBatchSelected, swID)
+				}
+				bumpSig(a.homeBatchSelRev)
 			})
 		}
 
@@ -1101,8 +1250,12 @@ func (a *App) softwareListRow(sw model.Software) {
 					if a.homeBatchSelected == nil {
 						a.homeBatchSelected = make(map[string]bool)
 					}
-					a.homeBatchSelected[sw.ID] = !checked
-					a.bumpHome()
+					if a.homeBatchSelected[swID] {
+						delete(a.homeBatchSelected, swID)
+					} else {
+						a.homeBatchSelected[swID] = true
+					}
+					bumpSig(a.homeBatchSelRev)
 				} else {
 					a.launchSoftware(sw, "")
 				}
@@ -1114,13 +1267,11 @@ func (a *App) softwareListRow(sw model.Software) {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 				ui.Row().Style(style.Gap(8), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 					ui.Text(func() string {
-						_ = a.metaRev.Get()
-						return a.displayNameFor(sw)
+						return a.trackedDisplayNameFor(sw)
 					}).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(titleColor), style.SingleLine(true), style.MinWidth(0))
 
 					ui.Dynamic(func() {
-						_ = a.metaRev.Get()
-						ver := a.versionFor(sw)
+						ver := a.trackedVersionFor(sw)
 						verLabel := formatVersionBadge(ver)
 						if verLabel != "" {
 							versionPillBadge(verLabel, i18n.Fmt(tr.HomeVersionTooltipFmt, ver))
@@ -1186,13 +1337,12 @@ func (a *App) softwareListRow(sw model.Software) {
 				(sw.ArchiveExists || sw.IsBackupArchive)
 
 			if sw.Status == model.StatusManaged {
-				// 备选程序启动按钮（随 metaRev 更新）
+				// 备选程序启动按钮（仅订阅当前软件目录的局部扫描信号）
 				ui.Dynamic(func() {
-					_ = a.metaRev.Get()
 					var alternatives []string
 					altLoading := false
 					if sw.InstallExists {
-						if alt := a.ensureAltExecutables(sw.InstallPath); alt != nil {
+						if alt := a.trackAltExecutables(sw.InstallPath); alt != nil {
 							altLoading = alt.loading
 							for _, ap := range alt.paths {
 								if sw.ExecutablePath == "" || !winutil.SamePath(ap, sw.ExecutablePath) {
@@ -1247,7 +1397,7 @@ func (a *App) softwareListRow(sw model.Software) {
 	})
 }
 
-func (a *App) softwareGridCard(sw model.Software) {
+func (a *App) softwareGridCard(sw model.Software, batchMode bool) {
 	p := palette()
 	tr := a.tr()
 
@@ -1268,10 +1418,10 @@ func (a *App) softwareGridCard(sw model.Software) {
 		badgeText = tr.HomeUnknownFolder
 	}
 
-	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
-	checked := inBatch && a.homeBatchSelected[sw.ID]
+	inBatch := batchMode && sw.Status == model.StatusManaged
+	swID := sw.ID
 
-	cardStateAttr := style.Of(
+	defaultCardAttr := style.Of(
 		style.Background(p.card),
 		style.BorderWidth(1),
 		style.BorderColor(p.cardBorder),
@@ -1282,13 +1432,24 @@ func (a *App) softwareGridCard(sw model.Software) {
 			style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: 0, Color: p.shadowHover}),
 		),
 	)
-	if checked {
-		cardStateAttr = style.Of(
-			style.Background(p.accentTint),
-			style.BorderWidth(1.5),
-			style.BorderColor(style.Palette.Accent),
-			style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: p.shadowHover}),
-		)
+	checkedCardAttr := style.Of(
+		style.Background(p.accentTint),
+		style.BorderWidth(1.5),
+		style.BorderColor(style.Palette.Accent),
+		style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: p.shadowHover}),
+	)
+
+	var cardStateAttr style.Attr
+	if inBatch {
+		cardStateAttr = style.Dynamic(func() style.Attr {
+			_ = a.homeBatchSelRev.Get()
+			if a.homeBatchSelected[swID] {
+				return checkedCardAttr
+			}
+			return defaultCardAttr
+		})
+	} else {
+		cardStateAttr = defaultCardAttr
 	}
 
 	card := ui.Column().Key("grid-"+sw.ID).Group().
@@ -1307,8 +1468,12 @@ func (a *App) softwareGridCard(sw model.Software) {
 				if a.homeBatchSelected == nil {
 					a.homeBatchSelected = make(map[string]bool)
 				}
-				a.homeBatchSelected[sw.ID] = !checked
-				a.bumpHome()
+				if a.homeBatchSelected[swID] {
+					delete(a.homeBatchSelected, swID)
+				} else {
+					a.homeBatchSelected[swID] = true
+				}
+				bumpSig(a.homeBatchSelRev)
 			} else {
 				a.launchSoftware(sw, "")
 			}
@@ -1322,24 +1487,27 @@ func (a *App) softwareGridCard(sw model.Software) {
 	}
 	card.Children(func() {
 		if inBatch {
-			if checked {
-				ui.Box().Key("home-grid-batch-mark-"+sw.ID).Style(
-					style.Width(20), style.Height(20), style.Radius(10),
-					style.Position(style.Absolute), style.Top(8), style.Left(8),
-					style.Align(style.Center), style.Justify(style.Center),
-					style.Background(style.Palette.Accent),
-				).PassThrough(true).Children(func() {
-					ui.Icon(iconCheck).Style(style.FontSize(12), style.TextColor(style.Hex("#ffffff")))
-				})
-			} else {
-				ui.Box().Key("home-grid-batch-mark-"+sw.ID).Style(
-					style.Width(20), style.Height(20), style.Radius(10),
-					style.Position(style.Absolute), style.Top(8), style.Left(8),
-					style.Align(style.Center), style.Justify(style.Center),
-					style.Background(p.card.Alpha(0.85)),
-					style.BorderWidth(1.5), style.BorderColor(p.borderStrong),
-				).PassThrough(true)
-			}
+			ui.Dynamic(func() {
+				_ = a.homeBatchSelRev.Get()
+				if a.homeBatchSelected[swID] {
+					ui.Box().Key("home-grid-batch-mark-"+swID).Style(
+						style.Width(20), style.Height(20), style.Radius(10),
+						style.Position(style.Absolute), style.Top(8), style.Left(8),
+						style.Align(style.Center), style.Justify(style.Center),
+						style.Background(style.Palette.Accent),
+					).PassThrough(true).Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(12), style.TextColor(style.Hex("#ffffff")))
+					})
+				} else {
+					ui.Box().Key("home-grid-batch-mark-"+swID).Style(
+						style.Width(20), style.Height(20), style.Radius(10),
+						style.Position(style.Absolute), style.Top(8), style.Left(8),
+						style.Align(style.Center), style.Justify(style.Center),
+						style.Background(p.card.Alpha(0.85)),
+						style.BorderWidth(1.5), style.BorderColor(p.borderStrong),
+					).PassThrough(true)
+				}
+			})
 		}
 
 		ui.Box().Style(style.Width(56), style.Height(56), style.Radius(14), style.Background(iconMedBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
@@ -1347,14 +1515,12 @@ func (a *App) softwareGridCard(sw model.Software) {
 		})
 		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)).Children(func() {
 			ui.Text(func() string {
-				_ = a.metaRev.Get()
-				return a.displayNameFor(sw)
+				return a.trackedDisplayNameFor(sw)
 			}).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(titleColor), style.TextAlign(style.Center), style.MaxLines(2), style.Width(style.Fill))
 
 			if badgeText == "" {
 				ui.Dynamic(func() {
-					_ = a.metaRev.Get()
-					ver := a.versionFor(sw)
+					ver := a.trackedVersionFor(sw)
 					verLabel := formatVersionBadge(ver)
 					if verLabel != "" {
 						ui.Text(verLabel).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.TextAlign(style.Center), style.Width(style.Fill)).

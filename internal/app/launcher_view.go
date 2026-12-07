@@ -44,10 +44,64 @@ type groupDragPayload struct {
 	GroupID string
 }
 
-func (a *App) reconciledLauncherLayout() launcher.Layout {
+func (a *App) ensureReconcileCache() {
+	cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
+	hRev := a.homeRev.Peek()
+	lRev := a.launcherRev.Peek()
+	mLen := len(a.managed)
+	var mPtr *model.Software
+	if mLen > 0 {
+		mPtr = &a.managed[0]
+	}
+	if a.reconcileCacheValid &&
+		a.reconcileCacheHomeRev == hRev &&
+		a.reconcileCacheLauncherRev == lRev &&
+		a.reconcileCacheCols == cols &&
+		a.reconcileCacheManagedLen == mLen &&
+		a.reconcileCacheManagedPtr == mPtr {
+		return
+	}
 	l := a.launcherLayout
-	l.GridCols = launcher.NormalizeGridCols(a.setLauncherGridCols)
-	return launcher.Reconcile(l, a.managed)
+	l.GridCols = cols
+	reconciled := launcher.Reconcile(l, a.managed)
+	managedByID := make(map[string]model.Software, mLen)
+	var presetApps []model.Software
+	for _, sw := range a.managed {
+		managedByID[sw.ID] = sw
+		if len(sw.LaunchPresets) > 0 {
+			presetApps = append(presetApps, sw)
+		}
+	}
+	a.reconcileCacheLayout = reconciled
+	a.reconcileCacheManagedByID = managedByID
+	a.reconcileCacheVisibleCount = launcher.CountVisibleTiles(reconciled)
+	a.reconcileCachePresetApps = presetApps
+	a.reconcileCacheHomeRev = hRev
+	a.reconcileCacheLauncherRev = lRev
+	a.reconcileCacheCols = cols
+	a.reconcileCacheManagedLen = mLen
+	a.reconcileCacheManagedPtr = mPtr
+	a.reconcileCacheValid = true
+}
+
+func (a *App) reconciledLauncherLayout() launcher.Layout {
+	a.ensureReconcileCache()
+	return a.reconcileCacheLayout
+}
+
+func (a *App) launcherVisibleTileCount() int {
+	a.ensureReconcileCache()
+	return a.reconcileCacheVisibleCount
+}
+
+func (a *App) launcherManagedByID() map[string]model.Software {
+	a.ensureReconcileCache()
+	return a.reconcileCacheManagedByID
+}
+
+func (a *App) launcherPresetApps() []model.Software {
+	a.ensureReconcileCache()
+	return a.reconcileCachePresetApps
 }
 
 func (a *App) scheduleLauncherSave(snapshot launcher.Layout) {
@@ -184,16 +238,11 @@ func (a *App) launcherPageView() {
 		ui.Dynamic(func() {
 			_ = a.homeRev.Get()
 			_ = a.launcherRev.Get()
-			layout := a.reconciledLauncherLayout()
-			visibleCount := launcher.CountVisibleTiles(layout)
+			a.ensureReconcileCache()
+			layout := a.reconcileCacheLayout
+			visibleCount := a.reconcileCacheVisibleCount
 			hiddenCount := len(layout.HiddenIDs)
-
-			var presetApps []model.Software
-			for _, sw := range a.managed {
-				if len(sw.LaunchPresets) > 0 {
-					presetApps = append(presetApps, sw)
-				}
-			}
+			presetApps := a.reconcileCachePresetApps
 
 			cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
 			a.launcherHeaderBar(layout, visibleCount, hiddenCount, presetApps, cols)
@@ -218,6 +267,7 @@ func (a *App) launcherPageView() {
 				ui.Dynamic(func() {
 					_ = a.homeRev.Get()
 					_ = a.launcherRev.Get()
+					_ = a.launcherBatchSelRev.Get()
 					_ = a.launcherPage.searchQuery.Get()
 					layout := a.reconciledLauncherLayout()
 					cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
@@ -524,12 +574,12 @@ func (a *App) launcherHeaderBar(
 			width: 40,
 			render: func(_ bool) {
 				iconButton("btn-launcher-refresh", iconRefresh, tr.Refresh, false, false, nil).OnClick(func() {
-					a.reloadHome()
+					a.refreshHomeForce()
 				})
 			},
 			renderMenu: func(m *ui.Menu) {
 				m.Item(tr.Refresh).Icon(menuIconRefresh).OnClick(func() {
-					a.reloadHome()
+					a.refreshHomeForce()
 				})
 			},
 		})
@@ -594,10 +644,7 @@ func (a *App) launcherBatchBar(layout launcher.Layout, cols int) {
 	p := palette()
 	tr := a.tr()
 
-	managedByID := make(map[string]model.Software, len(a.managed))
-	for _, sw := range a.managed {
-		managedByID[sw.ID] = sw
-	}
+	managedByID := a.launcherManagedByID()
 
 	var selectableIDs []string
 	trimmedQuery := strings.TrimSpace(a.launcherPage.searchQuery.Peek())
@@ -640,7 +687,7 @@ func (a *App) launcherBatchBar(layout launcher.Layout, cols int) {
 			for _, id := range selectableIDs {
 				a.launcherBatchSelected[id] = true
 			}
-			a.bumpLauncher()
+			bumpSig(a.launcherBatchSelRev)
 		})
 		ui.Button(tr.BatchInvertSelection).Key("lbatch-invert").
 			Disabled(len(selectableIDs) == 0).OnClick(func() {
@@ -654,12 +701,12 @@ func (a *App) launcherBatchBar(layout launcher.Layout, cols int) {
 					a.launcherBatchSelected[id] = true
 				}
 			}
-			a.bumpLauncher()
+			bumpSig(a.launcherBatchSelRev)
 		})
 		ui.Button(tr.BatchClearSelection).Key("lbatch-clear").
 			Disabled(selectedCount == 0).OnClick(func() {
 			a.launcherBatchSelected = make(map[string]bool)
-			a.bumpLauncher()
+			bumpSig(a.launcherBatchSelRev)
 		})
 
 		ui.Spacer()
@@ -917,11 +964,7 @@ func (a *App) buildLauncherNavItems(st *launcherViewState) (navItems []launcher.
 	cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
 	gridW, _ := launcher.GridPixelSize(cols, 1, tileGridUnit, tileGridGap)
 	baseLayout := a.reconciledLauncherLayout()
-
-	managedByID = make(map[string]model.Software, len(a.managed))
-	for _, sw := range a.managed {
-		managedByID[sw.ID] = sw
-	}
+	managedByID = a.launcherManagedByID()
 	tileByID = make(map[string]launcher.TileConfig)
 
 	trimmedQuery := strings.TrimSpace(st.searchQuery.Peek())
@@ -976,10 +1019,10 @@ func (a *App) buildLauncherNavItems(st *launcherViewState) (navItems []launcher.
 
 func (a *App) canUseLauncherKeys(st *launcherViewState, isOverlay bool) bool {
 	if isOverlay {
-		if a.hasOverlayModalOpen() {
+		if !a.launcherVisible || a.hasOverlayModalOpen() {
 			return false
 		}
-	} else if a.anyModalOpen() {
+	} else if a.page.Peek() != pageLauncher || a.anyModalOpen() {
 		return false
 	}
 	return st.editingGroupID == "" && !st.editingFolderTitle
@@ -1017,8 +1060,7 @@ func (a *App) navigateLauncherSpatial(st *launcherViewState, isOverlay bool, dir
 	}
 	nextID := launcher.NavigateSpatial(navItems, st.selectedID, dir)
 	if nextID != st.selectedID {
-		st.selectedID = nextID
-		a.bumpLauncher()
+		st.setSelectedID(nextID)
 	}
 }
 
@@ -1157,10 +1199,23 @@ func (a *App) updateTileDragPreview(c *ui.Context, st *launcherViewState, baseLa
 	bumpSig(st.dragRev)
 }
 
+type launcherScrollBand struct {
+	minY float32
+	maxY float32
+}
+
+type visibleTileSpec struct {
+	id         string
+	tile       launcher.TileConfig
+	sw         model.Software
+	x, y, w, h float32
+}
+
 func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWFn func() float32) {
 	c := ui.Current()
 	p := palette()
 	tr := a.tr()
+	sizeR := c.Size()
 
 	if st.groupGridBoxes == nil {
 		st.groupGridBoxes = make(map[string]ui.Element)
@@ -1171,8 +1226,27 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 	if st.tileRects == nil {
 		st.tileRects = make(map[string]ui.Rect)
 	}
+	if st.mountedTiles == nil {
+		st.mountedTiles = make(map[string]*mountedTileRef)
+	}
 
-	// 键盘导航、回车启动与 Escape 快捷键（随当前磁贴面板生命周期注册一次）
+	// 面板级共享 3D 按压倾斜动画（同一时刻最多按压一个磁贴，从 3N 个动画降至 3 个）
+	rotX := ui.AnimateTo(st.tiltTargetX.Get, ui.Animation{Duration: 95 * time.Millisecond})
+	rotY := ui.AnimateTo(st.tiltTargetY.Get, ui.Animation{Duration: 95 * time.Millisecond})
+	tiltScale := ui.AnimateTo(st.tiltTargetS.Get, ui.Animation{Duration: 95 * time.Millisecond})
+
+	// 仅在拖拽进行中按需通知已挂载磁贴重绘（空闲时零开销）
+	ui.Effect(func() {
+		if !st.dragActiveSig.Get() {
+			return
+		}
+		_ = st.dragRev.Get()
+		for _, ref := range st.mountedTiles {
+			ref.el.Repaint()
+		}
+	})
+
+	// 键盘导航、回车启动与 Escape 快捷键（随当前磁贴面板生命周期注册一次，页面隐藏时自动忽略）
 	ui.Shortcut(0, ui.KeyEnter, func() {
 		a.submitLauncherSearch(st, isOverlay)
 	})
@@ -1193,6 +1267,13 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 		}
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if isOverlay {
+			if !a.launcherVisible {
+				return
+			}
+		} else if a.page.Peek() != pageLauncher {
+			return
+		}
 		if st.editingGroupID != "" {
 			st.editingGroupID = ""
 			st.editingGroupText.Set("")
@@ -1212,26 +1293,45 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 			a.bumpLauncher()
 		} else if strings.TrimSpace(st.searchQuery.Peek()) != "" {
 			st.searchQuery.Set("")
-			st.selectedID = ""
+			st.setSelectedID("")
 			a.bumpLauncher()
 		} else if isOverlay {
 			a.HideFloatingLauncher()
 		}
 	})
 
-	// 面板级光标位置跟踪，用于驱动 Fluent Reveal Highlight（仅重绘，不重建树）
+	// 面板级光标位置跟踪，仅重绘距光标 115px 内的已挂载磁贴（消除全量 Effect 重绘风暴）
+	const revealRadius = float32(115)
 	boardHost := ui.Column().Style(style.Grow(1), style.MinHeight(0))
 	boardHost.OnPointerMove(func(x, y float32) {
 		b := boardHost.Bounds()
 		st.pointerOver = true
 		st.winMX = b.X + x
 		st.winMY = b.Y + y
-		bumpSig(st.pointerRev)
+		if st.drag.active {
+			return
+		}
+		mx, my := st.winMX, st.winMY
+		for _, ref := range st.mountedTiles {
+			r := ref.el.Bounds()
+			near := r.W > 0 && r.H > 0 &&
+				mx >= r.X-revealRadius && mx <= r.X+r.W+revealRadius &&
+				my >= r.Y-revealRadius && my <= r.Y+r.H+revealRadius
+			if near || ref.revealed {
+				ref.revealed = near
+				ref.el.Repaint()
+			}
+		}
 	})
 	boardHost.OnHover(func(in bool) {
 		if !in {
 			st.pointerOver = false
-			bumpSig(st.pointerRev)
+			for _, ref := range st.mountedTiles {
+				if ref.revealed {
+					ref.revealed = false
+					ref.el.Repaint()
+				}
+			}
 		}
 	})
 
@@ -1246,6 +1346,28 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 			boardW = 720
 		}
 		return launcher.ComputeGroupColumns(boardW-8, gridW, groupColGap)
+	})
+
+	// 量化滚动视口区间（每 208px 步进 + 220px 上下缓冲），驱动磁贴虚拟化挂载
+	const bandStep = float32(208)
+	const overscanPx = float32(220)
+	bandMemo := ui.NewMemo(func() launcherScrollBand {
+		sy := st.scrollState.Y()
+		vh := sizeR.Get().Height
+		if vh <= 0 {
+			vh = 720
+		}
+		boardH := vh - 140
+		if boardH < 360 {
+			boardH = 360
+		}
+		bucket := float32(int(sy/bandStep)) * bandStep
+		top := bucket - overscanPx
+		if top < 0 {
+			top = 0
+		}
+		bot := bucket + bandStep + boardH + overscanPx
+		return launcherScrollBand{minY: top, maxY: bot}
 	})
 
 	scrollKey := "launcher-page-scroll"
@@ -1264,14 +1386,12 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 				cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
 				gridW, _ := launcher.GridPixelSize(cols, 1, tileGridUnit, tileGridGap)
 
-				managedByID := make(map[string]model.Software, len(a.managed))
-				for _, sw := range a.managed {
-					managedByID[sw.ID] = sw
-				}
-				baseLayout := a.reconciledLauncherLayout()
+				a.ensureReconcileCache()
+				managedByID := a.reconcileCacheManagedByID
+				baseLayout := a.reconcileCacheLayout
 				trimmedQuery := strings.TrimSpace(query)
 
-				if trimmedQuery == "" && launcher.CountVisibleTiles(baseLayout) == 0 {
+				if trimmedQuery == "" && a.reconcileCacheVisibleCount == 0 {
 					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
 						ui.Column().Style(
 							style.MaxWidth(420), style.Padding(28, 32), style.Gap(12), style.Radius(14),
@@ -1299,7 +1419,7 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 					if len(matched) == 0 {
 						emptySearchView(tr.LauncherNoSearchResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
 							st.searchQuery.Set("")
-							st.selectedID = ""
+							st.setSelectedID("")
 							a.bumpLauncher()
 						})
 						return
@@ -1314,18 +1434,35 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 						}
 					}
 					if !selValid && len(searchPlaced) > 0 {
-						st.selectedID = searchPlaced[0].Tile.EffectiveID()
+						st.setSelectedID(searchPlaced[0].Tile.EffectiveID())
 					}
 					_, gh := launcher.GridPixelSize(cols, searchRows, tileGridUnit, tileGridGap)
 					sGridW, _ := launcher.GridPixelSize(cols, 1, tileGridUnit, tileGridGap)
 					board := ui.Box().Key("launcher-search-grid").Style(style.Width(sGridW), style.Height(gh))
 					board.Children(func() {
-						for _, pt := range searchPlaced {
-							if sw, ok := managedByID[pt.Tile.SoftwareID]; ok {
+						ui.For(func() []visibleTileSpec {
+							band := bandMemo.Get()
+							selID := st.selectedSig.Get()
+							out := make([]visibleTileSpec, 0, min(len(searchPlaced), 40))
+							for _, pt := range searchPlaced {
+								sw, ok := managedByID[pt.Tile.SoftwareID]
+								if !ok {
+									continue
+								}
 								x, y, w, h := launcher.TileRect(pt, tileGridUnit, tileGridGap)
-								a.renderTileCard(st, isOverlay, "", pt.Tile, sw, x, y, w, h, baseLayout, managedByID, cols, false)
+								tid := pt.Tile.EffectiveID()
+								if tid == selID || (y+h >= band.minY && y <= band.maxY) {
+									out = append(out, visibleTileSpec{
+										id: tid, tile: pt.Tile, sw: sw, x: x, y: y, w: w, h: h,
+									})
+								}
 							}
-						}
+							return out
+						}, func(sp visibleTileSpec) string {
+							return sp.id
+						}, func(sp visibleTileSpec) {
+							a.renderTileCard(st, isOverlay, "", sp.tile, sp.sw, sp.x, sp.y, sp.w, sp.h, baseLayout, managedByID, cols, false, rotX, rotY, tiltScale)
+						})
 					})
 					return
 				}
@@ -1333,7 +1470,7 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 				// 保持普通视图下选中项有效
 				if st.selectedID != "" {
 					if tl, _ := launcher.FindTileByID(baseLayout, st.selectedID); tl == nil || tl.IsFolder() {
-						st.selectedID = ""
+						st.setSelectedID("")
 					}
 				}
 
@@ -1370,12 +1507,15 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 				ui.Row().Style(style.Gap(groupColGap), style.Padding(2, 4, 20, 0), style.Align(style.Start)).Children(func() {
 					for colIdx, groupIndices := range colAssignments {
 						ui.Column().Key(colKeyPrefix+strconv.Itoa(colIdx)).Style(style.Width(gridW), style.Gap(20)).Children(func() {
+							var colTopY float32 = 2
 							for _, gIdx := range groupIndices {
 								if gIdx < 0 || gIdx >= len(baseLayout.Groups) {
 									continue
 								}
 								g := baseLayout.Groups[gIdx]
-								a.renderLauncherGroup(st, isOverlay, g, totalGroups, baseLayout, cols, gridW, managedByID)
+								groupGridTopY := colTopY + 36
+								a.renderLauncherGroup(st, isOverlay, g, totalGroups, baseLayout, cols, gridW, managedByID, groupGridTopY, bandMemo, rotX, rotY, tiltScale)
+								colTopY += estimateGroupH(g) + 20
 							}
 						})
 					}
@@ -1386,6 +1526,9 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 
 	// 悬浮绘制正在拖拽的磁贴（置于窗口顶层 Overlay，跟随光标平滑移动且不卸载拖拽源节点）
 	ui.Show(func() bool {
+		if !st.dragActiveSig.Get() {
+			return false
+		}
 		_ = st.dragRev.Get()
 		return st.drag.active && st.drag.tileID != "" && strings.TrimSpace(st.searchQuery.Peek()) == ""
 	}, func() {
@@ -1437,6 +1580,9 @@ func (a *App) renderLauncherGroup(
 	cols int,
 	gridW float32,
 	managedByID map[string]model.Software,
+	groupGridTopY float32,
+	bandMemo *ui.Memo[launcherScrollBand],
+	rotX, rotY, tiltScale *ui.Animated,
 ) {
 	p := palette()
 	tr := a.tr()
@@ -1553,46 +1699,49 @@ func (a *App) renderLauncherGroup(
 			}
 
 			if inBatchMode && len(g.Tiles) > 0 {
-				allGroupChecked := true
-				for _, tl := range g.Tiles {
-					if !a.launcherBatchSelected[tl.EffectiveID()] {
-						allGroupChecked = false
-						break
-					}
-				}
-				grpBtnLabel := tr.BatchSelectGroup
-				if allGroupChecked {
-					grpBtnLabel = tr.BatchDeselectGroup
-				}
-				var stateAttr style.Attr
-				fg := style.Palette.TextMuted
-				if allGroupChecked {
-					stateAttr = style.Of(style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4)))
-					fg = style.Palette.Accent
-				} else {
-					stateAttr = style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))
-				}
-				grpSelBtn := ui.ButtonBase().Key(headerKey+"-batch-sel").Style(
-					style.Height(22), style.Padding(0, 8), style.Radius(999),
-					style.Align(style.Center), style.Justify(style.Center),
-					style.Cursor(style.CursorPointer), stateAttr,
-				).Label(grpBtnLabel)
-				grpSelBtn.Children(func() {
-					ui.Text(grpBtnLabel).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true))
-				})
-				grpSelBtn.OnClick(func() {
-					if a.launcherBatchSelected == nil {
-						a.launcherBatchSelected = make(map[string]bool)
-					}
+				ui.Dynamic(func() {
+					_ = a.launcherBatchSelRev.Get()
+					allGroupChecked := true
 					for _, tl := range g.Tiles {
-						tid := tl.EffectiveID()
-						if allGroupChecked {
-							delete(a.launcherBatchSelected, tid)
-						} else {
-							a.launcherBatchSelected[tid] = true
+						if !a.launcherBatchSelected[tl.EffectiveID()] {
+							allGroupChecked = false
+							break
 						}
 					}
-					a.bumpLauncher()
+					grpBtnLabel := tr.BatchSelectGroup
+					if allGroupChecked {
+						grpBtnLabel = tr.BatchDeselectGroup
+					}
+					var stateAttr style.Attr
+					fg := style.Palette.TextMuted
+					if allGroupChecked {
+						stateAttr = style.Of(style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.4)))
+						fg = style.Palette.Accent
+					} else {
+						stateAttr = style.Hover(style.Background(style.Palette.Text.Alpha(0.08)))
+					}
+					grpSelBtn := ui.ButtonBase().Key(headerKey+"-batch-sel").Style(
+						style.Height(22), style.Padding(0, 8), style.Radius(999),
+						style.Align(style.Center), style.Justify(style.Center),
+						style.Cursor(style.CursorPointer), stateAttr,
+					).Label(grpBtnLabel)
+					grpSelBtn.Children(func() {
+						ui.Text(grpBtnLabel).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true))
+					})
+					grpSelBtn.OnClick(func() {
+						if a.launcherBatchSelected == nil {
+							a.launcherBatchSelected = make(map[string]bool)
+						}
+						for _, tl := range g.Tiles {
+							tid := tl.EffectiveID()
+							if allGroupChecked {
+								delete(a.launcherBatchSelected, tid)
+							} else {
+								a.launcherBatchSelected[tid] = true
+							}
+						}
+						bumpSig(a.launcherBatchSelRev)
+					})
 				})
 			}
 
@@ -1657,6 +1806,9 @@ func (a *App) renderLauncherGroup(
 		gridBox := ui.Box().Key(keyPrefix+"grid-"+g.ID).Style(
 			style.Width(gridW),
 			style.Height(func() float32 {
+				if !st.dragActiveSig.Get() {
+					return baseGH
+				}
 				_ = st.dragRev.Get()
 				if st.drag.active && st.drag.groupRows != nil {
 					if r, ok := st.drag.groupRows[gid]; ok && r > 0 {
@@ -1670,10 +1822,40 @@ func (a *App) renderLauncherGroup(
 		st.groupGridBoxes[g.ID] = gridBox
 
 		var expandedFolder *launcher.TileConfig
+		for i := range g.Tiles {
+			if st.expandedFolderID == g.Tiles[i].EffectiveID() && g.Tiles[i].IsFolder() {
+				cp := g.Tiles[i]
+				expandedFolder = &cp
+				break
+			}
+		}
+
+		// 预计算组内每个磁贴的静态坐标，供视口虚拟化快速过滤
+		allTileSpecs := make([]visibleTileSpec, 0, len(g.Tiles))
+		for _, tl := range g.Tiles {
+			tid := tl.EffectiveID()
+			var sw model.Software
+			if !tl.IsFolder() {
+				var ok bool
+				sw, ok = managedByID[tl.SoftwareID]
+				if !ok {
+					continue
+				}
+			}
+			cw, rh := launcher.TileSpan(tl.Size)
+			tx, ty, tw, th := launcher.TilePixelRect(tl.X, tl.Y, cw, rh, tileGridUnit, tileGridGap)
+			allTileSpecs = append(allTileSpecs, visibleTileSpec{
+				id: tid, tile: tl, sw: sw, x: tx, y: ty, w: tw, h: th,
+			})
+		}
+
 		gridBox.Children(func() {
 			// 空分组提示框（拖拽占位框落入该组时自动隐藏）
 			if len(g.Tiles) == 0 {
 				ui.Show(func() bool {
+					if !st.dragActiveSig.Get() {
+						return true
+					}
 					_ = st.dragRev.Get()
 					return !(st.drag.active && st.drag.hasPlaceholder && st.drag.placeholderGroupID == gid)
 				}, func() {
@@ -1690,6 +1872,9 @@ func (a *App) renderLauncherGroup(
 
 			// 1. 渲染半透明避让占位预览框 (Placeholder)
 			ui.Show(func() bool {
+				if !st.dragActiveSig.Get() {
+					return false
+				}
 				_ = st.dragRev.Get()
 				return st.drag.active && st.drag.hasPlaceholder && st.drag.placeholderGroupID == gid
 			}, func() {
@@ -1726,25 +1911,30 @@ func (a *App) renderLauncherGroup(
 				).PassThrough(true)
 			})
 
-			// 2. 渲染分组内所有磁贴（拖拽期间不卸载源节点，通过 LivePose 平滑避让、LiveOpacity 隐形源磁贴）
-			for _, tl := range g.Tiles {
-				tid := tl.EffectiveID()
-				if st.expandedFolderID == tid && tl.IsFolder() {
-					cp := tl
-					expandedFolder = &cp
+			// 2. 按滚动视口区间虚拟化渲染分组内磁贴（始终保留当前拖拽/展开文件夹磁贴）
+			ui.For(func() []visibleTileSpec {
+				band := bandMemo.Get()
+				dragActive := st.dragActiveSig.Get()
+				var dragID string
+				if dragActive {
+					dragID = st.drag.tileID
 				}
-				var sw model.Software
-				if !tl.IsFolder() {
-					var ok bool
-					sw, ok = managedByID[tl.SoftwareID]
-					if !ok {
-						continue
+				out := make([]visibleTileSpec, 0, min(len(allTileSpecs), 36))
+				for _, sp := range allTileSpecs {
+					absTop := groupGridTopY + sp.y
+					absBot := absTop + sp.h
+					if (dragActive && sp.id == dragID) ||
+						(st.expandedFolderID != "" && sp.id == st.expandedFolderID) ||
+						(absBot >= band.minY && absTop <= band.maxY) {
+						out = append(out, sp)
 					}
 				}
-				cw, rh := launcher.TileSpan(tl.Size)
-				tx, ty, tw, th := launcher.TilePixelRect(tl.X, tl.Y, cw, rh, tileGridUnit, tileGridGap)
-				a.renderTileCard(st, isOverlay, g.ID, tl, sw, tx, ty, tw, th, baseLayout, managedByID, cols, !inBatchMode)
-			}
+				return out
+			}, func(sp visibleTileSpec) string {
+				return sp.id
+			}, func(sp visibleTileSpec) {
+				a.renderTileCard(st, isOverlay, g.ID, sp.tile, sp.sw, sp.x, sp.y, sp.w, sp.h, baseLayout, managedByID, cols, !inBatchMode, rotX, rotY, tiltScale)
+			})
 		})
 
 		// 3. 若当前组内有展开的磁贴文件夹，在分组网格下方内联展开抽屉
@@ -1765,6 +1955,7 @@ func (a *App) renderTileCard(
 	managedByID map[string]model.Software,
 	cols int,
 	allowDrag bool,
+	rotX, rotY, tiltScale *ui.Animated,
 ) {
 	c := ui.Current()
 	p := palette()
@@ -1774,8 +1965,6 @@ func (a *App) renderTileCard(
 	size := launcher.NormalizeTileSize(tile.Size)
 	label := a.tileDisplayName(tile, sw, tr)
 	inBatchMode := !isOverlay && a.launcherBatchMode
-	isBatchChecked := inBatchMode && a.launcherBatchSelected[tid]
-	isSelected := !tile.IsFolder() && st.selectedID == tid
 	isExpandedFolder := tile.IsFolder() && st.expandedFolderID == tid
 
 	bg, fg, mutedFg, restBorder, fixedDark := resolveTileColors(tile.BgColor)
@@ -1785,18 +1974,13 @@ func (a *App) renderTileCard(
 		keyPrefix = "ov-tile-"
 	}
 
-	// 3D 按压倾斜动画目标信号 (Fluent Tilt Effect)
-	tiltTargetX := ui.NewSignal(float32(0))
-	tiltTargetY := ui.NewSignal(float32(0))
-	tiltTargetS := ui.NewSignal(float32(1))
-	rotX := ui.AnimateTo(tiltTargetX.Get, ui.Animation{Duration: 95 * time.Millisecond})
-	rotY := ui.AnimateTo(tiltTargetY.Get, ui.Animation{Duration: 95 * time.Millisecond})
-	tiltScale := ui.AnimateTo(tiltTargetS.Get, ui.Animation{Duration: 95 * time.Millisecond})
-
-	// 拖拽实时避让平滑位移动画（仅在允许拖拽的分组网格中启用）
+	// 拖拽实时避让平滑位移动画（仅在拖拽激活时读取 dragRev，空闲零订阅开销）
 	var dodgeX, dodgeY *ui.Animated
 	if allowDrag && groupID != "" {
 		dodgeX = ui.AnimateTo(func() float32 {
+			if !st.dragActiveSig.Get() {
+				return 0
+			}
 			_ = st.dragRev.Get()
 			if st.drag.active && st.drag.tileID != tid && st.drag.previewPos != nil {
 				if pt, ok := st.drag.previewPos[tid]; ok {
@@ -1806,6 +1990,9 @@ func (a *App) renderTileCard(
 			return 0
 		}, ui.Animation{Duration: 150 * time.Millisecond})
 		dodgeY = ui.AnimateTo(func() float32 {
+			if !st.dragActiveSig.Get() {
+				return 0
+			}
 			_ = st.dragRev.Get()
 			if st.drag.active && st.drag.tileID != tid && st.drag.previewPos != nil {
 				if pt, ok := st.drag.previewPos[tid]; ok {
@@ -1823,6 +2010,9 @@ func (a *App) renderTileCard(
 			style.Width(w), style.Height(h), style.Radius(tileRadius),
 			style.Background(bg), style.Overflow(style.Clip), style.Cursor(style.CursorPointer),
 			ui.LiveOpacity(func() float32 {
+				if !st.dragActiveSig.Get() {
+					return 1
+				}
 				_ = st.dragRev.Get()
 				if st.drag.active && st.drag.tileID == tid {
 					return 0
@@ -1831,13 +2021,17 @@ func (a *App) renderTileCard(
 			}),
 			ui.LivePose(func() style.Transform {
 				var dx, dy float32
-				if dodgeX != nil {
+				if dodgeX != nil && st.dragActiveSig.Get() {
 					dx = dodgeX.Get()
 					dy = dodgeY.Get()
 				}
-				rx := rotX.Get()
-				ry := rotY.Get()
-				sc := tiltScale.Get()
+				var rx, ry float32
+				sc := float32(1)
+				if st.tiltTileSel != nil && st.tiltTileSel.Is(tid) {
+					rx = rotX.Get()
+					ry = rotY.Get()
+					sc = tiltScale.Get()
+				}
 				if dx == 0 && dy == 0 && rx == 0 && ry == 0 && sc == 1 {
 					return style.Transform{}
 				}
@@ -1854,6 +2048,18 @@ func (a *App) renderTileCard(
 				return trf
 			}),
 		).Label(label)
+
+	// 注册到已挂载磁贴表，供面板级空间高光过滤与拖拽重绘精确触发，卸载时自动清理
+	mountKey := keyPrefix + tid
+	if st.mountedTiles != nil {
+		ref := &mountedTileRef{el: btn}
+		st.mountedTiles[mountKey] = ref
+		ui.OnCleanup(func() {
+			if st.mountedTiles[mountKey] == ref {
+				delete(st.mountedTiles, mountKey)
+			}
+		})
+	}
 
 	if tile.IsPreset() {
 		if pr, ok := a.findLaunchPreset(sw, tile.PresetID); ok {
@@ -1873,17 +2079,26 @@ func (a *App) renderTileCard(
 		btn.Repaint()
 	})
 
-	// 光标移动与拖拽状态变更时仅重绘边框与高光，不重建任何节点
-	ui.Effect(func() {
-		_ = st.pointerRev.Get()
-		_ = st.dragRev.Get()
-		btn.Repaint()
-	})
+	// O(1) 选择器订阅：选中项变更时仅重绘旧项与新项 2 个磁贴，零节点重建
+	if !tile.IsFolder() && st.selectedSel != nil {
+		ui.Effect(func() {
+			_ = st.selectedSel.Is(tid)
+			btn.Repaint()
+		})
+	}
+	if inBatchMode {
+		ui.Effect(func() {
+			_ = a.launcherBatchSelRev.Get()
+			btn.Repaint()
+		})
+	}
 
 	resetTilt := func() {
-		tiltTargetX.Set(0)
-		tiltTargetY.Set(0)
-		tiltTargetS.Set(1)
+		if st.tiltTileSig.Peek() == tid {
+			st.tiltTargetX.Set(0)
+			st.tiltTargetY.Set(0)
+			st.tiltTargetS.Set(1)
+		}
 	}
 	applyTilt := func(lx, ly float32) {
 		if w <= 0 || h <= 0 {
@@ -1895,9 +2110,10 @@ func (a *App) renderTileCard(
 		if size == launcher.TileSizeLarge || size == launcher.TileSizeWide {
 			maxDeg = 4.0
 		}
-		tiltTargetX.Set(-ny * maxDeg)
-		tiltTargetY.Set(nx * maxDeg)
-		tiltTargetS.Set(0.965)
+		st.tiltTileSig.Set(tid)
+		st.tiltTargetX.Set(-ny * maxDeg)
+		st.tiltTargetY.Set(nx * maxDeg)
+		st.tiltTargetS.Set(0.965)
 	}
 
 	// 处理 3D 按压倾斜与自由拖拽事件（源节点不卸载，指针捕获全程保持）
@@ -1949,6 +2165,7 @@ func (a *App) renderTileCard(
 						targetRow:     tile.Y,
 						hasTarget:     true,
 					}
+					st.dragActiveSig.Set(true)
 				}
 				if dragStarted && st.drag.active && st.drag.tileID == tid {
 					st.drag.accumDX = dx
@@ -2003,6 +2220,8 @@ func (a *App) renderTileCard(
 		if st.drag.active && st.drag.tileID == tid {
 			return
 		}
+		isBatchChecked := inBatchMode && a.launcherBatchSelected[tid]
+		isSelected := !tile.IsFolder() && st.selectedID == tid
 		isMergeCandidate := st.drag.active && st.drag.mergeCandidateID == tid
 		switch {
 		case isBatchChecked:
@@ -2044,23 +2263,27 @@ func (a *App) renderTileCard(
 			a.renderTileContent(tile, sw, size, label, fg, mutedFg)
 		}
 		if inBatchMode {
-			var markStyle style.Attr
-			if isBatchChecked {
-				markStyle = style.Background(style.Palette.Accent)
-			} else {
-				markStyle = style.Of(style.Background(p.card.Alpha(0.85)), style.BorderWidth(1.5), style.BorderColor(p.borderStrong))
-			}
-			badge := ui.Box().Key(keyPrefix+"batch-mark-"+tid).Style(
-				style.Width(18), style.Height(18), style.Radius(9),
-				style.Position(style.Absolute), style.Top(5), style.Right(5),
-				style.Align(style.Center), style.Justify(style.Center),
-				markStyle,
-			).PassThrough(true)
-			if isBatchChecked {
-				badge.Children(func() {
-					ui.Icon(iconCheck).Style(style.FontSize(11), style.TextColor(style.Hex("#ffffff")))
-				})
-			}
+			ui.Dynamic(func() {
+				_ = a.launcherBatchSelRev.Get()
+				isBatchChecked := a.launcherBatchSelected[tid]
+				var markStyle style.Attr
+				if isBatchChecked {
+					markStyle = style.Background(style.Palette.Accent)
+				} else {
+					markStyle = style.Of(style.Background(p.card.Alpha(0.85)), style.BorderWidth(1.5), style.BorderColor(p.borderStrong))
+				}
+				badge := ui.Box().Key(keyPrefix+"batch-mark-"+tid).Style(
+					style.Width(18), style.Height(18), style.Radius(9),
+					style.Position(style.Absolute), style.Top(5), style.Right(5),
+					style.Align(style.Center), style.Justify(style.Center),
+					markStyle,
+				).PassThrough(true)
+				if isBatchChecked {
+					badge.Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(11), style.TextColor(style.Hex("#ffffff")))
+					})
+				}
+			})
 		}
 	})
 
@@ -2073,8 +2296,12 @@ func (a *App) renderTileCard(
 			if a.launcherBatchSelected == nil {
 				a.launcherBatchSelected = make(map[string]bool)
 			}
-			a.launcherBatchSelected[tid] = !isBatchChecked
-			a.bumpLauncher()
+			if a.launcherBatchSelected[tid] {
+				delete(a.launcherBatchSelected, tid)
+			} else {
+				a.launcherBatchSelected[tid] = true
+			}
+			bumpSig(a.launcherBatchSelRev)
 			return
 		}
 		if tile.IsFolder() {
@@ -2087,8 +2314,7 @@ func (a *App) renderTileCard(
 			a.bumpLauncher()
 			return
 		}
-		st.selectedID = tid
-		a.bumpLauncher()
+		st.setSelectedID(tid)
 		a.launchTile(tile, sw, isOverlay)
 	})
 }
@@ -2098,10 +2324,7 @@ func (a *App) renderFloatingDraggedTile(st *launcherViewState) {
 	tile := st.drag.tile
 	w, h := st.drag.tileW, st.drag.tileH
 
-	managedByID := make(map[string]model.Software, len(a.managed))
-	for _, sw := range a.managed {
-		managedByID[sw.ID] = sw
-	}
+	managedByID := a.launcherManagedByID()
 	var sw model.Software
 	if !tile.IsFolder() {
 		sw = managedByID[tile.SoftwareID]
@@ -2182,13 +2405,12 @@ func (a *App) renderTileContent(
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(14, 14, 34, 14), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
 				a.renderTileSoftwareIcon(exePath, 64, fg)
 				ui.Dynamic(func() {
-					_ = a.metaRev.Get()
 					sub := filepath.Base(exePath)
 					if isPreset {
 						if pr, ok := a.findLaunchPreset(sw, tile.PresetID); ok && strings.TrimSpace(pr.Args) != "" {
 							sub = pr.Args
 						}
-					} else if ver := formatVersionBadge(a.versionFor(sw)); ver != "" {
+					} else if ver := formatVersionBadge(a.trackedVersionFor(sw)); ver != "" {
 						sub = ver + " · " + sub
 					}
 					if sub != "" {
@@ -2418,13 +2640,14 @@ func (a *App) renderExpandedFolderDrawer(
 }
 
 func (a *App) renderTileSoftwareIcon(exePath string, px float32, fg style.Color) {
+	if exePath == "" {
+		ui.Icon(iconAppDefault).Style(style.FontSize(px*0.72), style.TextColor(fg))
+		return
+	}
 	ui.Dynamic(func() {
-		_ = a.metaRev.Get()
-		if exePath != "" {
-			if meta := a.ensureExeMeta(exePath); meta != nil && meta.icon != nil {
-				ui.Image(meta.icon).Fit(ui.Contain).Style(style.Width(px), style.Height(px))
-				return
-			}
+		if meta := a.trackExeMeta(exePath); meta != nil && meta.icon != nil {
+			ui.Image(meta.icon).Fit(ui.Contain).Style(style.Width(px), style.Height(px))
+			return
 		}
 		ui.Icon(iconAppDefault).Style(style.FontSize(px*0.72), style.TextColor(fg))
 	})

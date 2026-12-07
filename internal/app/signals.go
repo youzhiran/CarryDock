@@ -14,14 +14,35 @@ func bumpSig(sig *ui.Signal[uint64]) {
 }
 
 func newLauncherViewState() launcherViewState {
+	selectedSig := ui.NewSignal("")
+	tiltTileSig := ui.NewSignal("")
 	return launcherViewState{
 		searchQuery:      ui.NewSignal(""),
 		focusSearchSeq:   ui.NewSignal(uint64(0)),
+		selectedSig:      selectedSig,
+		selectedSel:      ui.NewSelector(selectedSig),
 		scrollState:      ui.NewScrollState(),
 		dragRev:          ui.NewSignal(uint64(0)),
+		dragActiveSig:    ui.NewSignal(false),
 		pointerRev:       ui.NewSignal(uint64(0)),
+		tiltTileSig:      tiltTileSig,
+		tiltTileSel:      ui.NewSelector(tiltTileSig),
+		tiltTargetX:      ui.NewSignal(float32(0)),
+		tiltTargetY:      ui.NewSignal(float32(0)),
+		tiltTargetS:      ui.NewSignal(float32(1)),
+		mountedTiles:     make(map[string]*mountedTileRef),
 		editingGroupText: ui.NewSignal(""),
 		folderTitleDraft: ui.NewSignal(""),
+	}
+}
+
+func (st *launcherViewState) setSelectedID(id string) {
+	if st == nil {
+		return
+	}
+	st.selectedID = id
+	if st.selectedSig != nil {
+		st.selectedSig.Set(id)
 	}
 }
 
@@ -29,11 +50,17 @@ func (st *launcherViewState) resetDrag() {
 	if st == nil {
 		return
 	}
+	wasActive := st.drag.active
 	if st.drag.mergeTimerCancel != nil {
 		st.drag.mergeTimerCancel()
 	}
 	st.drag = tileDragState{}
-	bumpSig(st.dragRev)
+	if st.dragActiveSig != nil {
+		st.dragActiveSig.Set(false)
+	}
+	if wasActive {
+		bumpSig(st.dragRev)
+	}
 }
 
 func (a *App) initSignals() {
@@ -58,6 +85,7 @@ func (a *App) initSignals() {
 
 	a.searchQuery = ui.NewSignal("")
 	a.homeFocusSearchSeq = ui.NewSignal(uint64(0))
+	a.homeBatchSelRev = ui.NewSignal(uint64(0))
 	a.homeScrollState = ui.NewScrollState()
 
 	a.archiveSearch = ui.NewSignal("")
@@ -124,6 +152,8 @@ func (a *App) initSignals() {
 
 	a.launcherPage = newLauncherViewState()
 	a.launcherOverlay = newLauncherViewState()
+	a.launcherVisibleSig = ui.NewSignal(false)
+	a.launcherBatchSelRev = ui.NewSignal(uint64(0))
 
 	a.extFolderModalOpen = ui.NewSignal(false)
 	a.extFolderSearch = ui.NewSignal("")
@@ -145,13 +175,19 @@ func (a *App) initSignals() {
 	a.batchNewGroupName = ui.NewSignal("")
 }
 
-func (a *App) bumpHome()     { bumpSig(a.homeRev) }
+func (a *App) bumpHome() {
+	a.reconcileCacheValid = false
+	bumpSig(a.homeRev)
+}
 func (a *App) bumpArchive()  { bumpSig(a.archiveRev) }
 func (a *App) bumpSettings() { bumpSig(a.settingsRev) }
-func (a *App) bumpLauncher() { bumpSig(a.launcherRev) }
-func (a *App) bumpMeta()     { bumpSig(a.metaRev) }
-func (a *App) bumpUpdate()   { bumpSig(a.updateRev) }
-func (a *App) bumpModal()    { bumpSig(a.modalRev) }
+func (a *App) bumpLauncher() {
+	a.reconcileCacheValid = false
+	bumpSig(a.launcherRev)
+}
+func (a *App) bumpMeta()   { bumpSig(a.metaRev) }
+func (a *App) bumpUpdate() { bumpSig(a.updateRev) }
+func (a *App) bumpModal()  { bumpSig(a.modalRev) }
 
 func (a *App) bumpAll() {
 	a.bumpHome()

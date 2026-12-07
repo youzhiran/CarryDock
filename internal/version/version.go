@@ -13,8 +13,8 @@ import (
 // 构建时可通过 -ldflags 或 MYGO_LDFLAGS 注入：
 // -X carrydock/internal/version.Version=... -X carrydock/internal/version.BuildNumber=... -X 'carrydock/internal/version.BuildTime=...'
 var (
-	Version     = "0.9.4"
-	BuildNumber = "109"
+	Version     = "0.9.5"
+	BuildNumber = "110"
 	BuildTime   = "dev"
 )
 

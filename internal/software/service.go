@@ -487,6 +487,18 @@ func (s *Service) GetSoftwareList() ([]model.Software, error) {
 	}
 	backupDir := filepath.Join(archDir, backupSubfolderName)
 
+	// 预建归一化路径索引表，将目录与归档匹配从 O(N*M) 降至 O(N+M)
+	managedInstallSet := make(map[string]struct{}, len(managed))
+	managedArchiveSet := make(map[string]struct{}, len(managed))
+	for _, m := range managed {
+		if m.InstallPath != "" {
+			managedInstallSet[strings.ToLower(filepath.Clean(m.InstallPath))] = struct{}{}
+		}
+		if m.ArchivePath != "" {
+			managedArchiveSet[strings.ToLower(filepath.Clean(m.ArchivePath))] = struct{}{}
+		}
+	}
+
 	// 扫描安装目录下未托管的一级子目录（使用完整路径比对归档目录及 CarryDock 自身 data 目录，避免误判）。
 	installPath := s.settings.GetInstallPath()
 	dataDir := filepath.Dir(s.settings.ConfigFilePath())
@@ -507,14 +519,7 @@ func (s *Service) GetSoftwareList() ([]model.Software, error) {
 					(dataDir != "" && winutil.SamePath(fullPath, dataDir)) {
 					continue
 				}
-				isManaged := false
-				for _, m := range managed {
-					if winutil.SamePath(m.InstallPath, fullPath) {
-						isManaged = true
-						break
-					}
-				}
-				if !isManaged {
+				if _, isManaged := managedInstallSet[strings.ToLower(filepath.Clean(fullPath))]; !isManaged {
 					unknownInstalls = append(unknownInstalls, model.Software{
 						ID:            fullPath,
 						Name:          name,
@@ -541,14 +546,7 @@ func (s *Service) GetSoftwareList() ([]model.Software, error) {
 					continue
 				}
 				fullPath := filepath.Join(archDir, ent.Name())
-				isManaged := false
-				for _, m := range managed {
-					if winutil.SamePath(m.ArchivePath, fullPath) {
-						isManaged = true
-						break
-					}
-				}
-				if !isManaged {
+				if _, isManaged := managedArchiveSet[strings.ToLower(filepath.Clean(fullPath))]; !isManaged {
 					unknownArchives = append(unknownArchives, model.Software{
 						ID:            fullPath,
 						Name:          ent.Name(),

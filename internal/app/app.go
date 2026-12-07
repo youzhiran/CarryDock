@@ -66,11 +66,44 @@ type exeMeta struct {
 	desc    string
 	version string
 	icon    *ui.Bitmap
+	rev     *ui.Signal[uint64]
+}
+
+func (m *exeMeta) signal() *ui.Signal[uint64] {
+	if m.rev == nil {
+		m.rev = ui.NewSignal(uint64(0))
+	}
+	return m.rev
 }
 
 type altExecEntry struct {
 	loading bool
 	paths   []string
+	rev     *ui.Signal[uint64]
+}
+
+func (e *altExecEntry) signal() *ui.Signal[uint64] {
+	if e.rev == nil {
+		e.rev = ui.NewSignal(uint64(0))
+	}
+	return e.rev
+}
+
+type exeMetaResult struct {
+	cacheKey string
+	desc     string
+	version  string
+	icon     *ui.Bitmap
+}
+
+type altExecResult struct {
+	cacheKey string
+	paths    []string
+}
+
+type mountedTileRef struct {
+	el       ui.Element
+	revealed bool
 }
 
 type tileDragState struct {
@@ -106,15 +139,24 @@ type launcherViewState struct {
 	searchQuery        *ui.Signal[string]
 	focusSearchSeq     *ui.Signal[uint64]
 	selectedID         string
+	selectedSig        *ui.Signal[string]
+	selectedSel        *ui.Selector[string]
 	hasPendingNavDir   bool
 	pendingNavDir      launcher.Direction
 	scrollState        *ui.ScrollState
 	drag               tileDragState
 	dragRev            *ui.Signal[uint64]
+	dragActiveSig      *ui.Signal[bool]
 	pointerRev         *ui.Signal[uint64]
 	pointerOver        bool
 	winMX              float32
 	winMY              float32
+	tiltTileSig        *ui.Signal[string]
+	tiltTileSel        *ui.Selector[string]
+	tiltTargetX        *ui.Signal[float32]
+	tiltTargetY        *ui.Signal[float32]
+	tiltTargetS        *ui.Signal[float32]
+	mountedTiles       map[string]*mountedTileRef
 	groupGridBoxes     map[string]ui.Element
 	groupGridRects     map[string]ui.Rect
 	tileRects          map[string]ui.Rect
@@ -168,6 +210,7 @@ type App struct {
 	// 主页状态
 	managed            []model.Software
 	unmanaged          []model.Software
+	homeLoaded         bool
 	homeLoading        bool
 	homeNotConfigured  bool
 	useGrid            bool
@@ -178,11 +221,18 @@ type App struct {
 	homeFocusSearchSeq *ui.Signal[uint64]
 	homeBatchMode      bool
 	homeBatchSelected  map[string]bool
+	homeBatchSelRev    *ui.Signal[uint64]
 	homeScrollState    *ui.ScrollState
 
 	// 可执行文件元数据与备选程序异步缓存（按小写路径索引）
-	exeCache map[string]*exeMeta
-	altCache map[string]*altExecEntry
+	exeCache           map[string]*exeMeta
+	altCache           map[string]*altExecEntry
+	metaSem            chan struct{}
+	altSem             chan struct{}
+	metaFlushMu        sync.Mutex
+	metaFlushScheduled bool
+	pendingExeResults  []exeMetaResult
+	pendingAltResults  []altExecResult
 
 	// 归档管理与备份文件状态
 	archives             []model.Software
@@ -396,12 +446,25 @@ type App struct {
 	tray                  *mygo.Tray
 	launcherWin           *mygo.Window
 	launcherVisible       bool
+	launcherVisibleSig    *ui.Signal[bool]
 	launcherLastBlurAt    time.Time
 	launcherOverlayPinned bool
 	registeredHotkey      string
 	launcherHotkeyErr     string
 	quitting              bool
 	pendingShowMain       bool
+
+	// 启动器 Reconcile 结果缓存（避免同帧多次深拷贝与二维网格重排）
+	reconcileCacheValid        bool
+	reconcileCacheHomeRev      uint64
+	reconcileCacheLauncherRev  uint64
+	reconcileCacheCols         int
+	reconcileCacheManagedLen   int
+	reconcileCacheManagedPtr   *model.Software
+	reconcileCacheLayout       launcher.Layout
+	reconcileCacheManagedByID  map[string]model.Software
+	reconcileCacheVisibleCount int
+	reconcileCachePresetApps   []model.Software
 
 	// 设置页：启动器选项草稿状态
 	setLauncherEnabled      *ui.Signal[bool]
@@ -448,6 +511,7 @@ type App struct {
 	launcherHiddenModalOverlay   bool
 	launcherBatchMode            bool
 	launcherBatchSelected        map[string]bool
+	launcherBatchSelRev          *ui.Signal[uint64]
 
 	// 批量删除与批量新建分组弹窗
 	batchDeleteModalOpen   *ui.Signal[bool]
@@ -489,6 +553,8 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		installedFontMap: make(map[string]string),
 		exeCache:         make(map[string]*exeMeta),
 		altCache:         make(map[string]*altExecEntry),
+		metaSem:          make(chan struct{}, 6),
+		altSem:           make(chan struct{}, 3),
 		linkedPaths:      make(map[string]bool),
 		linkedSoftware:   make(map[string]model.Software),
 		extDraft:         make(map[string]bool),
@@ -712,17 +778,21 @@ func (a *App) requestNavigate(target pageID) {
 func (a *App) navigateNow(target pageID) {
 	a.stopHotkeyRecording(true)
 	a.page.Set(target)
-	a.reorderMode = false
+	if a.reorderMode {
+		a.reorderMode = false
+		a.bumpHome()
+	}
 	a.exitHomeBatchMode()
 	a.exitLauncherBatchMode()
 	switch target {
 	case pageHome:
-		a.reloadHome()
-	case pageLauncher:
-		if len(a.managed) == 0 && len(a.unmanaged) == 0 && !a.homeLoading {
+		if !a.homeLoaded && !a.homeLoading && !a.homeNotConfigured && len(a.managed) == 0 && len(a.unmanaged) == 0 {
 			a.reloadHome()
 		}
-		a.bumpLauncher()
+	case pageLauncher:
+		if !a.homeLoaded && !a.homeLoading && !a.homeNotConfigured && len(a.managed) == 0 && len(a.unmanaged) == 0 {
+			a.reloadHome()
+		}
 	case pageArchive, pageBackup:
 		a.reloadArchives()
 	case pageSettings:
@@ -801,7 +871,7 @@ func (a *App) registerGlobalShortcuts() {
 	refresh := guard(func() {
 		switch a.page.Peek() {
 		case pageHome, pageLauncher:
-			a.reloadHome()
+			a.refreshHomeForce()
 		case pageArchive, pageBackup:
 			a.reloadArchives()
 		}
@@ -911,6 +981,18 @@ func (a *App) mainShellView(c *ui.Context) {
 			a.sidebarView(c)
 
 			// 主内容卡片容器：在 Mica 材质上呈现 Windows 11 风格圆角分层工作区
+			// 主页与启动器采用懒挂载 + Hidden 保活策略，切换时零节点销毁与重建
+			homeMounted := ui.NewSignal(a.page.Peek() == pageHome)
+			launcherMounted := ui.NewSignal(a.page.Peek() == pageLauncher)
+			ui.Watch(a.page.Get, func(pg, _ pageID) {
+				switch pg {
+				case pageHome:
+					homeMounted.Set(true)
+				case pageLauncher:
+					launcherMounted.Set(true)
+				}
+			})
+
 			ui.Column().Style(
 				s.Grow(1),
 				s.Background(p.canvas),
@@ -923,12 +1005,30 @@ func (a *App) mainShellView(c *ui.Context) {
 					return s.Attr{}
 				}),
 			).Children(func() {
-				ui.DynamicOn(a.page.Get, func(pg pageID) {
+				ui.Show(homeMounted, func() {
+					ui.Box().Key("page-host-home").
+						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0)).
+						Hidden(func() bool { return a.page.Get() != pageHome }).
+						Children(func() {
+							a.homeView()
+						})
+				})
+				ui.Show(launcherMounted, func() {
+					ui.Box().Key("page-host-launcher").
+						Style(s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0)).
+						Hidden(func() bool { return a.page.Get() != pageLauncher }).
+						Children(func() {
+							a.launcherPageView()
+						})
+				})
+				ui.DynamicOn(func() pageID {
+					pg := a.page.Get()
+					if pg == pageHome || pg == pageLauncher {
+						return ""
+					}
+					return pg
+				}, func(pg pageID) {
 					switch pg {
-					case pageHome:
-						a.homeView()
-					case pageLauncher:
-						a.launcherPageView()
 					case pageArchive:
 						a.archiveView()
 					case pageBackup:
@@ -1035,7 +1135,7 @@ func (a *App) sidebarView(c *ui.Context) {
 		a.navButton(pageLauncher, iconTiles, tr.NavLauncher, func() int {
 			_ = a.homeRev.Get()
 			_ = a.launcherRev.Get()
-			return launcher.CountVisibleTiles(a.reconciledLauncherLayout())
+			return a.launcherVisibleTileCount()
 		}, nil)
 		a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
 			_ = a.archiveRev.Get()
@@ -1201,6 +1301,7 @@ func (a *App) navButton(id pageID, ico *ui.SVG, label string, badgeCountFn func(
 }
 
 // ensureExeMeta 异步提取并缓存指定可执行文件的图标、FileDescription 和原生版本号。
+// 通过有界并发工作池 + 批量合帧刷新 + 单条目信号，消除大列表加载时的 O(N²) 信号风暴与磁盘抖动。
 func (a *App) ensureExeMeta(exePath string) *exeMeta {
 	if exePath == "" {
 		return nil
@@ -1209,12 +1310,16 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 	if m, ok := a.exeCache[key]; ok {
 		return m
 	}
-	m := &exeMeta{loading: true}
+	m := &exeMeta{loading: true, rev: ui.NewSignal(uint64(0))}
 	a.exeCache[key] = m
 
 	p, cacheKey := exePath, key
 	hasWindow := a.win != nil
 	a.runAsync(func() {
+		if a.metaSem != nil {
+			a.metaSem <- struct{}{}
+			defer func() { <-a.metaSem }()
+		}
 		metaInfo := winutil.GetFileMetadata(p)
 		var pngBytes []byte
 		if b, err := winutil.ExtractIconPNG(p, 64); err == nil && len(b) > 0 {
@@ -1229,20 +1334,24 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 			bmp, _ = ui.DecodeBitmap(pngBytes)
 		}
 		logger.Debug("提取可执行文件元数据完成: %s (说明=%q, 版本=%q, 图标=%v)", p, metaInfo.Description, metaInfo.Version, bmp != nil)
-		a.update(func() {
-			entry, ok := a.exeCache[cacheKey]
-			if !ok {
-				entry = &exeMeta{}
-				a.exeCache[cacheKey] = entry
-			}
-			entry.loading = false
-			entry.desc = metaInfo.Description
-			entry.version = metaInfo.Version
-			entry.icon = bmp
-			a.bumpMeta()
-		})
+		a.enqueueMetaResult(exeMetaResult{
+			cacheKey: cacheKey,
+			desc:     metaInfo.Description,
+			version:  metaInfo.Version,
+			icon:     bmp,
+		}, nil)
 	})
 
+	return m
+}
+
+// trackExeMeta 读取并订阅指定可执行文件的元数据信号（仅在该条目完成或全局清空缓存时触发局部更新）。
+func (a *App) trackExeMeta(exePath string) *exeMeta {
+	_ = a.metaRev.Get()
+	m := a.ensureExeMeta(exePath)
+	if m != nil {
+		_ = m.signal().Get()
+	}
 	return m
 }
 
@@ -1255,26 +1364,87 @@ func (a *App) ensureAltExecutables(installPath string) *altExecEntry {
 	if e, ok := a.altCache[key]; ok {
 		return e
 	}
-	e := &altExecEntry{loading: true}
+	e := &altExecEntry{loading: true, rev: ui.NewSignal(uint64(0))}
 	a.altCache[key] = e
 
 	dir, cacheKey := installPath, key
 	a.runAsync(func() {
+		if a.altSem != nil {
+			a.altSem <- struct{}{}
+			defer func() { <-a.altSem }()
+		}
 		paths := a.softwareSvc.FindExecutablesInDirectory(dir)
 		logger.Debug("扫描软件目录备选可执行程序完成: %s (共 %d 项)", dir, len(paths))
-		a.update(func() {
-			entry, ok := a.altCache[cacheKey]
-			if !ok {
-				entry = &altExecEntry{}
-				a.altCache[cacheKey] = entry
-			}
-			entry.loading = false
-			entry.paths = paths
-			a.bumpMeta()
+		a.enqueueMetaResult(exeMetaResult{}, &altExecResult{
+			cacheKey: cacheKey,
+			paths:    paths,
 		})
 	})
 
 	return e
+}
+
+// trackAltExecutables 读取并订阅指定目录备选可执行程序的局部信号。
+func (a *App) trackAltExecutables(installPath string) *altExecEntry {
+	_ = a.metaRev.Get()
+	e := a.ensureAltExecutables(installPath)
+	if e != nil {
+		_ = e.signal().Get()
+	}
+	return e
+}
+
+func (a *App) enqueueMetaResult(exeRes exeMetaResult, altRes *altExecResult) {
+	a.metaFlushMu.Lock()
+	if exeRes.cacheKey != "" {
+		a.pendingExeResults = append(a.pendingExeResults, exeRes)
+	}
+	if altRes != nil && altRes.cacheKey != "" {
+		a.pendingAltResults = append(a.pendingAltResults, *altRes)
+	}
+	needSchedule := !a.metaFlushScheduled
+	if needSchedule {
+		a.metaFlushScheduled = true
+	}
+	a.metaFlushMu.Unlock()
+
+	if needSchedule {
+		a.update(a.flushMetaResults)
+	}
+}
+
+func (a *App) flushMetaResults() {
+	a.metaFlushMu.Lock()
+	exeBatch := a.pendingExeResults
+	a.pendingExeResults = nil
+	altBatch := a.pendingAltResults
+	a.pendingAltResults = nil
+	a.metaFlushScheduled = false
+	a.metaFlushMu.Unlock()
+
+	for _, res := range exeBatch {
+		entry, ok := a.exeCache[res.cacheKey]
+		if !ok {
+			entry = &exeMeta{rev: ui.NewSignal(uint64(0))}
+			a.exeCache[res.cacheKey] = entry
+		}
+		entry.loading = false
+		entry.desc = res.desc
+		entry.version = res.version
+		entry.icon = res.icon
+		bumpSig(entry.signal())
+	}
+
+	for _, res := range altBatch {
+		entry, ok := a.altCache[res.cacheKey]
+		if !ok {
+			entry = &altExecEntry{rev: ui.NewSignal(uint64(0))}
+			a.altCache[res.cacheKey] = entry
+		}
+		entry.loading = false
+		entry.paths = res.paths
+		bumpSig(entry.signal())
+	}
 }
 
 func (a *App) clearSoftwareCaches() {
@@ -1295,9 +1465,30 @@ func (a *App) displayNameFor(sw model.Software) string {
 	return sw.Name
 }
 
+func (a *App) trackedDisplayNameFor(sw model.Software) string {
+	if strings.TrimSpace(sw.CustomName) != "" {
+		return sw.CustomName
+	}
+	if sw.Status == model.StatusManaged && sw.ExecutablePath != "" {
+		if meta := a.trackExeMeta(sw.ExecutablePath); meta != nil && meta.desc != "" {
+			return meta.desc
+		}
+	}
+	return sw.Name
+}
+
 func (a *App) versionFor(sw model.Software) string {
 	if sw.Status == model.StatusManaged && sw.InstallExists && sw.ExecutablePath != "" {
 		return a.versionForPath(sw.ExecutablePath)
+	}
+	return ""
+}
+
+func (a *App) trackedVersionFor(sw model.Software) string {
+	if sw.Status == model.StatusManaged && sw.InstallExists && sw.ExecutablePath != "" {
+		if meta := a.trackExeMeta(sw.ExecutablePath); meta != nil {
+			return meta.version
+		}
 	}
 	return ""
 }
@@ -1330,8 +1521,7 @@ func formatVersionBadge(ver string) string {
 func (a *App) renderSoftwareIcon(sw model.Software, size float32) {
 	if sw.Status == model.StatusManaged && sw.ExecutablePath != "" {
 		ui.Dynamic(func() {
-			_ = a.metaRev.Get()
-			meta := a.ensureExeMeta(sw.ExecutablePath)
+			meta := a.trackExeMeta(sw.ExecutablePath)
 			if meta != nil && meta.loading {
 				ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Spinner().Style(s.Width(min(size*0.6, 20)), s.Height(min(size*0.6, 20)))

@@ -165,11 +165,11 @@ func (a *App) ShowFloatingLauncher() {
 	a.launcherVisible = true
 	a.launcherOverlay.searchQuery.Set("")
 	bumpSig(a.launcherOverlay.focusSearchSeq)
-	a.launcherOverlay.selectedID = ""
+	a.launcherOverlay.setSelectedID("")
 	a.launcherOverlay.hasPendingNavDir = false
 	a.launcherOverlay.resetDrag()
 	a.launcherOverlay.expandedFolderID = ""
-	a.bumpLauncher()
+	a.launcherVisibleSig.Set(true)
 	if a.win == nil {
 		return
 	}
@@ -183,6 +183,7 @@ func (a *App) ShowFloatingLauncher() {
 // HideFloatingLauncher 隐藏悬浮磁贴启动器面板并清理其附属弹窗状态。
 func (a *App) HideFloatingLauncher() {
 	a.launcherVisible = false
+	a.launcherVisibleSig.Set(false)
 	a.launcherOverlay.hasPendingNavDir = false
 	a.launcherOverlay.resetDrag()
 	a.launcherOverlay.expandedFolderID = ""
@@ -197,7 +198,6 @@ func (a *App) HideFloatingLauncher() {
 	if a.launcherHiddenModalOverlay {
 		a.launcherHiddenModalOpen.Set(false)
 	}
-	a.bumpLauncher()
 	if a.launcherWin != nil {
 		a.launcherWin.Hide()
 	}
@@ -347,14 +347,16 @@ func (a *App) LauncherOverlayView() {
 				})
 			})
 
-			// 磁贴主体区
+			// 磁贴主体区（仅在悬浮窗可见时挂载，隐藏时零订阅零重建）
 			ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Padding(12, 16, 6, 16)).Children(func() {
-				a.renderLauncherBoard(&a.launcherOverlay, true, func() float32 {
-					w := sizeR.Get().Width
-					if w <= 0 {
-						w = 720
-					}
-					return w - 36
+				ui.Show(a.launcherVisibleSig, func() {
+					a.renderLauncherBoard(&a.launcherOverlay, true, func() float32 {
+						w := sizeR.Get().Width
+						if w <= 0 {
+							w = 720
+						}
+						return w - 36
+					})
 				})
 			})
 

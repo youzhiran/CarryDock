@@ -24,6 +24,9 @@ func (a *App) enterHomeBatchMode() {
 }
 
 func (a *App) exitHomeBatchMode() {
+	if !a.homeBatchMode && len(a.homeBatchSelected) == 0 {
+		return
+	}
 	a.homeBatchMode = false
 	a.homeBatchSelected = nil
 	a.bumpHome()
@@ -175,6 +178,9 @@ func (a *App) enterLauncherBatchMode() {
 }
 
 func (a *App) exitLauncherBatchMode() {
+	if !a.launcherBatchMode && len(a.launcherBatchSelected) == 0 {
+		return
+	}
 	a.launcherBatchMode = false
 	a.launcherBatchSelected = nil
 	a.bumpLauncher()
