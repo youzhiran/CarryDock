@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"time"
 
 	"carrydock/internal/i18n"
@@ -258,6 +259,15 @@ func (a *App) QuitApp() {
 	a.quitting = true
 	a.cleanupBeforeQuit()
 	mygo.App.Quit()
+}
+
+// QuitForUpdate 在自动更新脚本启动后优雅清理托盘、快捷键、窗口与单实例监听并退出进程；
+// 同时设置短超时兜底，防止主事件循环异常驻留阻塞更新替换。
+func (a *App) QuitForUpdate() {
+	a.QuitApp()
+	time.AfterFunc(2*time.Second, func() {
+		os.Exit(0)
+	})
 }
 
 // LauncherOverlayView 是独立悬浮磁贴启动器窗口的 MyGo 1.0 原生 UI 视图函数。

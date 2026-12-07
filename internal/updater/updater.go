@@ -302,9 +302,9 @@ func (s *Service) DownloadUpdate(ctx context.Context, downloadURL, savePath stri
 	return nil
 }
 
-// InstallUpdate 安全解压更新包、生成带安全引号且保护 data/ 目录的更新脚本，并拉起更新后退出当前进程。
-// 修复了原版用 configFilePath.indexOf('data') 截断目录的致命 bug、Zip-Slip 漏洞以及配置文件不存在时崩溃的问题。
-func (s *Service) InstallUpdate(updateZipPath string) error {
+// LaunchUpdate 安全解压更新包、生成带安全引号且保护 data/ 目录的更新脚本，并拉起更新脚本。
+// 返回 nil 表示更新脚本已成功启动，调用方应尽快优雅退出当前应用进程以便脚本替换可执行文件。
+func (s *Service) LaunchUpdate(updateZipPath string) error {
 	exePath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("无法确定当前可执行文件路径: %w", err)
@@ -362,6 +362,14 @@ func (s *Service) InstallUpdate(updateZipPath string) error {
 	if err := winutil.LaunchBatchScript(scriptPath); err != nil {
 		_ = os.RemoveAll(tempDir)
 		return fmt.Errorf("启动更新脚本失败: %w", err)
+	}
+	return nil
+}
+
+// InstallUpdate 启动更新脚本并立即退出当前进程（供非 UI 场景直接调用）。
+func (s *Service) InstallUpdate(updateZipPath string) error {
+	if err := s.LaunchUpdate(updateZipPath); err != nil {
+		return err
 	}
 	os.Exit(0)
 	return nil
@@ -453,17 +461,22 @@ func buildUpdateScript(p updateScriptParams) string {
 		pidStr := strconv.Itoa(p.OldPID)
 		lines = append(lines,
 			fmt.Sprintf(`set "oldPid=%s"`, pidStr),
-			"for /l %%i in (1,1,30) do (",
+			"for /l %%i in (1,1,15) do (",
 			`    tasklist /FI "PID eq %oldPid%" 2>nul | find "%oldPid%" >nul`,
 			"    if errorlevel 1 goto :wait_done",
 			"    timeout /t 1 /nobreak >nul",
 			")",
+			`taskkill /PID %oldPid% /F >nul 2>nul`,
 			":wait_done",
-			"timeout /t 1 /nobreak >nul",
 		)
 	} else {
 		lines = append(lines, "timeout /t 2 /nobreak >nul")
 	}
+	// 清理同目录下可能仍在托盘驻留的其他旧版实例（仅精确匹配当前安装目录的可执行文件路径，不依赖 WMI/CIM 服务）
+	lines = append(lines,
+		`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$dir = $env:appDir; $targets = @(); if ($env:oldExeName) { $targets += [System.IO.Path]::Combine($dir, $env:oldExeName).ToLowerInvariant() }; if ($env:exeName) { $targets += [System.IO.Path]::Combine($dir, $env:exeName).ToLowerInvariant() }; $targets = $targets | Select-Object -Unique; Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = $null; try { $p = $_.Path } catch {}; $p -and ($targets -contains $p.ToLowerInvariant()) } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }" >nul 2>nul`,
+		"timeout /t 1 /nobreak >nul",
+	)
 
 	lines = append(lines,
 		"",

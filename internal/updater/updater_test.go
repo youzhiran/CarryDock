@@ -66,6 +66,7 @@ func TestCleanupLegacyFiles(t *testing.T) {
 	mustWrite("data/flutter_assets/fonts/MaterialIcons-Regular.otf", []byte("font"))
 	mustWrite("update_script.bat", []byte("@echo off\r\necho CarryDock Auto Update Script\r\n"))
 	mustWrite("config_backup.bin", []byte(`{"install_path":"D:\\Portable"}`))
+	mustWrite("CarryDock.exe.update.bak", []byte("old-exe-bak"))
 
 	// 应保留的文件与目录
 	mustWrite("CarryDock.exe", []byte("mz"))
@@ -93,6 +94,7 @@ func TestCleanupLegacyFiles(t *testing.T) {
 	}
 	mustNotExist("update_script.bat")
 	mustNotExist("config_backup.bin")
+	mustNotExist("CarryDock.exe.update.bak")
 
 	mustExist("CarryDock.exe")
 	mustExist("data/app_data.json")
@@ -158,6 +160,8 @@ func TestBuildUpdateScript(t *testing.T) {
 		`set "exeName=CarryDock.exe"`,
 		`set "oldPid=4242"`,
 		`tasklist /FI "PID eq %oldPid%" 2>nul | find "%oldPid%" >nul`,
+		`taskkill /PID %oldPid% /F >nul 2>nul`,
+		`Get-Process -ErrorAction SilentlyContinue`,
 		`move /y "%appDir%\%oldExeName%" "%appDir%\%oldExeName%.update.bak" >nul`,
 		`robocopy "%srcDir%" "%appDir%" /E /XD data ~archives /R:5 /W:1 >nul`,
 		`if %errorlevel% GEQ 8 (`,

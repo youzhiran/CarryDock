@@ -122,6 +122,24 @@ func CleanupLegacyFiles(appDir string) []string {
 		}
 	}
 
+	// 清理历史更新中因旧进程占用而残留的 *.exe.update.bak 备份文件
+	if entries, err := os.ReadDir(cleanDir); err == nil {
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			name := ent.Name()
+			if strings.HasSuffix(strings.ToLower(name), ".exe.update.bak") {
+				p := filepath.Join(cleanDir, name)
+				if info, statErr := os.Lstat(p); statErr == nil && info.Mode().IsRegular() {
+					if os.Remove(p) == nil {
+						removed = append(removed, name)
+					}
+				}
+			}
+		}
+	}
+
 	return removed
 }
 

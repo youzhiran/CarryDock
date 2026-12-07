@@ -1,12 +1,15 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"carrydock/internal/logger"
 	"carrydock/internal/winutil"
@@ -93,17 +96,69 @@ func (s *JSONStorage) FilePath() string {
 	return s.dbPath
 }
 
+const (
+	storageIOAttempts = 5
+	storageIORetryGap = 40 * time.Millisecond
+)
+
+func readFileWithRetry(path string) ([]byte, error) {
+	var lastErr error
+	for attempt := range storageIOAttempts {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			if len(bytes.TrimSpace(raw)) == 0 && attempt+1 < storageIOAttempts {
+				// 避免撞上另一进程非原子回退写入瞬间的空文件窗口
+				time.Sleep(storageIORetryGap)
+				continue
+			}
+			return raw, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		lastErr = err
+		if attempt+1 < storageIOAttempts {
+			time.Sleep(storageIORetryGap)
+		}
+	}
+	return nil, lastErr
+}
+
+// readFromDiskLocked 从磁盘读取配置；仅在文件合法不存在或解析成功时返回 nil 错误，
+// 避免临时占用/读取失败导致空配置污染内存缓存或覆写原配置文件。
+func (s *JSONStorage) readFromDiskLocked() (map[string]any, error) {
+	raw, err := readFileWithRetry(s.dbPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]any{}, nil
+		}
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return map[string]any{}, nil
+	}
+	data := map[string]any{}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	return data, nil
+}
+
 func (s *JSONStorage) readLocked(forceReload bool) map[string]any {
 	if s.cache != nil && !forceReload {
 		return s.cache
 	}
-	data := map[string]any{}
-	raw, err := os.ReadFile(s.dbPath)
-	if err == nil && len(raw) > 0 {
-		if err := json.Unmarshal(raw, &data); err != nil {
-			logger.Error("解析配置文件失败 (%s): %v", s.dbPath, err)
-			data = map[string]any{}
+	data, err := s.readFromDiskLocked()
+	if err != nil {
+		logger.Error("读取配置文件失败 (%s): %v", s.dbPath, err)
+		if s.cache != nil {
+			return s.cache
 		}
+		// 读取失败时不将空 map 写入 s.cache，确保后续读取可以自动重试恢复
+		return map[string]any{}
 	}
 	s.cache = data
 	return s.cache
@@ -117,13 +172,23 @@ func (s *JSONStorage) writeLocked(data map[string]any) error {
 	if err != nil {
 		return err
 	}
-	// 先写入同目录临时文件再原子重命名，避免写入中途崩溃造成配置清空。
+	// 先写入同目录临时文件再原子重命名（带短暂重试），避免写入中途崩溃或瞬时占用造成配置清空。
 	tmpPath := fmt.Sprintf("%s.tmp.%d", s.dbPath, os.Getpid())
 	if err := os.WriteFile(tmpPath, encoded, 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, s.dbPath); err != nil {
-		// Windows 上若目标被短时占用，尝试直接覆盖写入并清理临时文件。
+	var renameErr error
+	for attempt := range storageIOAttempts {
+		renameErr = os.Rename(tmpPath, s.dbPath)
+		if renameErr == nil {
+			break
+		}
+		if attempt+1 < storageIOAttempts {
+			time.Sleep(storageIORetryGap)
+		}
+	}
+	if renameErr != nil {
+		// Windows 上若目标仍被占用，尝试直接覆盖写入并清理临时文件。
 		_ = os.Remove(tmpPath)
 		if writeErr := os.WriteFile(s.dbPath, encoded, 0o644); writeErr != nil {
 			return writeErr
@@ -210,7 +275,10 @@ func (s *JSONStorage) Set(key string, value any) error {
 	defer s.mu.Unlock()
 
 	return winutil.WithFileLock(s.lockPath, func() error {
-		data := s.readLocked(true)
+		data, err := s.readFromDiskLocked()
+		if err != nil {
+			return fmt.Errorf("读取配置文件失败，已取消写入以免覆盖原配置: %w", err)
+		}
 		if value == nil {
 			delete(data, key)
 		} else {
@@ -229,7 +297,10 @@ func (s *JSONStorage) SetBatch(updates map[string]any) error {
 	defer s.mu.Unlock()
 
 	return winutil.WithFileLock(s.lockPath, func() error {
-		data := s.readLocked(true)
+		data, err := s.readFromDiskLocked()
+		if err != nil {
+			return fmt.Errorf("读取配置文件失败，已取消写入以免覆盖原配置: %w", err)
+		}
 		for k, v := range updates {
 			if v == nil {
 				delete(data, k)

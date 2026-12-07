@@ -1526,14 +1526,22 @@ func (a *App) startDownloadAndInstallUpdate() {
 			a.bumpUpdate()
 		})
 
-		if err := a.updaterSvc.InstallUpdate(savePath); err != nil {
+		if err := a.updaterSvc.LaunchUpdate(savePath); err != nil {
 			a.update(func() {
 				a.updateInstalling = false
 				a.updateFailed = true
 				a.updateStatus = i18n.Fmt(a.tr().UpdateFailedFmt, err.Error())
 				a.bumpUpdate()
 			})
+			return
 		}
+		// 优雅退出以销毁托盘、注销快捷键并关闭单实例监听，同时设置硬超时兜底确保进程必然退出。
+		time.AfterFunc(3*time.Second, func() {
+			os.Exit(0)
+		})
+		a.update(func() {
+			a.QuitForUpdate()
+		})
 	})
 }
 
