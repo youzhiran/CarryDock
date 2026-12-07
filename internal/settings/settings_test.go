@@ -458,3 +458,45 @@ func TestLauncherSettings(t *testing.T) {
 		t.Fatalf("expected persisted gridCols=8, got %d", svc.GetLauncherGridCols())
 	}
 }
+
+func TestExternalFolderPrefsLifecycle(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	root := `C:\Users\Demo\Downloads`
+	igA := `C:\Users\Demo\Downloads\setupA.exe`
+	igB := `C:\Users\Demo\Downloads\setupB.exe`
+
+	if err := svc.UpsertExternalFolderPref(root, "exe", 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddExternalFolderIgnoredPaths(root, []string{igA, igB, igA}); err != nil {
+		t.Fatal(err)
+	}
+
+	pref, ok := svc.GetExternalFolderPref(`c:\users\demo\downloads\`)
+	if !ok {
+		t.Fatalf("expected saved external folder pref")
+	}
+	if pref.Mode != "exe" || pref.MaxDepth != 2 || len(pref.IgnoredPaths) != 2 {
+		t.Fatalf("unexpected pref: %+v", pref)
+	}
+
+	// 导入 setupA 后自动从忽略列表移除
+	if err := svc.UpsertExternalFolderPref(root, "exe", 3, []string{igA}); err != nil {
+		t.Fatal(err)
+	}
+	pref, _ = svc.GetExternalFolderPref(root)
+	if pref.MaxDepth != 3 || len(pref.IgnoredPaths) != 1 {
+		t.Fatalf("expected depth=3 and 1 remaining ignored path, got %+v", pref)
+	}
+
+	// 清空忽略列表
+	if err := svc.ClearExternalFolderIgnoredPaths(root); err != nil {
+		t.Fatal(err)
+	}
+	pref, _ = svc.GetExternalFolderPref(root)
+	if len(pref.IgnoredPaths) != 0 {
+		t.Fatalf("expected ignored paths cleared, got %+v", pref.IgnoredPaths)
+	}
+}

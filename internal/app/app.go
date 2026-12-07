@@ -524,6 +524,21 @@ type App struct {
 	batchNewGroupName      *ui.Signal[string]
 	batchNewGroupErr       string
 
+	// 刷新后软件维护与外部文件夹变更检查弹窗
+	maintModalOpen       *ui.Signal[bool]
+	maintReport          *software.MaintenanceReport
+	maintInvalidChecked  map[string]bool
+	maintInvalidAction   map[string]string
+	maintRepairExeChoice map[string]string
+	maintAddedChecked    map[string]bool
+	maintAddedExeChoice  map[string]string
+	maintTouchedRoots    map[string]bool
+	maintRescanningRoots map[string]bool
+	maintRescanSeq       map[string]uint64
+	maintIgnoreUnchecked *ui.Signal[bool]
+	maintScroll          *ui.ScrollState
+	homeRefreshSeq       uint64
+
 	// 后台异步任务与启动器布局串行持久化状态
 	bgWG                sync.WaitGroup
 	launcherSaveMu      sync.Mutex
@@ -825,7 +840,8 @@ func (a *App) anyModalOpen() bool {
 		a.launcherHiddenModalOpen.Peek() ||
 		a.extFolderModalOpen.Peek() ||
 		a.batchDeleteModalOpen.Peek() ||
-		a.batchNewGroupModalOpen.Peek()
+		a.batchNewGroupModalOpen.Peek() ||
+		a.maintModalOpen.Peek()
 }
 
 // buildCustomTheme 基于亮/暗基准主题叠加偏好、自定义强调色与字体栈。

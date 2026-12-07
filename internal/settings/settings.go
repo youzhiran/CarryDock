@@ -2,6 +2,7 @@ package settings
 
 import (
 	"cmp"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ const (
 	KeyLauncherHideOnBlur      = "launcher_hide_on_blur"
 	KeyCloseToTray             = "close_to_tray"
 	KeyLauncherGridCols        = "launcher_grid_cols"
+	KeyExternalFolderPrefs     = "external_folder_prefs"
 
 	DefaultExecutableSearchMaxDepth = 3
 	MinSearchDepth                  = 1
@@ -800,4 +802,218 @@ func (s *Service) SaveLauncherGridCols(cols int) error {
 		norm = 8
 	}
 	return s.store.Set(KeyLauncherGridCols, norm)
+}
+
+// ExternalFolderPref 记录外部文件夹的扫描偏好及维护检查中用户忽略的新增项路径。
+type ExternalFolderPref struct {
+	RootDir      string   `json:"rootDir"`
+	Mode         string   `json:"mode,omitempty"`
+	MaxDepth     int      `json:"maxDepth,omitempty"`
+	IgnoredPaths []string `json:"ignoredPaths,omitempty"`
+}
+
+func normalizeExternalPrefPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	return filepath.Clean(trimmed)
+}
+
+func externalPrefPathKey(p string) string {
+	norm := normalizeExternalPrefPath(p)
+	if norm == "" {
+		return ""
+	}
+	return strings.ToLower(norm)
+}
+
+func normalizeIgnoredPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		norm := normalizeExternalPrefPath(raw)
+		if norm == "" {
+			continue
+		}
+		key := strings.ToLower(norm)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, norm)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
+	})
+	return out
+}
+
+// GetExternalFolderPrefs 读取全部已保存的外部文件夹扫描偏好与忽略列表。
+func (s *Service) GetExternalFolderPrefs() []ExternalFolderPref {
+	raw, ok := s.store.GetRaw(KeyExternalFolderPrefs)
+	if !ok || raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var prefs []ExternalFolderPref
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		return nil
+	}
+	out := make([]ExternalFolderPref, 0, len(prefs))
+	seen := make(map[string]struct{}, len(prefs))
+	for _, pref := range prefs {
+		root := normalizeExternalPrefPath(pref.RootDir)
+		key := strings.ToLower(root)
+		if root == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		pref.RootDir = root
+		pref.Mode = strings.ToLower(strings.TrimSpace(pref.Mode))
+		pref.IgnoredPaths = normalizeIgnoredPaths(pref.IgnoredPaths)
+		out = append(out, pref)
+	}
+	return out
+}
+
+// GetExternalFolderPref 按目录路径查找指定外部文件夹的扫描偏好。
+func (s *Service) GetExternalFolderPref(rootDir string) (ExternalFolderPref, bool) {
+	targetKey := externalPrefPathKey(rootDir)
+	if targetKey == "" {
+		return ExternalFolderPref{}, false
+	}
+	for _, pref := range s.GetExternalFolderPrefs() {
+		if externalPrefPathKey(pref.RootDir) == targetKey {
+			return pref, true
+		}
+	}
+	return ExternalFolderPref{}, false
+}
+
+// SaveExternalFolderPrefs 保存全部外部文件夹偏好列表。
+func (s *Service) SaveExternalFolderPrefs(prefs []ExternalFolderPref) error {
+	clean := make([]ExternalFolderPref, 0, len(prefs))
+	seen := make(map[string]struct{}, len(prefs))
+	for _, pref := range prefs {
+		root := normalizeExternalPrefPath(pref.RootDir)
+		key := strings.ToLower(root)
+		if root == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		pref.RootDir = root
+		pref.Mode = strings.ToLower(strings.TrimSpace(pref.Mode))
+		pref.IgnoredPaths = normalizeIgnoredPaths(pref.IgnoredPaths)
+		clean = append(clean, pref)
+	}
+	if len(clean) == 0 {
+		return s.store.Set(KeyExternalFolderPrefs, nil)
+	}
+	return s.store.Set(KeyExternalFolderPrefs, clean)
+}
+
+// UpsertExternalFolderPref 更新或新增外部文件夹的扫描模式与深度，并可顺便从忽略列表中移除已导入路径。
+func (s *Service) UpsertExternalFolderPref(rootDir, mode string, maxDepth int, unignorePaths []string) error {
+	root := normalizeExternalPrefPath(rootDir)
+	targetKey := externalPrefPathKey(root)
+	if targetKey == "" {
+		return nil
+	}
+	unignoreSet := make(map[string]struct{}, len(unignorePaths))
+	for _, p := range unignorePaths {
+		if k := externalPrefPathKey(p); k != "" {
+			unignoreSet[k] = struct{}{}
+		}
+	}
+	prefs := s.GetExternalFolderPrefs()
+	found := false
+	for i := range prefs {
+		if externalPrefPathKey(prefs[i].RootDir) == targetKey {
+			prefs[i].RootDir = root
+			if m := strings.ToLower(strings.TrimSpace(mode)); m != "" {
+				prefs[i].Mode = m
+			}
+			if maxDepth > 0 {
+				prefs[i].MaxDepth = maxDepth
+			}
+			if len(unignoreSet) > 0 && len(prefs[i].IgnoredPaths) > 0 {
+				kept := make([]string, 0, len(prefs[i].IgnoredPaths))
+				for _, ig := range prefs[i].IgnoredPaths {
+					if _, drop := unignoreSet[externalPrefPathKey(ig)]; !drop {
+						kept = append(kept, ig)
+					}
+				}
+				prefs[i].IgnoredPaths = kept
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		prefs = append(prefs, ExternalFolderPref{
+			RootDir:  root,
+			Mode:     strings.ToLower(strings.TrimSpace(mode)),
+			MaxDepth: maxDepth,
+		})
+	}
+	return s.SaveExternalFolderPrefs(prefs)
+}
+
+// AddExternalFolderIgnoredPaths 将若干候选路径加入指定外部文件夹的维护忽略列表。
+func (s *Service) AddExternalFolderIgnoredPaths(rootDir string, paths []string) error {
+	root := normalizeExternalPrefPath(rootDir)
+	targetKey := externalPrefPathKey(root)
+	if targetKey == "" || len(paths) == 0 {
+		return nil
+	}
+	prefs := s.GetExternalFolderPrefs()
+	found := false
+	for i := range prefs {
+		if externalPrefPathKey(prefs[i].RootDir) == targetKey {
+			prefs[i].IgnoredPaths = normalizeIgnoredPaths(append(prefs[i].IgnoredPaths, paths...))
+			found = true
+			break
+		}
+	}
+	if !found {
+		prefs = append(prefs, ExternalFolderPref{
+			RootDir:      root,
+			IgnoredPaths: normalizeIgnoredPaths(paths),
+		})
+	}
+	return s.SaveExternalFolderPrefs(prefs)
+}
+
+// ClearExternalFolderIgnoredPaths 清空指定外部文件夹的忽略列表。
+func (s *Service) ClearExternalFolderIgnoredPaths(rootDir string) error {
+	targetKey := externalPrefPathKey(rootDir)
+	if targetKey == "" {
+		return nil
+	}
+	prefs := s.GetExternalFolderPrefs()
+	changed := false
+	for i := range prefs {
+		if externalPrefPathKey(prefs[i].RootDir) == targetKey && len(prefs[i].IgnoredPaths) > 0 {
+			prefs[i].IgnoredPaths = nil
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.SaveExternalFolderPrefs(prefs)
 }

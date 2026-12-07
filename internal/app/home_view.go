@@ -23,15 +23,18 @@ import (
 )
 
 func (a *App) reloadHome() {
-	a.reloadHomeInternal(false)
+	a.reloadHomeInternal(false, false)
 }
 
-// refreshHomeForce 清空可执行文件与备选程序缓存并强制从磁盘重新加载（用于手动刷新/F5）。
+// refreshHomeForce 清空可执行文件与备选程序缓存并强制从磁盘重新加载（用于手动刷新/F5），
+// 并在加载完成后执行软件健康检查与外部文件夹变更检测。
 func (a *App) refreshHomeForce() {
-	a.reloadHomeInternal(true)
+	a.reloadHomeInternal(true, true)
 }
 
-func (a *App) reloadHomeInternal(forceClearCaches bool) {
+func (a *App) reloadHomeInternal(forceClearCaches, inspectMaintenance bool) {
+	a.homeRefreshSeq++
+	seq := a.homeRefreshSeq
 	firstLoad := !a.homeLoaded && len(a.managed) == 0 && len(a.unmanaged) == 0
 	if firstLoad {
 		a.homeLoading = true
@@ -46,6 +49,17 @@ func (a *App) reloadHomeInternal(forceClearCaches bool) {
 
 	a.runAsync(func() {
 		list, err := a.softwareSvc.GetSoftwareList()
+		var managed, unmanaged []model.Software
+		if err == nil {
+			for _, sw := range list {
+				switch sw.Status {
+				case model.StatusManaged:
+					managed = append(managed, sw)
+				case model.StatusUnknownInstall:
+					unmanaged = append(unmanaged, sw)
+				}
+			}
+		}
 		a.update(func() {
 			defer a.bumpHome()
 			a.homeLoading = false
@@ -60,17 +74,24 @@ func (a *App) reloadHomeInternal(forceClearCaches bool) {
 				a.logAndToastError(a.tr().Error, err)
 				return
 			}
-			var managed, unmanaged []model.Software
-			for _, sw := range list {
-				switch sw.Status {
-				case model.StatusManaged:
-					managed = append(managed, sw)
-				case model.StatusUnknownInstall:
-					unmanaged = append(unmanaged, sw)
-				}
-			}
 			a.managed = managed
 			a.unmanaged = unmanaged
+		})
+
+		if !inspectMaintenance || err != nil {
+			return
+		}
+		report := a.softwareSvc.InspectSoftwareMaintenance(managed)
+		a.update(func() {
+			if a.homeRefreshSeq != seq || a.anyModalOpen() {
+				return
+			}
+			if report != nil && report.HasFindings() {
+				a.openMaintenanceModal(report)
+			} else {
+				tr := a.tr()
+				a.toast(tr.Success, tr.MaintenanceAllHealthyToast)
+			}
 		})
 	})
 }
@@ -1162,6 +1183,11 @@ func (a *App) softwareListRow(sw model.Software, batchMode bool) {
 			statusBadge = tr.HomeSoftwareDirDeleted
 			titleColor = style.Palette.Warning
 			iconBoxBg = p.warningTint
+		} else if a.homeLoaded && isManagedExecutableMissing(sw) {
+			subtitle = tr.HomeExecutableMissing
+			statusBadge = tr.HomeExecutableMissing
+			titleColor = style.Palette.Warning
+			iconBoxBg = p.warningTint
 		} else {
 			subtitle = filepath.Base(sw.ExecutablePath)
 		}
@@ -1412,6 +1438,10 @@ func (a *App) softwareGridCard(sw model.Software, batchMode bool) {
 		titleColor = style.Palette.Warning
 		iconMedBg = p.warningTint
 		badgeText = tr.HomeSoftwareDirDeleted
+	} else if sw.Status == model.StatusManaged && a.homeLoaded && isManagedExecutableMissing(sw) {
+		titleColor = style.Palette.Warning
+		iconMedBg = p.warningTint
+		badgeText = tr.HomeExecutableMissing
 	} else if sw.Status == model.StatusUnknownInstall {
 		titleColor = style.Palette.Warning
 		iconMedBg = p.warningTint
@@ -2339,6 +2369,13 @@ func isExternalPathMissing(sw model.Software) bool {
 	}
 	if !sw.InstallExists {
 		return true
+	}
+	return sw.ExecutablePath != "" && !sw.ExecutableExists
+}
+
+func isManagedExecutableMissing(sw model.Software) bool {
+	if sw.IsExternal || !sw.InstallExists {
+		return false
 	}
 	return sw.ExecutablePath != "" && !sw.ExecutableExists
 }

@@ -42,6 +42,7 @@ func (a *App) modalsView() {
 	a.externalFolderModalView()
 	a.batchDeleteModalView()
 	a.batchNewGroupModalView()
+	a.maintenanceModalView()
 	a.launcherModalsView(false)
 }
 

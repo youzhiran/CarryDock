@@ -173,6 +173,10 @@ func (a *App) initSignals() {
 	a.batchDeleteArchive = ui.NewSignal(false)
 	a.batchNewGroupModalOpen = ui.NewSignal(false)
 	a.batchNewGroupName = ui.NewSignal("")
+
+	a.maintModalOpen = ui.NewSignal(false)
+	a.maintIgnoreUnchecked = ui.NewSignal(false)
+	a.maintScroll = ui.NewScrollState()
 }
 
 func (a *App) bumpHome() {

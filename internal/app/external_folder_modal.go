@@ -42,6 +42,20 @@ func (a *App) startAddExternalFolderPicker() {
 }
 
 func (a *App) openExternalFolderScanModal(rootDir string) {
+	mode := software.ExternalScanModeByDir
+	depth := software.DefaultExternalScanMaxDepth
+	if pref, ok := a.settingsSvc.GetExternalFolderPref(rootDir); ok {
+		if pref.Mode != "" {
+			mode = software.NormalizeExternalScanMode(software.ExternalScanMode(pref.Mode))
+		}
+		if pref.MaxDepth > 0 {
+			depth = software.NormalizeExternalScanDepth(pref.MaxDepth)
+		}
+	}
+	a.openExternalFolderScanModalWithOptions(rootDir, mode, depth)
+}
+
+func (a *App) openExternalFolderScanModalWithOptions(rootDir string, mode software.ExternalScanMode, depth int) {
 	tr := a.tr()
 	if a.settingsSvc.GetInstallPath() == "" {
 		a.showInfo(tr.HomeInstallDirNotConfig, tr.HomeInstallDirNotConfigMsg)
@@ -53,8 +67,8 @@ func (a *App) openExternalFolderScanModal(rootDir string) {
 	}
 
 	a.extFolderRoot = clean
-	a.extFolderMode = software.ExternalScanModeByDir
-	a.extFolderDepth = software.DefaultExternalScanMaxDepth
+	a.extFolderMode = software.NormalizeExternalScanMode(mode)
+	a.extFolderDepth = software.NormalizeExternalScanDepth(depth)
 	a.extFolderSearch.Set("")
 	a.extFolderError = ""
 	a.extFolderResult = nil
@@ -80,7 +94,22 @@ func (a *App) rescanExternalFolder() {
 	a.extFolderError = ""
 	a.bumpModal()
 
+	persistPref := false
+	if _, hasPref := a.settingsSvc.GetExternalFolderPref(root); hasPref {
+		persistPref = true
+	} else {
+		for _, sw := range a.managed {
+			if sw.IsExternal && sw.ExternalRoot != "" && winutil.SamePath(sw.ExternalRoot, root) {
+				persistPref = true
+				break
+			}
+		}
+	}
+
 	a.runAsync(func() {
+		if persistPref {
+			_ = a.settingsSvc.UpsertExternalFolderPref(root, string(mode), depth, nil)
+		}
 		res, err := a.softwareSvc.ScanExternalFolder(root, mode, depth)
 		a.update(func() {
 			if a.extFolderScanSeq != seq || !a.extFolderModalOpen.Peek() {
@@ -179,6 +208,9 @@ func (a *App) confirmImportExternalFolder() {
 	if groupName == "" {
 		groupName = a.extFolderResult.RootName
 	}
+	scanRoot := a.extFolderResult.RootDir
+	scanMode := a.extFolderMode
+	scanDepth := a.extFolderDepth
 
 	a.extFolderModalOpen.Set(false)
 	a.busyMsg = a.tr().HomeProcessingFiles
@@ -194,6 +226,16 @@ func (a *App) confirmImportExternalFolder() {
 			})
 			return
 		}
+		var unignorePaths []string
+		for _, sw := range summary.Added {
+			if sw.InstallPath != "" {
+				unignorePaths = append(unignorePaths, sw.InstallPath)
+			}
+			if sw.ExecutablePath != "" {
+				unignorePaths = append(unignorePaths, sw.ExecutablePath)
+			}
+		}
+		_ = a.settingsSvc.UpsertExternalFolderPref(scanRoot, string(scanMode), scanDepth, unignorePaths)
 		list, listErr := a.softwareSvc.GetSoftwareList()
 		a.update(func() {
 			a.busyOpen.Set(false)
@@ -341,7 +383,7 @@ func (a *App) externalFolderModalView() {
 				})
 
 				// 深度选择器
-				depthValues := []int{2, 3, 5, 8}
+				depthValues := []int{1, 2, 3, 5, 8}
 				depthLabels := make([]string, len(depthValues))
 				depthByLabel := make(map[string]int, len(depthValues))
 				curDepthLabel := i18n.Fmt(tr.ExtFolderDepthFmt, a.extFolderDepth)

@@ -149,6 +149,11 @@ func NormalizeExternalScanDepth(depth int) int {
 
 // ScanExternalFolder 只读扫描外部文件夹，按指定聚类模式提取软件候选并标记已添加项。
 func (s *Service) ScanExternalFolder(rootDir string, mode ExternalScanMode, maxDepth int) (*ExternalScanResult, error) {
+	managed, _ := s.LoadManagedSoftware()
+	return s.scanExternalFolderWithManaged(rootDir, mode, maxDepth, managed)
+}
+
+func (s *Service) scanExternalFolderWithManaged(rootDir string, mode ExternalScanMode, maxDepth int, managed []model.Software) (*ExternalScanResult, error) {
 	trimmed := strings.TrimSpace(rootDir)
 	if trimmed == "" {
 		return nil, errors.New("外部文件夹路径不能为空")
@@ -174,8 +179,6 @@ func (s *Service) ScanExternalFolder(rootDir string, mode ExternalScanMode, maxD
 	normMode := NormalizeExternalScanMode(mode)
 	normDepth := NormalizeExternalScanDepth(maxDepth)
 	allowedExts := buildAllowedExtMap(s.settings.GetExecutableExtensions())
-
-	managed, _ := s.LoadManagedSoftware()
 
 	var candidates []ExternalCandidate
 	totalExes := 0

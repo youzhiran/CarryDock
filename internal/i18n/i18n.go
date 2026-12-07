@@ -697,6 +697,48 @@ type Strings struct {
 	BatchMergeFolderNeedTwo        string
 	BatchNewGroupTitle             string
 	BatchColorPresets              [10]string
+
+	// 刷新后的软件维护与外部文件夹变更检查
+	HomeExecutableMissing                string
+	MaintenanceModalTitle                string
+	MaintenanceSummaryInvalidAndAddedFmt string
+	MaintenanceSummaryInvalidOnlyFmt     string
+	MaintenanceSummaryAddedOnlyFmt       string
+	MaintenanceBadgeInvalidFmt           string
+	MaintenanceBadgeAddedFmt             string
+	MaintenanceSectionInvalidFmt         string
+	MaintenanceSectionAddedFmt           string
+	MaintenanceRootMissingBanner         string
+	MaintenanceIssueExtRootMissing       string
+	MaintenanceIssueExtDirMissing        string
+	MaintenanceIssueExtExeMissing        string
+	MaintenanceIssueManagedDirMissing    string
+	MaintenanceIssueManagedExeMissing    string
+	MaintenanceActionRepairExe           string
+	MaintenanceActionRemoveLink          string
+	MaintenanceActionRemoveRecord        string
+	MaintenanceActionRehost              string
+	MaintenanceActionIgnore              string
+	MaintenanceActionIgnoreTip           string
+	MaintenanceIgnoreUncheckedCb         string
+	MaintenanceFolderStatsFmt            string
+	MaintenanceFolderRescanBtn           string
+	MaintenanceFolderClearIgnoredFmt     string
+	MaintenanceSafeRemoveNote            string
+	MaintenancePathCleanupTag            string
+	MaintenanceLaterBtn                  string
+	MaintenanceApplyBtnFmt               string
+	MaintenanceApplying                  string
+	MaintenanceDoneRemovedFmt            string
+	MaintenanceDoneRepairedFmt           string
+	MaintenanceDoneAddedFmt              string
+	MaintenanceDoneIgnoredFmt            string
+	MaintenanceDonePartialFmt            string
+	MaintenanceDonePrefix                string
+	MaintenanceAllHealthyToast           string
+	MaintenanceIgnoreOnlyBtn             string
+	MaintenanceFolderNoAdded             string
+	MaintenanceFolderRescanning          string
 }
 
 var zhStrings = Strings{
@@ -1356,6 +1398,47 @@ var zhStrings = Strings{
 	BatchMergeFolderNeedTwo:        "请至少选择 2 个非文件夹磁贴",
 	BatchNewGroupTitle:             "新建分组并移入所选项目",
 	BatchColorPresets:              [10]string{"雾蓝", "天青", "薄荷", "嫩绿", "暖黄", "杏橙", "浅红", "樱粉", "丁香", "冷灰"},
+
+	HomeExecutableMissing:                "主程序文件缺失",
+	MaintenanceModalTitle:                "检测到软件状态变更，是否进行维护？",
+	MaintenanceSummaryInvalidAndAddedFmt: "发现 %d 项失效软件/链接，以及 %d 项外部文件夹新增软件。请勾选需要执行的维护操作。",
+	MaintenanceSummaryInvalidOnlyFmt:     "发现 %d 项失效软件或外部链接。请勾选需要清理或修复的项目后执行维护。",
+	MaintenanceSummaryAddedOnlyFmt:       "在已关联的外部文件夹中发现 %d 项新增软件。可勾选导入，或忽略不需要的项目。",
+	MaintenanceBadgeInvalidFmt:           "失效项 %d",
+	MaintenanceBadgeAddedFmt:             "外部新增 %d",
+	MaintenanceSectionInvalidFmt:         "失效软件与快捷方式 (%d)",
+	MaintenanceSectionAddedFmt:           "外部文件夹新增软件 (%d)",
+	MaintenanceRootMissingBanner:         "部分外部根文件夹当前不可访问（如移动硬盘未接入或目录被移动），相关条目默认不勾选移除，请确认后再勾选。",
+	MaintenanceIssueExtRootMissing:       "外部根目录不可访问",
+	MaintenanceIssueExtDirMissing:        "外部目录已删除",
+	MaintenanceIssueExtExeMissing:        "外部主程序已删除",
+	MaintenanceIssueManagedDirMissing:    "安装目录已删除",
+	MaintenanceIssueManagedExeMissing:    "主程序文件缺失",
+	MaintenanceActionRepairExe:           "修复主程序",
+	MaintenanceActionRemoveLink:          "移除失效链接",
+	MaintenanceActionRemoveRecord:        "移除失效记录",
+	MaintenanceActionRehost:              "重新托管恢复",
+	MaintenanceActionIgnore:              "忽略",
+	MaintenanceActionIgnoreTip:           "忽略此项，后续刷新不再提示",
+	MaintenanceIgnoreUncheckedCb:         "同时忽略本次未勾选的新增项（后续刷新不再提示）",
+	MaintenanceFolderStatsFmt:            "失效 %d · 新增 %d",
+	MaintenanceFolderRescanBtn:           "高级扫描...",
+	MaintenanceFolderClearIgnoredFmt:     "恢复 %d 个已忽略项",
+	MaintenanceSafeRemoveNote:            "维护清理仅移除 CarryDock 列表记录并清理关联的用户 PATH，绝不删除磁盘上的原文件或归档。",
+	MaintenancePathCleanupTag:            "自动清理 PATH",
+	MaintenanceLaterBtn:                  "暂不处理",
+	MaintenanceApplyBtnFmt:               "执行维护 (%d)",
+	MaintenanceApplying:                  "正在执行软件维护...",
+	MaintenanceDoneRemovedFmt:            "移除 %d 项失效记录",
+	MaintenanceDoneRepairedFmt:           "修复 %d 项主程序",
+	MaintenanceDoneAddedFmt:              "导入 %d 项新增软件",
+	MaintenanceDoneIgnoredFmt:            "忽略 %d 项",
+	MaintenanceDonePartialFmt:            "维护完成（%s），另有 %d 项失败",
+	MaintenanceDonePrefix:                "维护完成：",
+	MaintenanceAllHealthyToast:           "列表已刷新，所有软件与外部目录状态正常",
+	MaintenanceIgnoreOnlyBtn:             "忽略全部新增项",
+	MaintenanceFolderNoAdded:             "当前扫描模式下无新增软件",
+	MaintenanceFolderRescanning:          "正在重新扫描...",
 }
 
 var enStrings = Strings{
@@ -2015,6 +2098,47 @@ var enStrings = Strings{
 	BatchMergeFolderNeedTwo:        "Select at least 2 non-folder tiles to merge",
 	BatchNewGroupTitle:             "New Group & Move Selected",
 	BatchColorPresets:              [10]string{"Sky Blue", "Cyan", "Mint", "Green", "Amber", "Peach", "Coral", "Rose", "Lavender", "Slate"},
+
+	HomeExecutableMissing:                "Executable missing",
+	MaintenanceModalTitle:                "Software Maintenance Available",
+	MaintenanceSummaryInvalidAndAddedFmt: "Found %d invalid item(s) and %d new app(s) in external folders. Select the actions to apply.",
+	MaintenanceSummaryInvalidOnlyFmt:     "Found %d invalid app(s) or broken external link(s). Select items to clean up or repair.",
+	MaintenanceSummaryAddedOnlyFmt:       "Found %d new app(s) in linked external folders. Select items to import or ignore unwanted ones.",
+	MaintenanceBadgeInvalidFmt:           "%d Invalid",
+	MaintenanceBadgeAddedFmt:             "%d New",
+	MaintenanceSectionInvalidFmt:         "Invalid Software & Shortcuts (%d)",
+	MaintenanceSectionAddedFmt:           "New Software in External Folders (%d)",
+	MaintenanceRootMissingBanner:         "Some external root folders are currently unreachable (e.g., disconnected drive or moved folder). Their items are unchecked by default — confirm before removing.",
+	MaintenanceIssueExtRootMissing:       "External root unreachable",
+	MaintenanceIssueExtDirMissing:        "External folder missing",
+	MaintenanceIssueExtExeMissing:        "External executable missing",
+	MaintenanceIssueManagedDirMissing:    "Install folder deleted",
+	MaintenanceIssueManagedExeMissing:    "Executable file missing",
+	MaintenanceActionRepairExe:           "Repair executable",
+	MaintenanceActionRemoveLink:          "Remove broken link",
+	MaintenanceActionRemoveRecord:        "Remove record",
+	MaintenanceActionRehost:              "Rehost & restore",
+	MaintenanceActionIgnore:              "Ignore",
+	MaintenanceActionIgnoreTip:           "Ignore this item in future refresh checks",
+	MaintenanceIgnoreUncheckedCb:         "Also ignore unchecked new items in future refresh checks",
+	MaintenanceFolderStatsFmt:            "%d invalid · %d new",
+	MaintenanceFolderRescanBtn:           "Rescan...",
+	MaintenanceFolderClearIgnoredFmt:     "Restore %d ignored",
+	MaintenanceSafeRemoveNote:            "Maintenance only removes CarryDock entries and cleans up user PATH; disk files and archives are never deleted.",
+	MaintenancePathCleanupTag:            "Cleans user PATH",
+	MaintenanceLaterBtn:                  "Later",
+	MaintenanceApplyBtnFmt:               "Apply Maintenance (%d)",
+	MaintenanceApplying:                  "Applying maintenance...",
+	MaintenanceDoneRemovedFmt:            "removed %d invalid",
+	MaintenanceDoneRepairedFmt:           "repaired %d executable(s)",
+	MaintenanceDoneAddedFmt:              "imported %d new app(s)",
+	MaintenanceDoneIgnoredFmt:            "ignored %d item(s)",
+	MaintenanceDonePartialFmt:            "Maintenance completed (%s), %d failed",
+	MaintenanceDonePrefix:                "Maintenance completed: ",
+	MaintenanceAllHealthyToast:           "Refreshed — all software and external folders look healthy",
+	MaintenanceIgnoreOnlyBtn:             "Ignore All New",
+	MaintenanceFolderNoAdded:             "No new software under this scan mode",
+	MaintenanceFolderRescanning:          "Rescanning...",
 }
 
 // For 返回指定语言对应的文案集合。
