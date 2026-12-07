@@ -18,22 +18,23 @@ import (
 	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *App) loadSettingsSnapshot() {
-	a.setUseRelativePaths = a.settingsSvc.GetUseRelativePaths()
+	a.setUseRelativePaths.Set(a.settingsSvc.GetUseRelativePaths())
 
 	a.setSavedInstallPath = a.settingsSvc.GetRawInstallPath()
-	a.setInstallPath = a.setSavedInstallPath
+	a.setInstallPath.Set(a.setSavedInstallPath)
 
 	a.setSavedArchivePath = a.settingsSvc.GetRawArchivePath()
-	a.setArchivePath = a.setSavedArchivePath
+	a.setArchivePath.Set(a.setSavedArchivePath)
 
 	a.setConfigFilePath = a.settingsSvc.ConfigFilePath()
 
 	a.setSavedRemoveNested = a.settingsSvc.GetRemoveNestedFoldersEnabled()
-	a.setRemoveNested = a.setSavedRemoveNested
+	a.setRemoveNested.Set(a.setSavedRemoveNested)
 
 	a.setSavedMaxDepth = a.settingsSvc.GetExecutableSearchMaxDepth()
 	a.setMaxDepth = a.setSavedMaxDepth
@@ -41,62 +42,66 @@ func (a *App) loadSettingsSnapshot() {
 	a.setSavedExts = settings.NormalizeExtensions(a.settingsSvc.GetExecutableExtensions())
 	a.setExts = slices.Clone(a.setSavedExts)
 
-	a.fontFamily = a.settingsSvc.GetFontFamily()
-	if a.systemFontsLoaded && a.fontFamily != "" {
-		if canonical, ok := a.installedFontMap[strings.ToLower(a.fontFamily)]; ok {
-			a.fontFamily = canonical
+	font := a.settingsSvc.GetFontFamily()
+	if a.systemFontsLoaded && font != "" {
+		if canonical, ok := a.installedFontMap[strings.ToLower(font)]; ok {
+			font = canonical
 		}
 	}
-	a.setFontFamily = a.fontFamily
+	a.fontFamily.Set(font)
+	a.setFontFamily = font
 
 	a.setSavedLanguage = a.settingsSvc.GetLanguage()
 	a.setLanguage = a.setSavedLanguage
-	a.lang = i18n.Normalize(a.setSavedLanguage)
+	a.lang.Set(i18n.Normalize(a.setSavedLanguage))
 
-	a.themeMode = a.settingsSvc.GetThemeMode()
-	a.themeColor = a.settingsSvc.GetThemeColor()
-	if a.themeColor != "" {
-		a.customColorDraft = ui.Hex(a.themeColor)
+	a.themeMode.Set(a.settingsSvc.GetThemeMode())
+	tc := a.settingsSvc.GetThemeColor()
+	a.themeColor.Set(tc)
+	if tc != "" {
+		a.customColorDraft.Set(style.Hex(tc))
 	} else {
-		a.customColorDraft = ui.Hex(settings.PresetThemeColors[0])
+		a.customColorDraft.Set(style.Hex(settings.PresetThemeColors[0]))
 	}
 	a.applyNativeThemeMode()
 
-	a.setFileLogging = a.settingsSvc.GetEnableFileLogging()
+	a.setFileLogging.Set(a.settingsSvc.GetEnableFileLogging())
 	a.setLogFilePath = a.settingsSvc.GetLogFilePath()
 	a.setLogLevel = a.settingsSvc.GetLogLevel()
 	logger.SetLevel(a.setLogLevel)
-	a.setCheckUpdateOnStartup = a.settingsSvc.GetCheckUpdateOnStartup()
+	a.setCheckUpdateOnStartup.Set(a.settingsSvc.GetCheckUpdateOnStartup())
 
-	a.devEnabled = a.settingsSvc.GetDeveloperOptionsEnabled()
+	a.devEnabled.Set(a.settingsSvc.GetDeveloperOptionsEnabled())
 	a.useGrid = a.settingsSvc.GetUseGridLayout()
 
-	a.setLauncherEnabled = a.settingsSvc.GetLauncherEnabled()
+	a.setLauncherEnabled.Set(a.settingsSvc.GetLauncherEnabled())
 	a.setLauncherHotkey = a.settingsSvc.GetLauncherHotkey()
-	a.setLauncherHideOnLaunch = a.settingsSvc.GetLauncherHideOnLaunch()
-	a.setLauncherHideOnBlur = a.settingsSvc.GetLauncherHideOnBlur()
-	a.setCloseToTray = a.settingsSvc.GetCloseToTray()
+	a.setLauncherHideOnLaunch.Set(a.settingsSvc.GetLauncherHideOnLaunch())
+	a.setLauncherHideOnBlur.Set(a.settingsSvc.GetLauncherHideOnBlur())
+	a.setCloseToTray.Set(a.settingsSvc.GetCloseToTray())
 	a.setLauncherGridCols = a.settingsSvc.GetLauncherGridCols()
+
+	a.bumpSettings()
 }
 
 func (a *App) installPathDirty() bool {
-	cur := strings.TrimSpace(a.setInstallPath)
-	if a.setUseRelativePaths && cur != "" {
+	cur := strings.TrimSpace(a.setInstallPath.Peek())
+	if a.setUseRelativePaths.Peek() && cur != "" {
 		cur, _ = a.settingsSvc.FormatPathForStorage(cur)
 	}
 	return cur != a.setSavedInstallPath
 }
 
 func (a *App) archivePathDirty() bool {
-	cur := strings.TrimSpace(a.setArchivePath)
-	if a.setUseRelativePaths && cur != "" {
+	cur := strings.TrimSpace(a.setArchivePath.Peek())
+	if a.setUseRelativePaths.Peek() && cur != "" {
 		cur, _ = a.settingsSvc.FormatPathForStorage(cur)
 	}
 	return cur != a.setSavedArchivePath
 }
 
 func (a *App) archiveHandlingDirty() bool {
-	return a.setRemoveNested != a.setSavedRemoveNested
+	return a.setRemoveNested.Peek() != a.setSavedRemoveNested
 }
 
 func (a *App) executableSettingsDirty() bool {
@@ -116,16 +121,17 @@ func (a *App) hasUnsavedSettings() bool {
 }
 
 func (a *App) saveInstallPath() {
-	val := strings.TrimSpace(a.setInstallPath)
+	val := strings.TrimSpace(a.setInstallPath.Peek())
 	if err := a.settingsSvc.SaveInstallPath(val); err != nil {
 		a.logAndToastError(a.tr().Error, err)
 		return
 	}
 	stored := a.settingsSvc.GetRawInstallPath()
 	a.setSavedInstallPath = stored
-	a.setInstallPath = stored
+	a.setInstallPath.Set(stored)
+	a.bumpSettings()
 	logger.Info("已保存安装目录配置: %s", stored)
-	if a.setUseRelativePaths && stored != "" && settings.IsAbsOrHasVolume(stored) {
+	if a.setUseRelativePaths.Peek() && stored != "" && settings.IsAbsOrHasVolume(stored) {
 		a.toast(a.tr().Warning, a.tr().SettingsRelativeCrossDriveToast)
 		return
 	}
@@ -133,16 +139,17 @@ func (a *App) saveInstallPath() {
 }
 
 func (a *App) saveArchivePath() {
-	val := strings.TrimSpace(a.setArchivePath)
+	val := strings.TrimSpace(a.setArchivePath.Peek())
 	if err := a.settingsSvc.SaveArchivePath(val); err != nil {
 		a.logAndToastError(a.tr().Error, err)
 		return
 	}
 	stored := a.settingsSvc.GetRawArchivePath()
 	a.setSavedArchivePath = stored
-	a.setArchivePath = stored
+	a.setArchivePath.Set(stored)
+	a.bumpSettings()
 	logger.Info("已保存归档目录配置: %s", stored)
-	if a.setUseRelativePaths && stored != "" && settings.IsAbsOrHasVolume(stored) {
+	if a.setUseRelativePaths.Peek() && stored != "" && settings.IsAbsOrHasVolume(stored) {
 		a.toast(a.tr().Warning, a.tr().SettingsRelativeCrossDriveToast)
 		return
 	}
@@ -150,12 +157,14 @@ func (a *App) saveArchivePath() {
 }
 
 func (a *App) saveArchiveHandling() {
-	if err := a.settingsSvc.SaveRemoveNestedFoldersEnabled(a.setRemoveNested); err != nil {
+	val := a.setRemoveNested.Peek()
+	if err := a.settingsSvc.SaveRemoveNestedFoldersEnabled(val); err != nil {
 		a.logAndToastError(a.tr().Error, err)
 		return
 	}
-	a.setSavedRemoveNested = a.setRemoveNested
-	logger.Info("已保存归档处理设置: 解压移除嵌套目录=%v", a.setRemoveNested)
+	a.setSavedRemoveNested = val
+	a.bumpSettings()
+	logger.Info("已保存归档处理设置: 解压移除嵌套目录=%v", val)
 	a.toast(a.tr().Success, a.tr().SettingsArchiveHandlingSaved)
 }
 
@@ -175,6 +184,8 @@ func (a *App) saveExecutableSettings() {
 	a.setSavedMaxDepth = a.setMaxDepth
 	a.setSavedExts = slices.Clone(a.setExts)
 	a.altCache = make(map[string]*altExecEntry)
+	a.bumpSettings()
+	a.bumpMeta()
 	logger.Info("已保存可执行文件识别设置: 最大深度=%d, 扩展名=%v", a.setMaxDepth, a.setExts)
 	a.toast(a.tr().Success, a.tr().SettingsExecSettingsSaved)
 }
@@ -185,9 +196,10 @@ func (a *App) saveLanguageSetting() {
 		return
 	}
 	a.setSavedLanguage = a.setLanguage
-	a.lang = i18n.Normalize(a.setLanguage)
+	a.lang.Set(i18n.Normalize(a.setLanguage))
 	a.syncWindowTitle()
-	logger.Info("已切换界面语言: %s", a.lang)
+	a.bumpSettings()
+	logger.Info("已切换界面语言: %s", a.lang.Peek())
 	a.toast(a.tr().Success, a.tr().SettingsLanguageSaved)
 }
 
@@ -214,14 +226,14 @@ func (a *App) saveAllSettings() bool {
 	return !a.hasUnsavedSettings()
 }
 
-func (a *App) pickDirectoryInto(target *string, onPicked func()) {
+func (a *App) pickDirectoryInto(target *ui.Signal[string], onPicked func()) {
 	win := a.win
 	title := a.tr().Browse
-	defaultPath := a.settingsSvc.ResolvePath(strings.TrimSpace(*target))
-	if defaultPath == "" && a.setUseRelativePaths {
+	defaultPath := a.settingsSvc.ResolvePath(strings.TrimSpace(target.Peek()))
+	if defaultPath == "" && a.setUseRelativePaths.Peek() {
 		defaultPath = a.settingsSvc.BaseDir()
 	}
-	go func() {
+	a.runAsync(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      win,
 			Title:       title,
@@ -232,12 +244,12 @@ func (a *App) pickDirectoryInto(target *string, onPicked func()) {
 			return
 		}
 		a.update(func() {
-			*target = paths[0]
+			target.Set(paths[0])
 			if onPicked != nil {
 				onPicked()
 			}
 		})
-	}()
+	})
 }
 
 func (a *App) applyRelativePathsMode(enabled bool) {
@@ -246,7 +258,7 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 		a.update(func() {
 			tr := a.tr()
 			if err != nil {
-				a.setUseRelativePaths = a.settingsSvc.GetUseRelativePaths()
+				a.setUseRelativePaths.Set(a.settingsSvc.GetUseRelativePaths())
 				a.logAndToastError(tr.Error, err)
 				return
 			}
@@ -280,261 +292,290 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 	})
 }
 
-func (a *App) settingsView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) settingsView() {
+	c := ui.Current()
+	p := palette()
 	tr := a.tr()
 	if !a.systemFontsLoaded && !a.systemFontsLoading && a.win != nil {
 		a.loadSystemFontsAsync()
 	}
 
-	ui.Column(c).Fill().Padding(20, 24).Gap(14).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24), style.Gap(14)).Children(func() {
 		// 顶部标题
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr.SettingsTitle).FontSize(22).Bold().SingleLine()
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsTitle).Style(style.FontSize(22), style.FontWeight(style.Bold), style.SingleLine(true))
 		})
 
-		ui.Scroll(c.Key("settings-scroll")).TrackScroll(&a.setScrollState).Grow(1).Children(func() {
-			ui.Column(c).Gap(16).Padding(2, 4, 24, 0).MaxWidth(760).Children(func() {
+		ui.ScrollView().Key("settings-scroll").TrackScroll(a.setScrollState).Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Gap(16), style.Padding(2, 4, 24, 0), style.MaxWidth(760)).Children(func() {
 				// 提示条
-				ui.Row(c).Padding(12, 16).Radius(11).Background(p.accentTint).
-					Border(1, t.Accent.Alpha(0.28)).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(28, 28).Radius(8).Background(t.Accent.Alpha(0.14)).Center().Shrink(0).Children(func() {
-						ui.Icon(c, iconInfo).FontSize(15).TextColor(t.Accent)
+				ui.Row().Style(
+					style.Padding(12, 16), style.Radius(11), style.Background(p.accentTint),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.28)),
+					style.Gap(12), style.Align(style.Center),
+				).Children(func() {
+					ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(style.Palette.Accent.Alpha(0.14)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Icon(iconInfo).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
 					})
-					ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(c, tr.SettingsDevHint).FontSize(13).Bold()
-						ui.Text(c, tr.SettingsDevHintContent).FontSize(12).TextColor(t.TextMuted)
+					ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+						ui.Text(tr.SettingsDevHint).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Text(tr.SettingsDevHintContent).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
 				})
 
 				// 1. 存储设置
-				settingsCard(c, iconHardDrive, tr.SettingsStorage, func() {
+				settingsCard(iconHardDrive, tr.SettingsStorage, func() {
 					// 相对路径（U 盘 / 移动硬盘模式）
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsUseRelativePaths).FontSize(13).Bold()
-							ui.Text(c, tr.SettingsUseRelativePathsDesc).FontSize(12).TextColor(t.TextMuted)
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsUseRelativePaths).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(tr.SettingsUseRelativePathsDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						if ui.Switch(c.Key("set-relative-paths"), &a.setUseRelativePaths).Label(tr.SettingsUseRelativePaths).Changed() {
-							a.applyRelativePathsMode(a.setUseRelativePaths)
-						}
+						ui.Switch(a.setUseRelativePaths, "").Key("set-relative-paths").
+							Label(tr.SettingsUseRelativePaths).
+							OnChange(func() {
+								a.applyRelativePathsMode(a.setUseRelativePaths.Peek())
+							})
 					})
-					if a.setUseRelativePaths {
-						ui.Row(c).Padding(8, 12).Radius(8).Background(p.subtleBg).Border(1, p.cardBorder).
-							Gap(10).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, i18n.Fmt(tr.SettingsRelativeBaseDirFmt, a.settingsSvc.BaseDir())).
-								FontSize(11).TextColor(t.TextMuted).Selectable().Grow(1).MinWidth(0)
-							if ui.Button(c.Key("set-relative-sync"), tr.SettingsRelativeConvertNow).Clicked() {
+					ui.Show(a.setUseRelativePaths, func() {
+						ui.Row().Style(style.Padding(8, 12), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Align(style.Center)).Children(func() {
+							ui.Text(i18n.Fmt(tr.SettingsRelativeBaseDirFmt, a.settingsSvc.BaseDir())).
+								Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0)).Selectable()
+							ui.Button(tr.SettingsRelativeConvertNow).Key("set-relative-sync").OnClick(func() {
 								a.applyRelativePathsMode(true)
-							}
+							})
 						})
-					}
+					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 安装路径
-					installHolder := tr.SettingsInstallPathHolder
-					if a.setUseRelativePaths {
-						installHolder = tr.SettingsRelativeInstallHolder
-					}
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Text(c, tr.SettingsInstallPath).FontSize(13).Bold()
-						ui.Row(c).Gap(8).Children(func() {
-							in := ui.TextInput(c.Key("set-install"), &a.setInstallPath).
-								Placeholder(installHolder).Grow(1).MinWidth(0)
-							if in.Changed() {
-								val := strings.TrimSpace(a.setInstallPath)
-								if err := a.settingsSvc.SaveInstallPath(val); err == nil {
-									a.setSavedInstallPath = a.settingsSvc.GetRawInstallPath()
-								}
+					ui.Column().Style(style.Gap(6)).Children(func() {
+						ui.Text(tr.SettingsInstallPath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Row().Style(style.Gap(8)).Children(func() {
+							ui.TextInput(a.setInstallPath).
+								Placeholder(func() string {
+									if a.setUseRelativePaths.Get() {
+										return tr.SettingsRelativeInstallHolder
+									}
+									return tr.SettingsInstallPathHolder
+								}).
+								OnChange(func() {
+									val := strings.TrimSpace(a.setInstallPath.Peek())
+									if err := a.settingsSvc.SaveInstallPath(val); err == nil {
+										a.setSavedInstallPath = a.settingsSvc.GetRawInstallPath()
+										a.bumpSettings()
+									}
+								}).
+								OnSubmit(func() {
+									a.saveInstallPath()
+								}).
+								Key("set-install").
+								Style(style.Grow(1), style.MinWidth(0))
+							ui.Button(tr.Browse).Key("set-install-browse").OnClick(func() {
+								a.pickDirectoryInto(a.setInstallPath, a.saveInstallPath)
+							})
+						})
+						ui.Dynamic(func() {
+							trimmedInstall := strings.TrimSpace(a.setInstallPath.Get())
+							useRel := a.setUseRelativePaths.Get()
+							if trimmedInstall == "" {
+								return
 							}
-							if in.Submitted() {
-								a.saveInstallPath()
-							}
-							if ui.Button(c.Key("set-install-browse"), tr.Browse).Clicked() {
-								a.pickDirectoryInto(&a.setInstallPath, a.saveInstallPath)
+							if !settings.IsAbsOrHasVolume(trimmedInstall) {
+								ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedInstall))).
+									Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+							} else if useRel && !a.settingsSvc.CanRelativize(trimmedInstall) {
+								ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
 							}
 						})
-						if trimmedInstall := strings.TrimSpace(a.setInstallPath); trimmedInstall != "" {
-							if !settings.IsAbsOrHasVolume(trimmedInstall) {
-								ui.Text(c, i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedInstall))).
-									FontSize(11).TextColor(t.TextMuted).Selectable()
-							} else if a.setUseRelativePaths && !a.settingsSvc.CanRelativize(trimmedInstall) {
-								ui.Text(c, tr.SettingsRelativeCrossDriveHint).FontSize(11).TextColor(t.Warning)
-							}
-						}
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 归档路径
-					archiveHolder := tr.SettingsArchivePathHolder
-					if a.setUseRelativePaths {
-						archiveHolder = tr.SettingsRelativeArchiveHolder
-					}
-					ui.Column(c).Gap(6).Children(func() {
-						ui.Text(c, tr.SettingsArchivePath).FontSize(13).Bold()
-						ui.Row(c).Gap(8).Children(func() {
-							in := ui.TextInput(c.Key("set-archive"), &a.setArchivePath).
-								Placeholder(archiveHolder).Grow(1).MinWidth(0)
-							if in.Changed() {
-								val := strings.TrimSpace(a.setArchivePath)
-								if err := a.settingsSvc.SaveArchivePath(val); err == nil {
-									a.setSavedArchivePath = a.settingsSvc.GetRawArchivePath()
-								}
+					ui.Column().Style(style.Gap(6)).Children(func() {
+						ui.Text(tr.SettingsArchivePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Row().Style(style.Gap(8)).Children(func() {
+							ui.TextInput(a.setArchivePath).
+								Placeholder(func() string {
+									if a.setUseRelativePaths.Get() {
+										return tr.SettingsRelativeArchiveHolder
+									}
+									return tr.SettingsArchivePathHolder
+								}).
+								OnChange(func() {
+									val := strings.TrimSpace(a.setArchivePath.Peek())
+									if err := a.settingsSvc.SaveArchivePath(val); err == nil {
+										a.setSavedArchivePath = a.settingsSvc.GetRawArchivePath()
+										a.bumpSettings()
+									}
+								}).
+								OnSubmit(func() {
+									a.saveArchivePath()
+								}).
+								Key("set-archive").
+								Style(style.Grow(1), style.MinWidth(0))
+							ui.Button(tr.Browse).Key("set-archive-browse").OnClick(func() {
+								a.pickDirectoryInto(a.setArchivePath, a.saveArchivePath)
+							})
+						})
+						ui.Dynamic(func() {
+							trimmedArchive := strings.TrimSpace(a.setArchivePath.Get())
+							useRel := a.setUseRelativePaths.Get()
+							if trimmedArchive == "" {
+								return
 							}
-							if in.Submitted() {
-								a.saveArchivePath()
-							}
-							if ui.Button(c.Key("set-archive-browse"), tr.Browse).Clicked() {
-								a.pickDirectoryInto(&a.setArchivePath, a.saveArchivePath)
+							if !settings.IsAbsOrHasVolume(trimmedArchive) {
+								ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedArchive))).
+									Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+							} else if useRel && !a.settingsSvc.CanRelativize(trimmedArchive) {
+								ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
 							}
 						})
-						if trimmedArchive := strings.TrimSpace(a.setArchivePath); trimmedArchive != "" {
-							if !settings.IsAbsOrHasVolume(trimmedArchive) {
-								ui.Text(c, i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedArchive))).
-									FontSize(11).TextColor(t.TextMuted).Selectable()
-							} else if a.setUseRelativePaths && !a.settingsSvc.CanRelativize(trimmedArchive) {
-								ui.Text(c, tr.SettingsRelativeCrossDriveHint).FontSize(11).TextColor(t.Warning)
-							}
-						}
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 配置文件路径
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsConfigFilePath).FontSize(13).Bold()
-							ui.Text(c, a.setConfigFilePath).FontSize(12).TextColor(t.TextMuted).Selectable()
+					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsConfigFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(func() string {
+								_ = a.settingsRev.Get()
+								return a.setConfigFilePath
+							}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
 						})
-						if ui.Button(c.Key("set-open-cfg"), tr.SettingsOpenFileLocation).Clicked() {
+						ui.Button(tr.SettingsOpenFileLocation).Key("set-open-cfg").OnClick(func() {
 							a.revealInExplorerAsync(a.setConfigFilePath, true)
-						}
+						})
 					})
 				})
 
 				// 2. 归档处理
-				settingsCard(c, iconArchive, tr.SettingsArchiveHandling, func() {
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsRemoveNested).FontSize(13).Bold()
-							ui.Text(c, tr.SettingsRemoveNestedDesc).FontSize(12).TextColor(t.TextMuted)
+				settingsCard(iconArchive, tr.SettingsArchiveHandling, func() {
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsRemoveNested).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(tr.SettingsRemoveNestedDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						if ui.Switch(c.Key("set-nested"), &a.setRemoveNested).Label(tr.SettingsRemoveNested).Changed() {
-							a.saveArchiveHandling()
-						}
+						ui.Switch(a.setRemoveNested, "").Key("set-nested").
+							Label(tr.SettingsRemoveNested).
+							OnChange(func() {
+								a.saveArchiveHandling()
+							})
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsTest7Zip).FontSize(13).Bold()
-							ui.Text(c, tr.SettingsTest7ZipDesc).FontSize(12).TextColor(t.TextMuted)
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsTest7Zip).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(tr.SettingsTest7ZipDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						if ui.Button(c.Key("set-test-7z"), tr.SettingsTest7Zip).Clicked() {
+						ui.Button(tr.SettingsTest7Zip).Key("set-test-7z").OnClick(func() {
 							a.runAsync(func() {
 								_, report := archive.Diagnose7Zip()
 								a.update(func() {
 									a.showInfo(tr.SettingsTest7ZipTitle, report)
 								})
 							})
-						}
+						})
 					})
 				})
 
 				// 3. 可执行文件识别
-				settingsCard(c, iconTerminal, tr.SettingsExecRecognition, func() {
+				settingsCard(iconTerminal, tr.SettingsExecRecognition, func() {
 					// 最大搜索深度
 					depthOpts := make([]string, settings.MaxSearchDepth)
 					for i := range depthOpts {
 						depthOpts[i] = strconv.Itoa(i + 1)
 					}
-					depthStr := strconv.Itoa(a.setMaxDepth)
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr.SettingsMaxSearchDepth).FontSize(13).Bold().Grow(1).MinWidth(0)
-						if ui.Select(c.Key("set-depth"), &depthStr, depthOpts).Width(100).Changed() {
-							if d, err := strconv.Atoi(depthStr); err == nil {
+					depthSig := ui.NewSignal(strconv.Itoa(a.setMaxDepth))
+					ui.Watch(a.settingsRev.Get, func(_, _ uint64) {
+						depthSig.Set(strconv.Itoa(a.setMaxDepth))
+					})
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Text(tr.SettingsMaxSearchDepth).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+						ui.Select(depthSig, depthOpts).Key("set-depth").Style(style.Width(100)).OnChange(func() {
+							if d, err := strconv.Atoi(depthSig.Peek()); err == nil {
 								a.setMaxDepth = settings.NormalizeDepth(d)
 								a.saveExecutableSettings()
 							}
-						}
+						})
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 扩展名标签列表
-					ui.Column(c).Gap(8).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tr.SettingsExecExtensions).FontSize(13).Bold().Grow(1).MinWidth(0)
-							if ui.Button(c.Key("set-edit-exts"), tr.SettingsSelectExtensions).Clicked() {
+					ui.Column().Style(style.Gap(8)).Children(func() {
+						ui.Row().Style(style.Align(style.Center)).Children(func() {
+							ui.Text(tr.SettingsExecExtensions).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+							ui.Button(tr.SettingsSelectExtensions).Key("set-edit-exts").OnClick(func() {
 								a.extDraft = make(map[string]bool, len(a.setExts))
 								for _, e := range a.setExts {
 									a.extDraft[e] = true
 								}
-								a.extCustom = ""
+								a.extCustom.Set("")
 								a.extError = ""
-								a.extModalOpen = true
-							}
+								a.extModalOpen.Set(true)
+								a.bumpModal()
+							})
 						})
-						if len(a.setExts) == 0 {
-							ui.Text(c, tr.SettingsNoExtensions).FontSize(12).TextColor(t.TextMuted)
-						} else {
-							var removeTarget string
-							ui.Row(c).Wrap().Gap(6).Children(func() {
+						ui.Dynamic(func() {
+							_ = a.settingsRev.Get()
+							if len(a.setExts) == 0 {
+								ui.Text(tr.SettingsNoExtensions).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+								return
+							}
+							btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
+							ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
 								for _, ext := range a.setExts {
 									extCopy := ext
-									ui.Row(c.Key("ext-chip-"+ext)).Padding(4, 10).Radius(999).
-										Background(p.subtleBg).Border(1, p.cardBorder).Gap(6).AlignItems(ui.Center).Children(func() {
-										ui.Text(c, "."+ext).FontSize(12)
-										rmBtn := ui.ButtonBase(c.Key("ext-rm-"+ext)).Size(16, 16).Radius(8).Center().
-											Label(tr.Remove)
-										rmColor := applyHoverIconStyle(rmBtn, t, false, false, nil)
-										rmBtn.Children(func() {
-											ui.Icon(c, iconX).FontSize(11).TextColor(rmColor)
+									ui.Row().Key("ext-chip-"+extCopy).Style(style.Padding(4, 10), style.Radius(999), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(6), style.Align(style.Center)).Children(func() {
+										ui.Text("." + extCopy).Style(style.FontSize(12))
+										ui.ButtonBase().Key("ext-rm-"+extCopy).Group().
+											Style(style.Width(16), style.Height(16), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), btnAttr).
+											Label(tr.Remove).
+											OnClick(func() {
+												if len(a.setExts) <= 1 {
+													a.toast(tr.Warning, tr.SettingsExtSelectAtLeastOne)
+													return
+												}
+												var updated []string
+												for _, e := range a.setExts {
+													if e != extCopy {
+														updated = append(updated, e)
+													}
+												}
+												a.setExts = updated
+												a.saveExecutableSettings()
+											}).Children(func() {
+											ui.Icon(iconX).Style(style.FontSize(11), iconAttr)
 										})
-										if rmBtn.Clicked() {
-											removeTarget = extCopy
-										}
 									})
 								}
 							})
-							if removeTarget != "" {
-								if len(a.setExts) <= 1 {
-									a.toast(tr.Warning, tr.SettingsExtSelectAtLeastOne)
-								} else {
-									var updated []string
-									for _, e := range a.setExts {
-										if e != removeTarget {
-											updated = append(updated, e)
-										}
-									}
-									a.setExts = updated
-									a.saveExecutableSettings()
-								}
-							}
-						}
+						})
 					})
 				})
 
 				// 4. 外观与语言
-				settingsCard(c, iconPalette, tr.SettingsAppearance, func() {
+				settingsCard(iconPalette, tr.SettingsAppearance, func() {
 					// 字体选择
-					a.fontPickerView(c)
+					a.fontPickerView()
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 主题模式
-					a.themeModePickerView(c)
+					a.themeModePickerView()
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 主题颜色
-					a.themeColorPickerView(c)
+					a.themeColorPickerView()
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
 					// 界面语言
 					zhLabel := tr.LanguageChinese
@@ -542,188 +583,195 @@ func (a *App) settingsView(c *ui.Context) {
 					if tr.TranslationByAI != "" {
 						enLabel = enLabel + " " + tr.TranslationByAI
 					}
-					langChoice := zhLabel
+					initLang := zhLabel
 					if i18n.Normalize(a.setLanguage) == i18n.LangEnUS {
-						langChoice = enLabel
+						initLang = enLabel
 					}
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr.SettingsLanguage).FontSize(13).Bold().Grow(1).MinWidth(0)
-						if ui.Select(c.Key("set-lang"), &langChoice, []string{zhLabel, enLabel}).Width(240).Changed() {
-							if langChoice == enLabel {
+					langChoiceSig := ui.NewSignal(initLang)
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Text(tr.SettingsLanguage).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+						ui.Select(langChoiceSig, []string{zhLabel, enLabel}).Key("set-lang").Style(style.Width(240)).OnChange(func() {
+							if langChoiceSig.Peek() == enLabel {
 								a.setLanguage = string(i18n.LangEnUS)
 							} else {
 								a.setLanguage = string(i18n.LangZhCN)
 							}
 							a.saveLanguageSetting()
-						}
+						})
 					})
 				})
 
 				// 5. 磁贴启动器
-				a.launcherSettingsCardView(c)
+				a.launcherSettingsCardView()
 
 				// 6. 日志设置
-				settingsCard(c, iconFileText, tr.SettingsLogSettings, func() {
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsEnableFileLogging).FontSize(13).Bold()
-							ui.Text(c, tr.SettingsEnableFileLoggingMsg).FontSize(12).TextColor(t.TextMuted)
+				settingsCard(iconFileText, tr.SettingsLogSettings, func() {
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsEnableFileLogging).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(tr.SettingsEnableFileLoggingMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						if ui.Switch(c.Key("set-logging"), &a.setFileLogging).Label(tr.SettingsEnableFileLogging).Changed() {
-							enabled := a.setFileLogging
-							logPath := a.setLogFilePath
-							lvl := a.setLogLevel
-							a.runAsync(func() {
-								_ = a.settingsSvc.SaveEnableFileLogging(enabled)
-								_ = logger.ConfigureWithLevel(enabled, logPath, lvl)
-								logger.Info("文件日志开关变更: enabled=%v, path=%s", enabled, logPath)
-								a.update(func() {
-									a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+						ui.Switch(a.setFileLogging, "").Key("set-logging").
+							Label(tr.SettingsEnableFileLogging).
+							OnChange(func() {
+								enabled := a.setFileLogging.Peek()
+								logPath := a.setLogFilePath
+								lvl := a.setLogLevel
+								a.runAsync(func() {
+									_ = a.settingsSvc.SaveEnableFileLogging(enabled)
+									_ = logger.ConfigureWithLevel(enabled, logPath, lvl)
+									logger.Info("文件日志开关变更: enabled=%v, path=%s", enabled, logPath)
+									a.update(func() {
+										a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+									})
 								})
 							})
-						}
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					a.logLevelPickerView(c)
+					a.logLevelPickerView()
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsLogFilePath).FontSize(13).Bold()
-							ui.Text(c, a.setLogFilePath).FontSize(12).TextColor(t.TextMuted).Selectable()
+					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsLogFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(func() string {
+								_ = a.settingsRev.Get()
+								return a.setLogFilePath
+							}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
 						})
-						if ui.Button(c.Key("set-open-log"), tr.SettingsOpenFileLocation).Clicked() {
+						ui.Button(tr.SettingsOpenFileLocation).Key("set-open-log").OnClick(func() {
 							ensureDir := winutil.SamePath(filepath.Dir(a.setLogFilePath), filepath.Dir(a.setConfigFilePath))
 							a.revealInExplorerAsync(a.setLogFilePath, ensureDir)
-						}
+						})
 					})
 				})
 
-				// 6. 关于与更新
-				settingsCard(c, iconInfo, tr.SettingsAbout, func() {
+				// 7. 关于与更新
+				settingsCard(iconInfo, tr.SettingsAbout, func() {
 					// 版本（3 秒内连续点击 5 次解锁开发者选项）
-					verRow := ui.ButtonBase(c.Key("set-version-tap")).Padding(6, 8).Radius(8).
-						AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer).Label(tr.SettingsVersion)
-					if verRow.Hovered() {
-						verRow.Background(t.SurfaceHover)
-					}
-					verRow.Children(func() {
-						if a.appIcon != nil {
-							ui.Image(c, a.appIcon).Size(24, 24).Radius(6).Shrink(0).Fit(ui.Contain)
-						}
-						ui.Text(c, tr.SettingsVersion).FontSize(13).Bold().Grow(1).MinWidth(0)
-						pillBadge(c, version.FullVersion(), p.subtleBg, t.Text)
-					})
-					if verRow.Clicked() {
-						a.handleVersionTap()
-					}
+					ui.ButtonBase().Key("set-version-tap").
+						Style(style.Padding(6, 8), style.Radius(8), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
+						Label(tr.SettingsVersion).
+						OnClick(func() {
+							a.handleVersionTap()
+						}).
+						Children(func() {
+							if a.appIcon != nil {
+								ui.Image(a.appIcon).Fit(ui.Contain).Style(style.Width(24), style.Height(24), style.Radius(6), style.NoShrink(true))
+							}
+							ui.Text(tr.SettingsVersion).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+							pillBadge(version.FullVersion(), p.subtleBg, style.Palette.Text)
+						})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Padding(4, 8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tr.SettingsBuildTime).FontSize(13).Bold().Grow(1).MinWidth(0)
-						ui.Text(c, version.DisplayBuildTime()).FontSize(13).TextColor(t.TextMuted)
+					ui.Row().Style(style.Padding(4, 8), style.Align(style.Center)).Children(func() {
+						ui.Text(tr.SettingsBuildTime).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+						ui.Text(version.DisplayBuildTime()).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 					})
 
 					aboutLinkRow := func(key string, ico *ui.SVG, title, displayURL, targetURL string) {
-						ui.Divider(c).Background(p.cardBorder)
+						ui.Divider().Style(style.Background(p.cardBorder))
 
-						row := ui.ButtonBase(c.Key(key)).Padding(6, 8).Radius(8).
-							Justify(ui.Start).AlignItems(ui.Center).Gap(10).
-							Cursor(ui.CursorPointer).Label(title).Tooltip(targetURL)
-						if row.Hovered() {
-							row.Background(t.SurfaceHover)
-						}
-						row.Children(func() {
-							ui.Icon(c, ico).FontSize(15).TextColor(t.TextMuted).Shrink(0)
-							ui.Text(c, title).FontSize(13).Bold().Grow(1).MinWidth(0).SingleLine()
-							ui.Text(c, displayURL).FontSize(12).TextColor(t.Accent).SingleLine().Shrink(0)
-							ui.Icon(c, iconExternalLink).FontSize(13).TextColor(t.Accent).Shrink(0)
-						})
-						if row.Clicked() {
-							c.OpenURLThen(targetURL, func(err error) {
-								if err != nil {
-									a.logAndToastError(a.tr().Error, err)
-								}
+						ui.ButtonBase().Key(key).
+							Style(style.Padding(6, 8), style.Radius(8), style.Justify(style.Start), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
+							Label(title).Tooltip(targetURL).
+							OnClick(func() {
+								c.OpenURLThen(targetURL, func(err error) {
+									if err != nil {
+										a.logAndToastError(a.tr().Error, err)
+									}
+								})
+							}).
+							Children(func() {
+								ui.Icon(ico).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+								ui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+								ui.Text(displayURL).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.NoShrink(true))
+								ui.Icon(iconExternalLink).Style(style.FontSize(13), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 							})
-						}
 					}
 
 					aboutLinkRow("set-about-website", iconGlobe, tr.SettingsWebsite, "carrydock.devyi.com", version.WebsiteURL)
 					aboutLinkRow("set-about-github", iconGitHub, tr.SettingsGitHub, "github.com/youzhiran/CarryDock", version.GitHubURL)
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Padding(4, 8).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Icon(c, iconFileText).FontSize(15).TextColor(t.TextMuted).Shrink(0)
-						ui.Text(c, tr.SettingsChangelog).FontSize(13).Bold().Grow(1).MinWidth(0)
-						if ui.Button(c.Key("set-changelog-current"), "").Label(tr.SettingsCurrentChangelog).Children(func() {
-							ui.Icon(c, iconFileText).FontSize(14).Shrink(0)
-							ui.Text(c, tr.SettingsCurrentChangelog).SingleLine()
-						}).Clicked() {
+					ui.Row().Style(style.Padding(4, 8), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+						ui.Icon(iconFileText).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+						ui.Text(tr.SettingsChangelog).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+						ui.Button("").Key("set-changelog-current").Label(tr.SettingsCurrentChangelog).Children(func() {
+							ui.Icon(iconFileText).Style(style.FontSize(14), style.NoShrink(true))
+							ui.Text(tr.SettingsCurrentChangelog).Style(style.SingleLine(true))
+						}).OnClick(func() {
 							a.openChangelogModal(changelogModeCurrent)
-						}
-						if ui.Button(c.Key("set-changelog-latest"), "").Label(tr.SettingsLatestChangelog).Children(func() {
-							ui.Icon(c, iconGlobe).FontSize(14).Shrink(0)
-							ui.Text(c, tr.SettingsLatestChangelog).SingleLine()
-						}).Clicked() {
+						})
+						ui.Button("").Key("set-changelog-latest").Label(tr.SettingsLatestChangelog).Children(func() {
+							ui.Icon(iconGlobe).Style(style.FontSize(14), style.NoShrink(true))
+							ui.Text(tr.SettingsLatestChangelog).Style(style.SingleLine(true))
+						}).OnClick(func() {
 							a.openChangelogModal(changelogModeLatest)
-						}
+						})
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr.SettingsCheckUpdateOnStartup).FontSize(13).Bold()
-							ui.Text(c, tr.SettingsCheckUpdateOnStartupMsg).FontSize(12).TextColor(t.TextMuted)
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Text(tr.SettingsCheckUpdateOnStartup).Style(style.FontSize(13), style.FontWeight(style.Bold))
+							ui.Text(tr.SettingsCheckUpdateOnStartupMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 						})
-						if ui.Switch(c.Key("set-check-update-startup"), &a.setCheckUpdateOnStartup).Label(tr.SettingsCheckUpdateOnStartup).Changed() {
-							enabled := a.setCheckUpdateOnStartup
-							a.runAsync(func() {
-								if err := a.settingsSvc.SaveCheckUpdateOnStartup(enabled); err != nil {
+						ui.Switch(a.setCheckUpdateOnStartup, "").Key("set-check-update-startup").
+							Label(tr.SettingsCheckUpdateOnStartup).
+							OnChange(func() {
+								enabled := a.setCheckUpdateOnStartup.Peek()
+								a.runAsync(func() {
+									if err := a.settingsSvc.SaveCheckUpdateOnStartup(enabled); err != nil {
+										a.update(func() {
+											a.logAndToastError(a.tr().Error, err)
+										})
+										return
+									}
+									logger.Info("启动检查更新开关变更: enabled=%v", enabled)
 									a.update(func() {
-										a.logAndToastError(a.tr().Error, err)
+										a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
 									})
-									return
-								}
-								logger.Info("启动检查更新开关变更: enabled=%v", enabled)
-								a.update(func() {
-									a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
 								})
 							})
-						}
 					})
 
-					ui.Divider(c).Background(p.cardBorder)
+					ui.Divider().Style(style.Background(p.cardBorder))
 
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-						if ui.Button(c.Key("set-check-update"), "").Disabled(a.updateChecking).Children(func() {
-							if a.updateChecking {
-								ui.Spinner(c).Size(14, 14)
-							} else {
-								ui.Icon(c, iconRefresh).FontSize(14)
+					ui.Dynamic(func() {
+						_ = a.updateRev.Get()
+						ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+							ui.Button("").Key("set-check-update").Disabled(a.updateChecking).Children(func() {
+								if a.updateChecking {
+									ui.Spinner().Style(style.Width(14), style.Height(14))
+								} else {
+									ui.Icon(iconRefresh).Style(style.FontSize(14))
+								}
+								ui.Text(tr.SettingsCheckUpdate).Style(style.SingleLine(true))
+							}).OnClick(func() {
+								a.startCheckForUpdate(false, false)
+							})
+
+							ui.Button("").Key("set-reinstall").Disabled(a.updateChecking).Children(func() {
+								ui.Icon(iconDownload).Style(style.FontSize(14))
+								ui.Text(tr.SettingsReinstallLatest).Style(style.SingleLine(true))
+							}).OnClick(func() {
+								a.reinstallConfirmOpen.Set(true)
+								a.bumpModal()
+							})
+
+							if a.availableUpdate != nil {
+								ui.PrimaryButton(i18n.Fmt(tr.UpdateAvailableBtnFmt, a.availableUpdate.Version)).Key("set-open-update").OnClick(func() {
+									a.openAvailableUpdateModal()
+								})
 							}
-							ui.Text(c, tr.SettingsCheckUpdate).SingleLine()
-						}).Clicked() {
-							a.startCheckForUpdate(false, false)
-						}
-
-						if ui.Button(c.Key("set-reinstall"), "").Disabled(a.updateChecking).Children(func() {
-							ui.Icon(c, iconDownload).FontSize(14)
-							ui.Text(c, tr.SettingsReinstallLatest).SingleLine()
-						}).Clicked() {
-							a.reinstallConfirmOpen = true
-						}
-
-						if a.availableUpdate != nil {
-							if ui.PrimaryButton(c.Key("set-open-update"), i18n.Fmt(tr.UpdateAvailableBtnFmt, a.availableUpdate.Version)).Clicked() {
-								a.openAvailableUpdateModal()
-							}
-						}
+						})
 					})
 				})
 			})
@@ -731,194 +779,203 @@ func (a *App) settingsView(c *ui.Context) {
 	})
 }
 
-func (a *App) fontPickerView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) fontPickerView() {
+	p := palette()
 	tr := a.tr()
-	resolved := a.resolvedDefaultFont()
 
-	fallbackName := resolved
-	if fallbackName == "" {
-		fallbackName = tr.SettingsSystemDefaultFont
-	}
-
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, tr.SettingsAppFont).FontSize(13).Bold()
-			switch {
-			case a.setFontFamily == "":
-				desc := tr.SettingsFontDefaultDescPlain
-				if resolved != "" {
-					desc = i18n.Fmt(tr.SettingsFontDefaultDescFmt, resolved)
+	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(tr.SettingsAppFont).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Dynamic(func() {
+				_ = a.settingsRev.Get()
+				curFont := a.fontFamily.Get()
+				resolved := a.resolvedDefaultFont()
+				fallbackName := resolved
+				if fallbackName == "" {
+					fallbackName = tr.SettingsSystemDefaultFont
 				}
-				ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted)
-			case a.systemFontsLoaded && !a.isFontInstalled(a.setFontFamily):
-				ui.Text(c, i18n.Fmt(tr.SettingsFontMissingWarnFmt, fallbackName)).
-					FontSize(12).TextColor(t.Warning)
-			}
+				switch {
+				case curFont == "":
+					desc := tr.SettingsFontDefaultDescPlain
+					if resolved != "" {
+						desc = i18n.Fmt(tr.SettingsFontDefaultDescFmt, resolved)
+					}
+					ui.Text(desc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				case a.systemFontsLoaded && !a.isFontInstalled(curFont):
+					ui.Text(i18n.Fmt(tr.SettingsFontMissingWarnFmt, fallbackName)).
+						Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
+				}
+			})
 		})
 
-		chosen := a.setFontFamily
-		sel := ui.SelectBase(c.Key("set-font"), &chosen)
-		trigger := sel.Trigger
-		trigger.Width(240).Padding(6, 12).Gap(8).Radius(t.Radius).
-			Border(1, p.cardBorder).Justify(ui.SpaceBetween).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label(tr.SettingsAppFont)
-		switch {
-		case trigger.Pressed():
-			trigger.Background(t.SurfacePressed)
-		case trigger.Hovered():
-			trigger.Background(t.SurfaceHover).Border(1, p.borderStrong)
-		default:
-			trigger.Background(p.subtleBg)
-		}
+		sel := ui.SelectBase(a.fontFamily)
+		sel.Trigger.Key("set-font").Style(
+			style.Width(240), style.Padding(6, 12), style.Gap(8), style.Radius(8),
+			style.Background(p.subtleBg),
+			style.BorderWidth(1), style.BorderColor(p.cardBorder),
+			style.Justify(style.SpaceBetween), style.Align(style.Center),
+			style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(p.borderStrong)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		).Label(tr.SettingsAppFont).OnChange(func() {
+			chosen := a.fontFamily.Peek()
+			a.setFontFamily = chosen
+			a.bumpSettings()
+			a.runAsync(func() {
+				_ = a.settingsSvc.SaveFontFamily(chosen)
+			})
+		})
 
-		triggerLabel := tr.SettingsSystemDefaultFont
-		if a.setFontFamily == "" {
-			if resolved != "" {
-				triggerLabel = fmt.Sprintf("%s (%s)", tr.SettingsSystemDefaultFont, resolved)
-			}
-		} else {
-			triggerLabel = a.setFontFamily
-			if a.systemFontsLoaded && !a.isFontInstalled(a.setFontFamily) {
-				triggerLabel = fmt.Sprintf("%s (%s)", a.setFontFamily, tr.SettingsFontUnavailable)
-			}
-		}
-		trigger.Children(func() {
-			ui.Text(c, triggerLabel).FontSize(13).SingleLine().Grow(1).MinWidth(0)
-			ui.Icon(c, iconDown).FontSize(14).TextColor(t.TextMuted).Shrink(0)
+		sel.Trigger.Children(func() {
+			ui.Text(func() string {
+				_ = a.settingsRev.Get()
+				curFont := a.fontFamily.Get()
+				resolved := a.resolvedDefaultFont()
+				if curFont == "" {
+					if resolved != "" {
+						return fmt.Sprintf("%s (%s)", tr.SettingsSystemDefaultFont, resolved)
+					}
+					return tr.SettingsSystemDefaultFont
+				}
+				if a.systemFontsLoaded && !a.isFontInstalled(curFont) {
+					return fmt.Sprintf("%s (%s)", curFont, tr.SettingsFontUnavailable)
+				}
+				return curFont
+			}).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			ui.Icon(iconDown).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		})
 
 		sel.Popup(func(panel ui.Element) {
-			panel.Margin(4, 0, 0, 0).Padding(4).Radius(t.Radius+2).
-				Background(p.card).Border(1, p.cardBorder).
-				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18)).
-				Width(300).MaxHeight(340)
+			panel.Style(
+				style.Margin(4, 0, 0, 0), style.Padding(4), style.Radius(10),
+				style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+				style.Shadow(style.BoxShadow{Y: 6, Blur: 20, Color: style.RGBA(0, 0, 0, 0.18)}),
+				style.Width(300), style.MaxHeight(340),
+			)
 
 			renderFontOption := func(value, label, badge string, disabled, selected bool) {
-				item := sel.Item(value).Padding(6, 10).Radius(t.Radius).
-					AlignItems(ui.Center).Gap(8).Label(label)
+				stateAttr := style.Attr{}
+				if !disabled {
+					bgAttr := style.Attr{}
+					if selected {
+						bgAttr = style.Background(p.accentTint)
+					}
+					stateAttr = style.Of(
+						style.Cursor(style.CursorPointer),
+						bgAttr,
+						style.Focused(style.Background(style.Palette.Accent)),
+						style.Hover(style.Background(style.Palette.SurfaceHover)),
+					)
+				}
+				item := sel.Item(value).Group().
+					Style(style.Padding(6, 10), style.Radius(8), style.Align(style.Center), style.Gap(8), stateAttr).
+					Label(label).Disabled(disabled)
 				if badge != "" {
 					item.Description(badge)
 				}
-				if disabled {
-					item.Disabled(true)
-				} else {
-					item.Cursor(ui.CursorPointer)
-				}
-				highlighted := !disabled && item.Highlighted()
-				switch {
-				case highlighted:
-					item.Background(t.Accent)
-				case selected && !disabled:
-					item.Background(p.accentTint)
-				}
 
-				fg := t.Text
-				subFg := t.TextMuted
+				baseFg := style.Palette.Text
+				baseSubFg := style.Palette.TextMuted
+				weightAttr := style.Attr{}
 				switch {
 				case disabled:
-					fg = t.TextMuted
-				case highlighted:
-					fg = t.AccentText
-					subFg = t.AccentText.Alpha(0.85)
+					baseFg = style.Palette.TextMuted
 				case selected:
-					fg = t.Accent
+					baseFg = style.Palette.Accent
+					weightAttr = style.FontWeight(style.Bold)
+				}
+				focusFgAttr := style.Attr{}
+				focusSubAttr := style.Attr{}
+				if !disabled {
+					focusFgAttr = style.GroupFocusWithin(style.TextColor(style.Palette.AccentText))
+					focusSubAttr = style.GroupFocusWithin(style.TextColor(style.Palette.AccentText.Alpha(0.85)))
 				}
 
 				item.Children(func() {
-					txt := ui.Text(c, label).FontSize(13).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
-					if selected && !disabled {
-						txt.Bold()
-					}
+					ui.Text(label).Style(style.FontSize(13), style.TextColor(baseFg), weightAttr, focusFgAttr, style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 					if badge != "" {
-						ui.Text(c, badge).FontSize(11).TextColor(subFg).Shrink(0)
+						ui.Text(badge).Style(style.FontSize(11), style.TextColor(baseSubFg), focusSubAttr, style.NoShrink(true))
 					}
 					if selected {
-						ui.Icon(c, iconCheck).FontSize(13).TextColor(fg).Shrink(0)
+						ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(baseFg), focusFgAttr, style.NoShrink(true))
 					}
 				})
 			}
 
-			ui.Scroll(c.Key("set-font-scroll")).Shrink(1).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					// 1. 自动默认（PingFang → 鸿蒙 → 微软雅黑）
-					renderFontOption("", tr.SettingsSystemDefaultFont, resolved, false, a.setFontFamily == "")
+			ui.ScrollView().Key("set-font-scroll").Style(style.Shrink(1)).Children(func() {
+				ui.Dynamic(func() {
+					_ = a.settingsRev.Get()
+					curFont := a.fontFamily.Get()
+					resolved := a.resolvedDefaultFont()
 
-					// 2. 预设字体（检测系统中是否可用，不可用时置灰禁用）
-					ui.Text(c, tr.SettingsPresetFonts).FontSize(11).Bold().
-						TextColor(t.TextMuted).Padding(6, 10, 2, 10)
+					ui.Column().Style(style.Gap(2)).Children(func() {
+						// 1. 自动默认（PingFang → 鸿蒙 → 微软雅黑）
+						renderFontOption("", tr.SettingsSystemDefaultFont, resolved, false, curFont == "")
 
-					shownKeys := make(map[string]bool, len(settings.PresetFonts)+len(a.systemFonts))
-					shownKeys[""] = true
-					for _, preset := range settings.PresetFonts[1:] {
-						key := strings.ToLower(preset)
-						shownKeys[key] = true
+						// 2. 预设字体（检测系统中是否可用，不可用时置灰禁用）
+						ui.Text(tr.SettingsPresetFonts).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.Padding(6, 10, 2, 10))
 
-						available := a.isFontInstalled(preset)
-						val := preset
-						if canonical, ok := a.installedFontMap[key]; ok {
-							val = canonical
+						shownKeys := make(map[string]bool, len(settings.PresetFonts)+len(a.systemFonts))
+						shownKeys[""] = true
+						for _, preset := range settings.PresetFonts[1:] {
+							key := strings.ToLower(preset)
+							shownKeys[key] = true
+
+							available := a.isFontInstalled(preset)
+							val := preset
+							if canonical, ok := a.installedFontMap[key]; ok {
+								val = canonical
+							}
+							badge := ""
+							if !available {
+								badge = tr.SettingsFontUnavailable
+							}
+							selected := strings.EqualFold(curFont, val)
+							renderFontOption(val, preset, badge, !available, selected)
 						}
-						badge := ""
-						if !available {
-							badge = tr.SettingsFontUnavailable
-						}
-						selected := strings.EqualFold(a.setFontFamily, val)
-						renderFontOption(val, preset, badge, !available, selected)
-					}
 
-					// 3. 收集系统已安装的其余字体（排除已列出的预设字体）
-					extraFonts := make([]string, 0, len(a.systemFonts))
-					for _, name := range a.systemFonts {
-						key := strings.ToLower(name)
-						if shownKeys[key] {
-							continue
+						// 3. 收集系统已安装的其余字体（排除已列出的预设字体）
+						extraFonts := make([]string, 0, len(a.systemFonts))
+						for _, name := range a.systemFonts {
+							key := strings.ToLower(name)
+							if shownKeys[key] {
+								continue
+							}
+							shownKeys[key] = true
+							extraFonts = append(extraFonts, name)
 						}
-						shownKeys[key] = true
-						extraFonts = append(extraFonts, name)
-					}
 
-					// 若配置中保存的自定义字体未出现在预设或过滤后的系统列表（如已卸载或符号字体），仍保留可见项
-					if a.setFontFamily != "" && !shownKeys[strings.ToLower(a.setFontFamily)] {
-						shownKeys[strings.ToLower(a.setFontFamily)] = true
-						available := a.isFontInstalled(a.setFontFamily)
-						badge := ""
-						if !available {
-							badge = tr.SettingsFontUnavailable
+						// 若配置中保存的自定义字体未出现在预设或过滤后的系统列表（如已卸载或符号字体），仍保留可见项
+						if curFont != "" && !shownKeys[strings.ToLower(curFont)] {
+							shownKeys[strings.ToLower(curFont)] = true
+							available := a.isFontInstalled(curFont)
+							badge := ""
+							if !available {
+								badge = tr.SettingsFontUnavailable
+							}
+							renderFontOption(curFont, curFont, badge, !available, true)
 						}
-						renderFontOption(a.setFontFamily, a.setFontFamily, badge, !available, true)
-					}
 
-					// 4. 系统已安装的其他字体
-					ui.Divider(c).Margin(4, 6)
-					if !a.systemFontsLoaded && a.systemFontsLoading {
-						ui.Text(c, tr.SettingsFontLoading).FontSize(12).TextColor(t.TextMuted).Padding(6, 10)
-					} else if len(extraFonts) > 0 {
-						ui.Text(c, fmt.Sprintf("%s (%d)", tr.SettingsSystemFonts, len(extraFonts))).
-							FontSize(11).Bold().TextColor(t.TextMuted).Padding(4, 10, 2, 10)
-						for _, name := range extraFonts {
-							renderFontOption(name, name, "", false, strings.EqualFold(a.setFontFamily, name))
+						// 4. 系统已安装的其他字体
+						ui.Divider().Style(style.Margin(4, 6))
+						if !a.systemFontsLoaded && a.systemFontsLoading {
+							ui.Text(tr.SettingsFontLoading).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Padding(6, 10))
+						} else if len(extraFonts) > 0 {
+							ui.Textf("%s (%d)", tr.SettingsSystemFonts, len(extraFonts)).
+								Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.Padding(4, 10, 2, 10))
+							for _, name := range extraFonts {
+								renderFontOption(name, name, "", false, strings.EqualFold(curFont, name))
+							}
 						}
-					}
+					})
 				})
 			})
 		})
-
-		if sel.Trigger.Changed() {
-			a.setFontFamily = chosen
-			a.fontFamily = chosen
-			fn := chosen
-			a.runAsync(func() {
-				_ = a.settingsSvc.SaveFontFamily(fn)
-			})
-		}
 	})
 }
 
-func (a *App) themeModePickerView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) themeModePickerView() {
+	p := palette()
 	tr := a.tr()
 
 	modes := []struct {
@@ -931,51 +988,68 @@ func (a *App) themeModePickerView(c *ui.Context) {
 		{settings.ThemeModeDark, tr.SettingsThemeModeDark, iconMoon},
 	}
 
-	ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, tr.SettingsThemeMode).FontSize(13).Bold()
-			ui.Text(c, tr.SettingsThemeModeDesc).FontSize(12).TextColor(t.TextMuted)
+	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(tr.SettingsThemeMode).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.SettingsThemeModeDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		})
 
-		ui.Row(c).Padding(3).Gap(2).Radius(9).Background(p.subtleBg).
-			Border(1, p.cardBorder).Shrink(0).Children(func() {
+		ui.Row().Style(style.Padding(3), style.Gap(2), style.Radius(9), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.NoShrink(true)).Children(func() {
 			for _, opt := range modes {
-				active := a.themeMode == opt.mode
-				btn := ui.ButtonBase(c.Key("set-theme-mode-"+opt.mode)).Height(28).Padding(0, 10).
-					Radius(6).Center().Gap(5).Cursor(ui.CursorPointer).Label(opt.label)
-				fg := t.TextMuted
-				switch {
-				case active:
-					btn.Background(p.card).Shadow(0, 1, 2, 0, p.shadow)
-					fg = t.Accent
-				case btn.Hovered():
-					btn.Background(t.Text.Alpha(0.06))
-					fg = t.Text
-				}
-				btn.Children(func() {
-					ui.Icon(c, opt.ico).FontSize(13).TextColor(fg).Shrink(0)
-					txt := ui.Text(c, opt.label).FontSize(12).TextColor(fg).SingleLine()
-					if active {
-						txt.Bold()
-					}
-				})
-				if btn.Clicked() && a.themeMode != opt.mode {
-					a.themeMode = opt.mode
-					a.applyNativeThemeMode()
-					_ = a.settingsSvc.SaveThemeMode(opt.mode)
-					logger.Info("已切换主题模式: %s", opt.mode)
-				}
+				optCopy := opt
+				ui.ButtonBase().Key("set-theme-mode-"+optCopy.mode).Group().
+					Style(
+						style.Height(28), style.Padding(0, 10), style.Radius(6),
+						style.Align(style.Center), style.Justify(style.Center), style.Gap(5),
+						style.Cursor(style.CursorPointer),
+						style.Dynamic(func() style.Attr {
+							if a.themeMode.Get() == optCopy.mode {
+								return style.Of(
+									style.Background(p.card),
+									style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Color: p.shadow}),
+								)
+							}
+							return style.Hover(style.Background(style.Palette.Text.Alpha(0.06)))
+						}),
+					).
+					Label(optCopy.label).
+					OnClick(func() {
+						if a.themeMode.Peek() != optCopy.mode {
+							a.themeMode.Set(optCopy.mode)
+							a.applyNativeThemeMode()
+							_ = a.settingsSvc.SaveThemeMode(optCopy.mode)
+							logger.Info("已切换主题模式: %s", optCopy.mode)
+						}
+					}).
+					Children(func() {
+						ui.Icon(optCopy.ico).Style(
+							style.FontSize(13), style.NoShrink(true),
+							style.Dynamic(func() style.Attr {
+								if a.themeMode.Get() == optCopy.mode {
+									return style.TextColor(style.Palette.Accent)
+								}
+								return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+							}),
+						)
+						ui.Text(optCopy.label).Style(
+							style.FontSize(12), style.SingleLine(true),
+							style.Dynamic(func() style.Attr {
+								if a.themeMode.Get() == optCopy.mode {
+									return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
+								}
+								return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+							}),
+						)
+					})
 			}
 		})
 	})
 }
 
-func (a *App) logLevelPickerView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) logLevelPickerView() {
+	p := palette()
 	tr := a.tr()
 
-	currLevel := settings.NormalizeLogLevel(a.setLogLevel)
 	levels := []struct {
 		level string
 		label string
@@ -987,66 +1061,81 @@ func (a *App) logLevelPickerView(c *ui.Context) {
 		{settings.LogLevelError, tr.SettingsLogLevelError, tr.SettingsLogLevelErrorHint},
 	}
 
-	activeHint := tr.SettingsLogLevelInfoHint
-	for _, opt := range levels {
-		if opt.level == currLevel {
-			activeHint = opt.hint
-			break
-		}
-	}
-
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Column(c).Grow(1).MinWidth(200).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsLogLevel).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsLogLevelDesc).FontSize(12).TextColor(t.TextMuted)
+	ui.Column().Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(200), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLogLevel).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsLogLevelDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
 
-			ui.Row(c).Padding(3).Gap(2).Radius(9).Background(p.subtleBg).
-				Border(1, p.cardBorder).Shrink(0).Children(func() {
+			ui.Row().Style(style.Padding(3), style.Gap(2), style.Radius(9), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.NoShrink(true)).Children(func() {
 				for _, opt := range levels {
-					active := currLevel == opt.level
-					btn := ui.ButtonBase(c.Key("set-log-level-"+opt.level)).Height(28).Padding(0, 10).
-						Radius(6).Center().Cursor(ui.CursorPointer).Label(opt.label)
-					fg := t.TextMuted
-					switch {
-					case active:
-						btn.Background(p.card).Shadow(0, 1, 2, 0, p.shadow)
-						fg = t.Accent
-					case btn.Hovered():
-						btn.Background(t.Text.Alpha(0.06))
-						fg = t.Text
-					}
-					btn.Children(func() {
-						txt := ui.Text(c, opt.label).FontSize(12).TextColor(fg).SingleLine()
-						if active {
-							txt.Bold()
-						}
-					})
-					if btn.Clicked() && currLevel != opt.level {
-						newLevel := opt.level
-						a.setLogLevel = newLevel
-						logger.SetLevel(newLevel)
-						logger.Info("已切换日志输出级别策略: %s", strings.ToUpper(newLevel))
-						lvl := newLevel
-						a.runAsync(func() {
-							_ = a.settingsSvc.SaveLogLevel(lvl)
-							a.update(func() {
-								a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+					optCopy := opt
+					ui.ButtonBase().Key("set-log-level-"+optCopy.level).Group().
+						Style(
+							style.Height(28), style.Padding(0, 10), style.Radius(6),
+							style.Align(style.Center), style.Justify(style.Center),
+							style.Cursor(style.CursorPointer),
+							style.Dynamic(func() style.Attr {
+								_ = a.settingsRev.Get()
+								if settings.NormalizeLogLevel(a.setLogLevel) == optCopy.level {
+									return style.Of(
+										style.Background(p.card),
+										style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Color: p.shadow}),
+									)
+								}
+								return style.Hover(style.Background(style.Palette.Text.Alpha(0.06)))
+							}),
+						).
+						Label(optCopy.label).
+						OnClick(func() {
+							if settings.NormalizeLogLevel(a.setLogLevel) == optCopy.level {
+								return
+							}
+							newLevel := optCopy.level
+							a.setLogLevel = newLevel
+							a.bumpSettings()
+							logger.SetLevel(newLevel)
+							logger.Info("已切换日志输出级别策略: %s", strings.ToUpper(newLevel))
+							a.runAsync(func() {
+								_ = a.settingsSvc.SaveLogLevel(newLevel)
+								a.update(func() {
+									a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+								})
 							})
+						}).
+						Children(func() {
+							ui.Text(optCopy.label).Style(
+								style.FontSize(12), style.SingleLine(true),
+								style.Dynamic(func() style.Attr {
+									_ = a.settingsRev.Get()
+									if settings.NormalizeLogLevel(a.setLogLevel) == optCopy.level {
+										return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
+									}
+									return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+								}),
+							)
 						})
-					}
 				}
 			})
 		})
 
-		ui.Text(c, activeHint).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(func() string {
+			_ = a.settingsRev.Get()
+			curr := settings.NormalizeLogLevel(a.setLogLevel)
+			for _, opt := range levels {
+				if opt.level == curr {
+					return opt.hint
+				}
+			}
+			return tr.SettingsLogLevelInfoHint
+		}).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 	})
 }
 
-func (a *App) themeColorPickerView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) themeColorPickerView() {
+	c := ui.Current()
+	p := palette()
 	tr := a.tr()
 
 	presetNames := []string{
@@ -1060,138 +1149,180 @@ func (a *App) themeColorPickerView(c *ui.Context) {
 		tr.SettingsColorRed,
 	}
 
-	activeLabel := themeColorLabel(tr, a.themeColor)
-	isCustom := a.themeColor != "" && !settings.IsPresetThemeColor(a.themeColor)
-
-	ui.Column(c).Gap(10).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsThemeColor).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsThemeColorDesc).FontSize(12).TextColor(t.TextMuted)
+	ui.Column().Style(style.Gap(10)).Children(func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsThemeColor).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsThemeColorDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.Row(c).Padding(4, 10).Radius(999).Background(p.subtleBg).
-				Border(1, p.cardBorder).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(5).Background(t.Accent).Shrink(0)
-				ui.Text(c, activeLabel).FontSize(12).TextColor(t.Text).SingleLine()
+			ui.Row().Style(style.Padding(4, 10), style.Radius(999), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Align(style.Center), style.Gap(6), style.NoShrink(true)).Children(func() {
+				ui.Box().Style(style.Width(10), style.Height(10), style.Radius(5), style.Background(style.Palette.Accent), style.NoShrink(true))
+				ui.Text(func() string {
+					return themeColorLabel(tr, a.themeColor.Get())
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			})
 		})
 
-		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
 			// 跟随系统
-			sysActive := a.themeColor == ""
-			sysBtn := ui.ButtonBase(c.Key("set-theme-color-system")).Height(28).Padding(0, 10).
-				Radius(999).Center().Gap(5).Cursor(ui.CursorPointer).Label(tr.SettingsThemeColorSystem)
-			switch {
-			case sysActive:
-				sysBtn.Background(p.accentTint).Border(1, t.Accent.Alpha(0.5))
-			case sysBtn.Hovered():
-				sysBtn.Background(t.SurfaceHover).Border(1, p.borderStrong)
-			default:
-				sysBtn.Background(p.subtleBg).Border(1, p.cardBorder)
-			}
-			sysFg := t.TextMuted
-			if sysActive {
-				sysFg = t.Accent
-			} else if sysBtn.Hovered() {
-				sysFg = t.Text
-			}
-			sysBtn.Children(func() {
-				ui.Icon(c, iconMonitor).FontSize(12).TextColor(sysFg).Shrink(0)
-				txt := ui.Text(c, tr.SettingsThemeColorSystem).FontSize(12).TextColor(sysFg).SingleLine()
-				if sysActive {
-					txt.Bold()
-				}
-			})
-			if sysBtn.Clicked() && a.themeColor != "" {
-				a.themeColor = ""
-				_ = a.settingsSvc.SaveThemeColor("")
-			}
+			ui.ButtonBase().Key("set-theme-color-system").Group().
+				Style(
+					style.Height(28), style.Padding(0, 10), style.Radius(999),
+					style.Align(style.Center), style.Justify(style.Center), style.Gap(5),
+					style.Cursor(style.CursorPointer), style.BorderWidth(1),
+					style.Dynamic(func() style.Attr {
+						if a.themeColor.Get() == "" {
+							return style.Of(style.Background(p.accentTint), style.BorderColor(style.Palette.Accent.Alpha(0.5)))
+						}
+						return style.Of(
+							style.Background(p.subtleBg), style.BorderColor(p.cardBorder),
+							style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(p.borderStrong)),
+						)
+					}),
+				).
+				Label(tr.SettingsThemeColorSystem).
+				OnClick(func() {
+					if a.themeColor.Peek() != "" {
+						a.themeColor.Set("")
+						_ = a.settingsSvc.SaveThemeColor("")
+					}
+				}).
+				Children(func() {
+					ui.Icon(iconMonitor).Style(
+						style.FontSize(12), style.NoShrink(true),
+						style.Dynamic(func() style.Attr {
+							if a.themeColor.Get() == "" {
+								return style.TextColor(style.Palette.Accent)
+							}
+							return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+						}),
+					)
+					ui.Text(tr.SettingsThemeColorSystem).Style(
+						style.FontSize(12), style.SingleLine(true),
+						style.Dynamic(func() style.Attr {
+							if a.themeColor.Get() == "" {
+								return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
+							}
+							return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+						}),
+					)
+				})
 
 			// 预设主题色卡
 			for i, hex := range settings.PresetThemeColors {
-				name := hex
+				hexCopy := hex
+				name := hexCopy
 				if i < len(presetNames) {
 					name = presetNames[i]
 				}
-				swatchCol := ui.Hex(hex)
-				selected := strings.EqualFold(a.themeColor, hex)
-				btn := ui.ButtonBase(c.Key("set-theme-color-"+hex)).Size(26, 26).Radius(13).
-					Background(swatchCol).Center().Cursor(ui.CursorPointer).
-					Label(name).Tooltip(fmt.Sprintf("%s (%s)", name, strings.ToUpper(hex)))
-				switch {
-				case selected:
-					btn.Border(2, t.Text)
-				case btn.Hovered():
-					btn.Border(2, p.borderStrong)
-				default:
-					btn.Border(1, ui.RGBA(0, 0, 0, 0.12))
-				}
-				if selected {
-					btn.Children(func() {
-						ui.Icon(c, iconCheck).FontSize(13).TextColor(contrastIconColor(swatchCol))
+				swatchCol := style.Hex(hexCopy)
+				ui.ButtonBase().Key("set-theme-color-"+hexCopy).
+					Style(
+						style.Width(26), style.Height(26), style.Radius(13),
+						style.Background(swatchCol),
+						style.Align(style.Center), style.Justify(style.Center),
+						style.Cursor(style.CursorPointer),
+						style.Dynamic(func() style.Attr {
+							if strings.EqualFold(a.themeColor.Get(), hexCopy) {
+								return style.Of(style.BorderWidth(2), style.BorderColor(style.Palette.Text))
+							}
+							return style.Of(
+								style.BorderWidth(1), style.BorderColor(style.RGBA(0, 0, 0, 0.12)),
+								style.Hover(style.BorderWidth(2), style.BorderColor(p.borderStrong)),
+							)
+						}),
+					).
+					Label(name).Tooltip(fmt.Sprintf("%s (%s)", name, strings.ToUpper(hexCopy))).
+					OnClick(func() {
+						a.themeColor.Set(hexCopy)
+						a.customColorDraft.Set(swatchCol)
+						_ = a.settingsSvc.SaveThemeColor(hexCopy)
+					}).
+					Children(func() {
+						ui.Show(func() bool {
+							return strings.EqualFold(a.themeColor.Get(), hexCopy)
+						}, func() {
+							ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(contrastIconColor(swatchCol)))
+						})
 					})
-				}
-				if btn.Clicked() {
-					a.themeColor = hex
-					a.customColorDraft = swatchCol
-					_ = a.settingsSvc.SaveThemeColor(hex)
-				}
 			}
 
 			// 自定义颜色选择器按钮
-			customBtn := ui.ButtonBase(c.Key("set-theme-color-custom")).Height(28).Padding(0, 10).
-				Radius(999).Center().Gap(6).Cursor(ui.CursorPointer).Label(tr.SettingsThemeColorCustom)
-			switch {
-			case isCustom || a.customColorOpen:
-				customBtn.Background(p.accentTint).Border(1, t.Accent.Alpha(0.5))
-			case customBtn.Hovered():
-				customBtn.Background(t.SurfaceHover).Border(1, p.borderStrong)
-			default:
-				customBtn.Background(p.subtleBg).Border(1, p.cardBorder)
+			isCustomFn := func() bool {
+				tc := a.themeColor.Get()
+				return tc != "" && !settings.IsPresetThemeColor(tc)
 			}
-			customFg := t.TextMuted
-			if isCustom || a.customColorOpen {
-				customFg = t.Accent
-			} else if customBtn.Hovered() {
-				customFg = t.Text
-			}
-			customBtn.Children(func() {
-				dotCol := t.Accent
-				if isCustom {
-					dotCol = ui.Hex(a.themeColor)
-				}
-				ui.Box(c).Size(12, 12).Radius(6).Background(dotCol).Border(1, p.borderStrong).Shrink(0)
-				label := tr.SettingsThemeColorCustom
-				if isCustom {
-					label = strings.ToUpper(a.themeColor)
-				}
-				txt := ui.Text(c, label).FontSize(12).TextColor(customFg).SingleLine()
-				if isCustom {
-					txt.Bold()
-				}
-			})
-			if customBtn.Clicked() {
-				if a.themeColor != "" {
-					a.customColorDraft = ui.Hex(a.themeColor)
-				} else {
-					a.customColorDraft = t.Accent.SRGB()
-				}
-				a.customColorOpen = !a.customColorOpen
-			}
+			customBtn := ui.ButtonBase().Key("set-theme-color-custom").Group().
+				Style(
+					style.Height(28), style.Padding(0, 10), style.Radius(999),
+					style.Align(style.Center), style.Justify(style.Center), style.Gap(6),
+					style.Cursor(style.CursorPointer), style.BorderWidth(1),
+					style.Dynamic(func() style.Attr {
+						if isCustomFn() || a.customColorOpen.Get() {
+							return style.Of(style.Background(p.accentTint), style.BorderColor(style.Palette.Accent.Alpha(0.5)))
+						}
+						return style.Of(
+							style.Background(p.subtleBg), style.BorderColor(p.cardBorder),
+							style.Hover(style.Background(style.Palette.SurfaceHover), style.BorderColor(p.borderStrong)),
+						)
+					}),
+				).
+				Label(tr.SettingsThemeColorCustom).
+				OnClick(func() {
+					if tc := a.themeColor.Peek(); tc != "" {
+						a.customColorDraft.Set(style.Hex(tc))
+					} else {
+						a.customColorDraft.Set(c.Theme().Accent.SRGB())
+					}
+					a.customColorOpen.Set(!a.customColorOpen.Peek())
+				})
 
-			ui.Popover(c.Key("set-theme-color-popover"), customBtn, &a.customColorOpen, func() {
-				ui.Column(c).Padding(12).Gap(8).Width(256).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, tr.SettingsThemeColorCustom).FontSize(12).Bold()
-						ui.Text(c, strings.ToUpper(formatHexColor(a.customColorDraft))).
-							FontSize(12).TextColor(t.TextMuted)
+			customBtn.Children(func() {
+				ui.Box().Style(
+					style.Width(12), style.Height(12), style.Radius(6),
+					style.BorderWidth(1), style.BorderColor(p.borderStrong), style.NoShrink(true),
+					style.Background(func() style.Color {
+						if isCustomFn() {
+							return style.Hex(a.themeColor.Get())
+						}
+						return style.Palette.Accent
+					}),
+				)
+				ui.Text(func() string {
+					if isCustomFn() {
+						return strings.ToUpper(a.themeColor.Get())
+					}
+					return tr.SettingsThemeColorCustom
+				}).Style(
+					style.FontSize(12), style.SingleLine(true),
+					style.Dynamic(func() style.Attr {
+						isCust := isCustomFn()
+						if isCust || a.customColorOpen.Get() {
+							if isCust {
+								return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
+							}
+							return style.TextColor(style.Palette.Accent)
+						}
+						return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+					}),
+				)
+			})
+
+			ui.Popover(customBtn, a.customColorOpen, func(panel ui.Element) {
+				panel.Key("set-theme-color-popover")
+				ui.Column().Style(style.Padding(12), style.Gap(8), style.Width(256)).Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
+						ui.Text(tr.SettingsThemeColorCustom).Style(style.FontSize(12), style.FontWeight(style.Bold))
+						ui.Text(func() string {
+							return strings.ToUpper(formatHexColor(a.customColorDraft.Get()))
+						}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 					})
-					if ui.ColorPicker(c.Key("set-color-picker"), &a.customColorDraft).Changed() {
-						if hex := settings.NormalizeThemeColor(formatHexColor(a.customColorDraft)); hex != "" {
-							a.themeColor = hex
+					ui.ColorPicker(a.customColorDraft).Key("set-color-picker").OnChange(func() {
+						if hex := settings.NormalizeThemeColor(formatHexColor(a.customColorDraft.Peek())); hex != "" {
+							a.themeColor.Set(hex)
 							_ = a.settingsSvc.SaveThemeColor(hex)
 						}
-					}
+					})
 				})
 			})
 		})
@@ -1221,34 +1352,36 @@ func themeColorLabel(tr i18n.Strings, hex string) string {
 	return strings.ToUpper(norm)
 }
 
-func formatHexColor(col ui.Color) string {
+func formatHexColor(col style.Color) string {
 	s := col.SRGB()
 	return fmt.Sprintf("#%02x%02x%02x", s.R, s.G, s.B)
 }
 
-func contrastIconColor(col ui.Color) ui.Color {
+func contrastIconColor(col style.Color) style.Color {
 	s := col.SRGB()
 	lum := 0.299*float64(s.R) + 0.587*float64(s.G) + 0.114*float64(s.B)
 	if lum > 165 {
-		return ui.Hex("#111827")
+		return style.Hex("#111827")
 	}
-	return ui.Hex("#ffffff")
+	return style.Hex("#ffffff")
 }
 
-func settingsCard(c *ui.Context, ico *ui.SVG, title string, body func()) {
-	t := c.Theme()
-	p := paletteOf(t)
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+func settingsCard(ico *ui.SVG, title string, body func()) {
+	p := palette()
+	ui.Column().Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			if ico != nil {
-				ui.Box(c).Size(24, 24).Radius(6).Background(p.accentTint).Center().Shrink(0).Children(func() {
-					ui.Icon(c, ico).FontSize(13).TextColor(t.Accent)
+				ui.Box().Style(style.Width(24), style.Height(24), style.Radius(6), style.Background(p.accentTint), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(ico).Style(style.FontSize(13), style.TextColor(style.Palette.Accent))
 				})
 			}
-			ui.Text(c, title).FontSize(14).Bold().TextColor(t.Text)
+			ui.Text(title).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
 		})
-		ui.Column(c).Padding(14, 16).Gap(12).Radius(12).
-			Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 4, 0, p.shadow).Children(body)
+		ui.Column().Style(
+			style.Padding(14, 16), style.Gap(12), style.Radius(12),
+			style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+			style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: p.shadow}),
+		).Children(body)
 	})
 }
 
@@ -1260,8 +1393,8 @@ func (a *App) handleVersionTap() {
 	} else {
 		a.versionTapCount++
 	}
-	if !a.devEnabled && a.versionTapCount >= 5 {
-		a.devEnabled = true
+	if !a.devEnabled.Peek() && a.versionTapCount >= 5 {
+		a.devEnabled.Set(true)
 		a.versionTapCount = 0
 		a.firstVersionTap = time.Time{}
 		a.runAsync(func() {
@@ -1279,6 +1412,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 	if !silent {
 		a.updateFailed = false
 	}
+	a.bumpUpdate()
 
 	timeout := 20 * time.Second
 	if silent {
@@ -1291,6 +1425,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 		hasUpdate, info, err := a.updaterSvc.CheckForUpdate(ctx, forceReinstall)
 		a.update(func() {
 			defer func() {
+				a.bumpUpdate()
 				if cb := a.onUpdateCheckDone; cb != nil {
 					cb()
 				}
@@ -1334,7 +1469,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 			a.updateDownloading = false
 			a.updateInstalling = false
 			a.updateFailed = false
-			a.updateModalOpen = true
+			a.updateModalOpen.Set(true)
 			if forceReinstall {
 				a.startDownloadAndInstallUpdate()
 			}
@@ -1354,6 +1489,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 	a.updateFailed = false
 	a.updateProgress = 0
 	a.updateStatus = a.tr().UpdateDownloading
+	a.bumpUpdate()
 
 	a.runAsync(func() {
 		assetName := filepath.Base(strings.TrimSpace(info.AssetName))
@@ -1364,6 +1500,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 		err := a.updaterSvc.DownloadUpdate(ctx, info.DownloadURL, savePath, func(p float64) {
 			a.update(func() {
 				a.updateProgress = p
+				a.bumpUpdate()
 			})
 		})
 		if err != nil {
@@ -1376,6 +1513,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 					a.updateFailed = true
 					a.updateStatus = i18n.Fmt(a.tr().UpdateFailedFmt, err.Error())
 				}
+				a.bumpUpdate()
 			})
 			return
 		}
@@ -1385,6 +1523,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 			a.updateInstalling = true
 			a.updateProgress = 1
 			a.updateStatus = a.tr().UpdateInstalling
+			a.bumpUpdate()
 		})
 
 		if err := a.updaterSvc.InstallUpdate(savePath); err != nil {
@@ -1392,6 +1531,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 				a.updateInstalling = false
 				a.updateFailed = true
 				a.updateStatus = i18n.Fmt(a.tr().UpdateFailedFmt, err.Error())
+				a.bumpUpdate()
 			})
 		}
 	})
@@ -1403,12 +1543,12 @@ func fmtPercent(p float64) string {
 
 func (a *App) startHotkeyRecording() {
 	a.recordingHotkey = true
-	a.recordingHotkeyFocus = true
 	a.recordingHotkeyHint = ""
 	if a.win != nil && a.registeredHotkey != "" {
 		mygo.GlobalShortcut.Unregister(a.registeredHotkey)
 		a.registeredHotkey = ""
 	}
+	a.bumpSettings()
 }
 
 func (a *App) stopHotkeyRecording(resync bool) {
@@ -1416,11 +1556,11 @@ func (a *App) stopHotkeyRecording(resync bool) {
 		return
 	}
 	a.recordingHotkey = false
-	a.recordingHotkeyFocus = false
 	a.recordingHotkeyHint = ""
 	if resync {
 		a.syncGlobalHotkey()
 	}
+	a.bumpSettings()
 }
 
 func (a *App) applyLauncherHotkey(raw string) {
@@ -1431,17 +1571,18 @@ func (a *App) applyLauncherHotkey(raw string) {
 		return
 	}
 	a.recordingHotkey = false
-	a.recordingHotkeyFocus = false
 	a.recordingHotkeyHint = ""
 	a.setLauncherHotkey = norm
 	if err := a.settingsSvc.SaveLauncherHotkey(norm); err != nil {
 		a.logAndToastError(tr.Error, err)
+		a.bumpSettings()
 		return
 	}
 	a.syncGlobalHotkey()
 	if a.launcherHotkeyErr == "" {
 		a.toast(tr.Success, tr.SettingsLauncherHotkeySaved)
 	}
+	a.bumpSettings()
 }
 
 func formatHotkeyModifiers(mods ui.Modifiers) []string {
@@ -1526,107 +1667,113 @@ func uiKeyToHotkeyToken(key ui.Key) string {
 	return ""
 }
 
-func (a *App) launcherSettingsCardView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) launcherSettingsCardView() {
+	c := ui.Current()
+	p := palette()
 	tr := a.tr()
 
-	settingsCard(c, iconTiles, tr.SettingsLauncher, func() {
+	settingsCard(iconTiles, tr.SettingsLauncher, func() {
 		// 启用全局快捷键
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsLauncherEnabled).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsLauncherEnabledDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLauncherEnabled).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsLauncherEnabledDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			if ui.Switch(c.Key("set-launcher-enabled"), &a.setLauncherEnabled).Label(tr.SettingsLauncherEnabled).Changed() {
-				_ = a.settingsSvc.SaveLauncherEnabled(a.setLauncherEnabled)
-				a.syncGlobalHotkey()
-			}
+			ui.Switch(a.setLauncherEnabled, "").Key("set-launcher-enabled").
+				Label(tr.SettingsLauncherEnabled).
+				OnChange(func() {
+					_ = a.settingsSvc.SaveLauncherEnabled(a.setLauncherEnabled.Peek())
+					a.syncGlobalHotkey()
+				})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
 		// 全局快捷键选择与自定义按键监听
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tr.SettingsLauncherHotkey).FontSize(13).Bold()
-					ui.Text(c, tr.SettingsLauncherHotkeyDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(tr.SettingsLauncherHotkey).Style(style.FontSize(13), style.FontWeight(style.Bold))
+					ui.Text(tr.SettingsLauncherHotkeyDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				})
-				pillBadge(c, a.setLauncherHotkey, p.accentTint, t.Accent)
+				ui.Row().Style(style.Padding(2, 8), style.Radius(999), style.Background(p.accentTint), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Text(func() string {
+						_ = a.settingsRev.Get()
+						return a.setLauncherHotkey
+					}).Style(style.FontSize(11), style.TextColor(style.Palette.Accent), style.SingleLine(true))
+				})
 			})
 
-			isPreset := false
-			for _, preset := range settings.PresetLauncherHotkeys {
-				if strings.EqualFold(a.setLauncherHotkey, preset) {
-					isPreset = true
-					break
-				}
-			}
-
-			ui.Row(c).Wrap().Gap(6).Children(func() {
+			ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
 				for _, preset := range settings.PresetLauncherHotkeys {
-					active := !a.recordingHotkey && strings.EqualFold(a.setLauncherHotkey, preset)
-					if filterChip(c, "set-hotkey-"+preset, preset, -1, active).Clicked() {
-						a.applyLauncherHotkey(preset)
-					}
+					presetCopy := preset
+					ui.Dynamic(func() {
+						_ = a.settingsRev.Get()
+						active := !a.recordingHotkey && strings.EqualFold(a.setLauncherHotkey, presetCopy)
+						filterChip("set-hotkey-"+presetCopy, presetCopy, -1, active).OnClick(func() {
+							a.applyLauncherHotkey(presetCopy)
+						})
+					})
 				}
 
-				customActive := a.recordingHotkey || (!isPreset && a.setLauncherHotkey != "")
-				customLabel := tr.SettingsLauncherHotkeyCustom
-				if a.recordingHotkey {
-					_ = c.KeysDown()
-					if mods := formatHotkeyModifiers(c.Modifiers()); len(mods) > 0 {
-						customLabel = strings.Join(mods, "+") + "+..."
-					} else {
-						customLabel = tr.SettingsLauncherHotkeyListening
+				isPresetFn := func() bool {
+					for _, preset := range settings.PresetLauncherHotkeys {
+						if strings.EqualFold(a.setLauncherHotkey, preset) {
+							return true
+						}
 					}
-				} else if !isPreset && a.setLauncherHotkey != "" {
-					customLabel = tr.SettingsLauncherHotkeyCustom + " · " + a.setLauncherHotkey
+					return false
 				}
-
-				customChip := ui.ButtonBase(c.Key("set-hotkey-custom")).Height(28).Padding(0, 12).Radius(999).
-					Center().Gap(6).Cursor(ui.CursorPointer).Focusable().Label(customLabel)
-				switch {
-				case a.recordingHotkey:
-					customChip.Background(p.accentTint).Border(1.5, t.Accent)
-				case customActive:
-					customChip.Background(p.accentTint).Border(1, t.Accent.Alpha(0.42))
-				case customChip.Hovered():
-					customChip.Background(t.SurfaceHover).Border(1, p.cardBorder)
-				default:
-					customChip.Background(p.card).Border(1, p.cardBorder)
-				}
-				customChip.Children(func() {
-					fg := t.TextMuted
-					if customActive {
-						fg = t.Accent
-					} else if customChip.Hovered() {
-						fg = t.Text
-					}
-					ui.Icon(c, iconKeyboard).FontSize(13).TextColor(fg).Shrink(0)
-					txt := ui.Text(c, customLabel).FontSize(12).TextColor(fg).SingleLine()
-					if customActive {
-						txt.Bold()
-					}
-				})
-
-				justStarted := false
-				if customChip.Clicked() {
+				customLabelFn := func() string {
+					_ = a.settingsRev.Get()
 					if a.recordingHotkey {
-						a.stopHotkeyRecording(true)
-					} else {
-						a.startHotkeyRecording()
-						justStarted = true
+						if mods := formatHotkeyModifiers(c.Modifiers()); len(mods) > 0 {
+							return strings.Join(mods, "+") + "+..."
+						}
+						return tr.SettingsLauncherHotkeyListening
 					}
+					if !isPresetFn() && a.setLauncherHotkey != "" {
+						return tr.SettingsLauncherHotkeyCustom + " · " + a.setLauncherHotkey
+					}
+					return tr.SettingsLauncherHotkeyCustom
 				}
-				if a.recordingHotkey {
-					if a.recordingHotkeyFocus {
-						a.recordingHotkeyFocus = false
-						customChip.Focus()
-					}
-					customChip.HandleInput(func(ev ui.InputEvent) bool {
-						if ev.Kind != ui.InputKeyDown {
+				customActiveFn := func() bool {
+					_ = a.settingsRev.Get()
+					return a.recordingHotkey || (!isPresetFn() && a.setLauncherHotkey != "")
+				}
+
+				var customChip ui.Element
+				customChip = ui.ButtonBase().Key("set-hotkey-custom").Group().Focusable().
+					Style(
+						style.Height(28), style.Padding(0, 12), style.Radius(999),
+						style.Align(style.Center), style.Justify(style.Center), style.Gap(6),
+						style.Cursor(style.CursorPointer),
+						style.Dynamic(func() style.Attr {
+							_ = a.settingsRev.Get()
+							switch {
+							case a.recordingHotkey:
+								return style.Of(style.Background(p.accentTint), style.BorderWidth(1.5), style.BorderColor(style.Palette.Accent))
+							case customActiveFn():
+								return style.Of(style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.42)))
+							default:
+								return style.Of(
+									style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+									style.Hover(style.Background(style.Palette.SurfaceHover)),
+								)
+							}
+						}),
+					).
+					Label(customLabelFn).
+					OnClick(func() {
+						if a.recordingHotkey {
+							a.stopHotkeyRecording(true)
+						} else {
+							a.startHotkeyRecording()
+							customChip.Focus()
+						}
+					}).
+					OnKey(func(ev ui.KeyEvent) bool {
+						if !a.recordingHotkey {
 							return false
 						}
 						if ev.Repeat {
@@ -1638,7 +1785,7 @@ func (a *App) launcherSettingsCardView(c *ui.Context) {
 						}
 						key := ev.Key
 						if key == ui.KeyUnknown {
-							key = ev.PhysicalKey
+							key = ev.Physical
 						}
 						tok := uiKeyToHotkeyToken(key)
 						if tok == "" {
@@ -1647,110 +1794,160 @@ func (a *App) launcherSettingsCardView(c *ui.Context) {
 						mods := formatHotkeyModifiers(ev.Mods)
 						if len(mods) == 0 {
 							a.recordingHotkeyHint = a.tr().SettingsLauncherHotkeyNeedMod
+							a.bumpSettings()
 							return true
 						}
 						a.applyLauncherHotkey(strings.Join(append(mods, tok), "+"))
 						return true
+					}).
+					OnFocusLeave(func() {
+						if a.recordingHotkey {
+							a.stopHotkeyRecording(true)
+						}
 					})
-					if !justStarted && customChip.FocusLeft() {
-						a.stopHotkeyRecording(true)
-					}
-				}
-				if justStarted {
-					c.Invalidate()
-				}
+				customChip.Children(func() {
+					ui.Icon(iconKeyboard).Style(
+						style.FontSize(13), style.NoShrink(true),
+						style.Dynamic(func() style.Attr {
+							if customActiveFn() {
+								return style.TextColor(style.Palette.Accent)
+							}
+							return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+						}),
+					)
+					ui.Text(customLabelFn).Style(
+						style.FontSize(12), style.SingleLine(true),
+						style.Dynamic(func() style.Attr {
+							if customActiveFn() {
+								return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
+							}
+							return style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+						}),
+					)
+				})
 			})
 
-			if a.recordingHotkey {
-				hintText := tr.SettingsLauncherHotkeyRecordHint
-				hintColor := t.TextMuted
-				if a.recordingHotkeyHint != "" {
-					hintText = a.recordingHotkeyHint
-					hintColor = t.Warning
-				}
-				ui.Text(c, hintText).FontSize(11).TextColor(hintColor)
-			}
+			ui.Show(func() bool {
+				_ = a.settingsRev.Get()
+				return a.recordingHotkey
+			}, func() {
+				ui.Text(func() string {
+					_ = a.settingsRev.Get()
+					if a.recordingHotkeyHint != "" {
+						return a.recordingHotkeyHint
+					}
+					return tr.SettingsLauncherHotkeyRecordHint
+				}).Style(
+					style.FontSize(11),
+					style.TextColor(func() style.Color {
+						_ = a.settingsRev.Get()
+						if a.recordingHotkeyHint != "" {
+							return style.Palette.Warning
+						}
+						return style.Palette.TextMuted
+					}),
+				)
+			})
 
-			if a.launcherHotkeyErr != "" {
-				ui.Row(c).Padding(8, 12).Radius(8).Background(p.warningTint).
-					Border(1, t.Warning.Alpha(0.4)).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconAlertTriangle).FontSize(14).TextColor(t.Warning).Shrink(0)
-					ui.Text(c, i18n.Fmt(tr.SettingsLauncherHotkeyConflictFmt, a.setLauncherHotkey, a.launcherHotkeyErr)).
-						FontSize(12).TextColor(t.Warning).Grow(1).MinWidth(0)
+			ui.Show(func() bool {
+				_ = a.settingsRev.Get()
+				return a.launcherHotkeyErr != ""
+			}, func() {
+				ui.Row().Style(
+					style.Padding(8, 12), style.Radius(8), style.Background(p.warningTint),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Warning.Alpha(0.4)),
+					style.Gap(8), style.Align(style.Center),
+				).Children(func() {
+					ui.Icon(iconAlertTriangle).Style(style.FontSize(14), style.TextColor(style.Palette.Warning), style.NoShrink(true))
+					ui.Text(func() string {
+						_ = a.settingsRev.Get()
+						return i18n.Fmt(tr.SettingsLauncherHotkeyConflictFmt, a.setLauncherHotkey, a.launcherHotkeyErr)
+					}).Style(style.FontSize(12), style.TextColor(style.Palette.Warning), style.Grow(1), style.MinWidth(0))
 				})
-			}
+			})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
 		// 启动软件后自动隐藏
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsLauncherHideOnLaunch).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsLauncherHideOnLaunchDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLauncherHideOnLaunch).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsLauncherHideOnLaunchDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			if ui.Switch(c.Key("set-launcher-hide-launch"), &a.setLauncherHideOnLaunch).Label(tr.SettingsLauncherHideOnLaunch).Changed() {
-				_ = a.settingsSvc.SaveLauncherHideOnLaunch(a.setLauncherHideOnLaunch)
-			}
+			ui.Switch(a.setLauncherHideOnLaunch, "").Key("set-launcher-hide-launch").
+				Label(tr.SettingsLauncherHideOnLaunch).
+				OnChange(func() {
+					_ = a.settingsSvc.SaveLauncherHideOnLaunch(a.setLauncherHideOnLaunch.Peek())
+				})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
 		// 失焦后自动隐藏
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsLauncherHideOnBlur).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsLauncherHideOnBlurDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLauncherHideOnBlur).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsLauncherHideOnBlurDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			if ui.Switch(c.Key("set-launcher-hide-blur"), &a.setLauncherHideOnBlur).Label(tr.SettingsLauncherHideOnBlur).Changed() {
-				_ = a.settingsSvc.SaveLauncherHideOnBlur(a.setLauncherHideOnBlur)
-			}
+			ui.Switch(a.setLauncherHideOnBlur, "").Key("set-launcher-hide-blur").
+				Label(tr.SettingsLauncherHideOnBlur).
+				OnChange(func() {
+					_ = a.settingsSvc.SaveLauncherHideOnBlur(a.setLauncherHideOnBlur.Peek())
+				})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
 		// 关闭主窗口时最小化到系统托盘
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsCloseToTray).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsCloseToTrayDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsCloseToTray).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsCloseToTrayDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			if ui.Switch(c.Key("set-close-to-tray"), &a.setCloseToTray).Label(tr.SettingsCloseToTray).Changed() {
-				_ = a.settingsSvc.SaveCloseToTray(a.setCloseToTray)
-			}
+			ui.Switch(a.setCloseToTray, "").Key("set-close-to-tray").
+				Label(tr.SettingsCloseToTray).
+				OnChange(func() {
+					_ = a.settingsSvc.SaveCloseToTray(a.setCloseToTray.Peek())
+				})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
 		// 默认分组网格列数 (6 / 8)
-		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tr.SettingsLauncherGridCols).FontSize(13).Bold()
-				ui.Text(c, tr.SettingsLauncherGridColsDesc).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLauncherGridCols).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsLauncherGridColsDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.Row(c).Gap(6).Children(func() {
-				for _, colOpt := range []int{6, 8} {
-					active := launcher.NormalizeGridCols(a.setLauncherGridCols) == colOpt
-					if filterChip(c, fmt.Sprintf("set-grid-cols-%d", colOpt), i18n.Fmt(tr.LauncherGridColsFmt, colOpt), -1, active).Clicked() {
-						a.setLauncherGridCols = colOpt
-						_ = a.settingsSvc.SaveLauncherGridCols(colOpt)
-						a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
-							return launcher.SetGridCols(cur, colOpt)
+			ui.Dynamic(func() {
+				_ = a.settingsRev.Get()
+				ui.Row().Style(style.Gap(6)).Children(func() {
+					for _, colOpt := range []int{6, 8} {
+						optCopy := colOpt
+						active := launcher.NormalizeGridCols(a.setLauncherGridCols) == optCopy
+						filterChip(fmt.Sprintf("set-grid-cols-%d", optCopy), i18n.Fmt(tr.LauncherGridColsFmt, optCopy), -1, active).OnClick(func() {
+							a.setLauncherGridCols = optCopy
+							a.bumpSettings()
+							_ = a.settingsSvc.SaveLauncherGridCols(optCopy)
+							a.mutateLauncherLayout(func(cur launcher.Layout) launcher.Layout {
+								return launcher.SetGridCols(cur, optCopy)
+							})
 						})
 					}
-				}
+				})
 			})
 		})
 
-		ui.Divider(c).Background(p.cardBorder)
+		ui.Divider().Style(style.Background(p.cardBorder))
 
-		ui.Row(c).Justify(ui.End).Children(func() {
-			if ui.Button(c.Key("set-launcher-test-open"), "").Children(func() {
-				ui.Icon(c, iconTiles).FontSize(14)
-				ui.Text(c, tr.SettingsLauncherTestOpen).SingleLine()
-			}).Clicked() {
+		ui.Row().Style(style.Justify(style.End)).Children(func() {
+			ui.Button("").Key("set-launcher-test-open").Children(func() {
+				ui.Icon(iconTiles).Style(style.FontSize(14))
+				ui.Text(tr.SettingsLauncherTestOpen).Style(style.SingleLine(true))
+			}).OnClick(func() {
 				a.ShowFloatingLauncher()
-			}
+			})
 		})
 	})
 }

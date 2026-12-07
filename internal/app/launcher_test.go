@@ -66,8 +66,8 @@ func TestLauncherPageNavigationAndShortcuts(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 680)
 	clickLabel(t, tt, "启动器")
-	if a.page != pageLauncher {
-		t.Fatalf("expected pageLauncher after clicking nav item, got %v", a.page)
+	if a.page.Peek() != pageLauncher {
+		t.Fatalf("expected pageLauncher after clicking nav item, got %v", a.page.Peek())
 	}
 	if !tt.HasText("VSCode") || !tt.HasText("7-Zip") {
 		t.Fatalf("expected managed apps rendered as tiles on pageLauncher, texts: %q", tt.Texts())
@@ -76,39 +76,39 @@ func TestLauncherPageNavigationAndShortcuts(t *testing.T) {
 	// 验证 Ctrl+1..4 仍保留原页面映射，Ctrl+5 与 Ctrl+L 切换到启动器
 	tt.Key(ui.Cmd, ui.Key4)
 	tt.Frame()
-	if a.page != pageSettings {
-		t.Fatalf("expected Ctrl+4 to navigate to pageSettings, got %v", a.page)
+	if a.page.Peek() != pageSettings {
+		t.Fatalf("expected Ctrl+4 to navigate to pageSettings, got %v", a.page.Peek())
 	}
 	tt.Key(ui.Cmd, ui.KeyL)
 	tt.Frame()
-	if a.page != pageLauncher {
-		t.Fatalf("expected Ctrl+L to navigate to pageLauncher, got %v", a.page)
+	if a.page.Peek() != pageLauncher {
+		t.Fatalf("expected Ctrl+L to navigate to pageLauncher, got %v", a.page.Peek())
 	}
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	if a.page != pageHome {
-		t.Fatalf("expected Ctrl+1 to navigate to pageHome, got %v", a.page)
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected Ctrl+1 to navigate to pageHome, got %v", a.page.Peek())
 	}
 	tt.Key(ui.Cmd, ui.Key5)
 	tt.Frame()
-	if a.page != pageLauncher {
-		t.Fatalf("expected Ctrl+5 to navigate to pageLauncher, got %v", a.page)
+	if a.page.Peek() != pageLauncher {
+		t.Fatalf("expected Ctrl+5 to navigate to pageLauncher, got %v", a.page.Peek())
 	}
 }
 
 func TestLauncherPageGroupTileCustomizeHideAndPersistence(t *testing.T) {
 	a := newTestApp(t)
 	setupLauncherTestManaged(t, a)
-	a.page = pageLauncher
+	a.page.Set(pageLauncher)
 
 	tt := ui.NewTester(a.View, 1020, 680)
 
 	// 1. 新建分组
 	clickLabel(t, tt, "新建分组")
-	if !a.launcherGroupModalOpen {
+	if !a.launcherGroupModalOpen.Peek() {
 		t.Fatalf("expected group modal to open")
 	}
-	a.launcherGroupNameInput = "开发工具"
+	a.launcherGroupNameInput.Set("开发工具")
 	tt.Frame()
 	clickLabel(t, tt, "保存")
 	if len(a.launcherLayout.Groups) != 2 || a.launcherLayout.Groups[1].Title != "开发工具" {
@@ -117,7 +117,7 @@ func TestLauncherPageGroupTileCustomizeHideAndPersistence(t *testing.T) {
 
 	// 2. 点击标题内联重命名分组
 	clickLabel(t, tt, "开发工具")
-	a.launcherPage.editingGroupText = "常用工具"
+	a.launcherPage.editingGroupText.Set("常用工具")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -148,7 +148,7 @@ func TestLauncherPageGroupTileCustomizeHideAndPersistence(t *testing.T) {
 		t.Fatalf("expected 7-Zip hidden from launcher board")
 	}
 	clickLabel(t, tt, "已隐藏 (1)")
-	if !a.launcherHiddenModalOpen {
+	if !a.launcherHiddenModalOpen.Peek() {
 		t.Fatalf("expected hidden tiles modal to open")
 	}
 	clickLabel(t, tt, "恢复显示")
@@ -164,9 +164,10 @@ func TestLauncherPageGroupTileCustomizeHideAndPersistence(t *testing.T) {
 	}
 	a.openCustomizeTileModal(*tile, false)
 	tt.Frame()
-	a.launcherTileDraftLabel = "Code Editor"
+	a.launcherTileDraftLabel.Set("Code Editor")
 	a.launcherTileDraftSize = launcher.TileSizeLarge
 	a.launcherTileDraftColor = "#107c10"
+	a.bumpModal()
 	tt.Frame()
 	clickLabel(t, tt, "保存")
 
@@ -202,7 +203,7 @@ func TestLauncherOverlaySearchEnterPinAndEscape(t *testing.T) {
 	tt := ui.NewTester(a.LauncherOverlayView, 680, 540)
 
 	// 搜索并回车直接启动，且默认启动后自动隐藏
-	a.launcherOverlay.searchQuery = "7-Zip"
+	a.launcherOverlay.searchQuery.Set("7-Zip")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -217,8 +218,9 @@ func TestLauncherOverlaySearchEnterPinAndEscape(t *testing.T) {
 	// 固定面板后，启动软件不应自动隐藏
 	a.ShowFloatingLauncher()
 	a.launcherOverlayPinned = true
+	a.bumpLauncher()
 	tt.Frame()
-	a.launcherOverlay.searchQuery = "VSCode"
+	a.launcherOverlay.searchQuery.Set("VSCode")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -231,13 +233,13 @@ func TestLauncherOverlaySearchEnterPinAndEscape(t *testing.T) {
 	}
 
 	// Escape：有搜索词时先清空搜索，空搜索再按 Escape 隐藏面板
-	a.launcherOverlay.searchQuery = "git"
+	a.launcherOverlay.searchQuery.Set("git")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.launcherOverlay.searchQuery != "" || !a.launcherVisible {
+	if a.launcherOverlay.searchQuery.Peek() != "" || !a.launcherVisible {
 		t.Fatalf("expected first Escape to clear search query and keep panel visible, query=%q visible=%v",
-			a.launcherOverlay.searchQuery, a.launcherVisible)
+			a.launcherOverlay.searchQuery.Peek(), a.launcherVisible)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -248,10 +250,10 @@ func TestLauncherOverlaySearchEnterPinAndEscape(t *testing.T) {
 
 func TestLauncherSettingsCard(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	tt.Scroll(500, 300, 0, 1250)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 1250)
 	tt.Frame()
 
 	if !tt.HasText("磁贴启动器") || !tt.HasText("Alt+Space") {
@@ -276,7 +278,7 @@ func TestLauncherSettingsCard(t *testing.T) {
 		if target == nil {
 			t.Fatalf("expected custom hotkey chip")
 		}
-		tt.ClickAt(target.Bounds.X+target.Bounds.W/2, target.Bounds.Y+target.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: target.Bounds.X + target.Bounds.W/2, Y: target.Bounds.Y + target.Bounds.H/2})
 		tt.Frame()
 	}
 
@@ -316,9 +318,9 @@ func TestLauncherSettingsCard(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected RoleSwitch for close-to-tray setting")
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
-	if a.setCloseToTray || a.settingsSvc.GetCloseToTray() {
+	if a.setCloseToTray.Peek() || a.settingsSvc.GetCloseToTray() {
 		t.Fatalf("expected close-to-tray toggled off")
 	}
 }
@@ -326,7 +328,7 @@ func TestLauncherSettingsCard(t *testing.T) {
 func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) {
 	a := newTestApp(t)
 	setupLauncherTestManaged(t, a)
-	a.page = pageLauncher
+	a.page.Set(pageLauncher)
 
 	var launched []string
 	a.launchFunc = func(exePath, _ string, _ winutil.LaunchOptions) error {
@@ -344,7 +346,7 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	tt := ui.NewTester(a.View, 1020, 760)
 
 	// 小磁贴 1x1 仅显示图标不显示文字，可通过无障碍名称定位（Texts 中仅出现 1 次即 Label/Tooltip，无正文 Text）
-	smallAcc, ok := tt.Access("VSCode")
+	smallAcc, ok := tt.AccessNamed("VSCode")
 	if !ok {
 		t.Fatalf("expected small tile accessible item 'VSCode'")
 	}
@@ -361,11 +363,11 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 		t.Fatalf("small (1x1) tile should not render a visible text node (expected count=1 from Label, got %d): %q", vsCount, tt.Texts())
 	}
 
-	wideAcc, ok := tt.Access("7-Zip")
+	wideAcc, ok := tt.AccessNamed("7-Zip")
 	if !ok || !approxSize(wideAcc.Bounds, 204, 100) {
 		t.Fatalf("expected wide tile 204x100, got ok=%v bounds=%+v", ok, wideAcc.Bounds)
 	}
-	largeAcc, ok := tt.Access("PortableGit")
+	largeAcc, ok := tt.AccessNamed("PortableGit")
 	if !ok || !approxSize(largeAcc.Bounds, 204, 204) {
 		t.Fatalf("expected large tile 204x204, got ok=%v bounds=%+v", ok, largeAcc.Bounds)
 	}
@@ -379,7 +381,7 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	})
 	tt.Frame()
 
-	medAcc, ok := tt.Access("VSCode")
+	medAcc, ok := tt.AccessNamed("VSCode")
 	if !ok || !approxSize(medAcc.Bounds, 100, 100) {
 		t.Fatalf("expected medium tile 100x100, got ok=%v bounds=%+v", ok, medAcc.Bounds)
 	}
@@ -389,7 +391,7 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	if a.launcherPage.editingGroupID != launcher.DefaultGroupID {
 		t.Fatalf("expected inline group edit mode, got %q", a.launcherPage.editingGroupID)
 	}
-	a.launcherPage.editingGroupText = "工作台"
+	a.launcherPage.editingGroupText.Set("工作台")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -398,14 +400,14 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	}
 
 	// 3. Fluent 悬停 Reveal Highlight（验证悬停前后磁贴内部文字坐标零抖动）+ 按压 3D Tilt
-	accVS, _ := tt.Access("VSCode")
-	acc7z, _ := tt.Access("7-Zip")
-	accGit, _ := tt.Access("PortableGit")
+	accVS, _ := tt.AccessNamed("VSCode")
+	acc7z, _ := tt.AccessNamed("7-Zip")
+	accGit, _ := tt.AccessNamed("PortableGit")
 	vsTextBefore, ok := tt.Find("VSCode")
 	if !ok {
 		t.Fatalf("expected VSCode text rect before hover")
 	}
-	tt.Move(accVS.Bounds.X+12, accVS.Bounds.Y+12)
+	tt.MoveTo(ui.Point{X: accVS.Bounds.X + 12, Y: accVS.Bounds.Y + 12})
 	tt.Frame()
 	vsTextAfter, ok := tt.Find("VSCode")
 	if !ok {
@@ -414,31 +416,31 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	if vsTextAfter.X != vsTextBefore.X || vsTextAfter.Y != vsTextBefore.Y {
 		t.Fatalf("tile text shifted on hover! before=%+v after=%+v", vsTextBefore, vsTextAfter)
 	}
-	tt.Press(accVS.Bounds.X+12, accVS.Bounds.Y+12)
+	tt.Press(ui.Point{X: accVS.Bounds.X + 12, Y: accVS.Bounds.Y + 12}, 0)
 	tt.Advance(110 * time.Millisecond)
 	tt.Frame()
-	tt.Release(accVS.Bounds.X+12, accVS.Bounds.Y+12)
+	tt.Release(ui.Point{X: accVS.Bounds.X + 12, Y: accVS.Bounds.Y + 12})
 	tt.Frame()
 	if len(launched) != 1 || launched[0] != "Code.exe" {
 		t.Fatalf("expected clicking VSCode tile after short press to launch Code.exe, got %v", launched)
 	}
 
 	// 4. 自由拖拽到另一格触发避让重排（将 Git 从第3格拖到第1格 VSCode 左侧/原位）
-	accGit, _ = tt.Access("PortableGit")
-	accVS, _ = tt.Access("VSCode")
+	accGit, _ = tt.AccessNamed("PortableGit")
+	accVS, _ = tt.AccessNamed("VSCode")
 	startX := accGit.Bounds.X + accGit.Bounds.W/2
 	startY := accGit.Bounds.Y + accGit.Bounds.H/2
 	endX := accVS.Bounds.X + 8 // 靠近边缘不触发 500ms 合并
 	endY := accVS.Bounds.Y + 8
-	tt.Press(startX, startY)
-	tt.Move((startX+endX)/2, (startY+endY)/2)
+	tt.Press(ui.Point{X: startX, Y: startY}, 0)
+	tt.MoveTo(ui.Point{X: (startX + endX) / 2, Y: (startY + endY) / 2})
 	tt.Frame()
-	tt.Move(endX, endY)
+	tt.MoveTo(ui.Point{X: endX, Y: endY})
 	tt.Frame()
 	if !a.launcherPage.drag.active {
 		t.Fatalf("expected drag state active during pointer move")
 	}
-	tt.Release(endX, endY)
+	tt.Release(ui.Point{X: endX, Y: endY})
 	tt.Frame()
 
 	gitTile := launcher.FindTile(a.launcherLayout, "sw-git")
@@ -451,24 +453,24 @@ func TestLauncherWin10TileSizesInlineEditDragReflowAndFolderMerge(t *testing.T) 
 	}
 
 	// 5. 拖到目标磁贴中心悬停超过 500ms 合并为磁贴文件夹，并点击展开抽屉
-	acc7z, _ = tt.Access("7-Zip")
-	accVS, _ = tt.Access("VSCode")
+	acc7z, _ = tt.AccessNamed("7-Zip")
+	accVS, _ = tt.AccessNamed("VSCode")
 	sx := acc7z.Bounds.X + acc7z.Bounds.W/2
 	sy := acc7z.Bounds.Y + acc7z.Bounds.H/2
 	tx := accVS.Bounds.X + accVS.Bounds.W/2
 	ty := accVS.Bounds.Y + accVS.Bounds.H/2
 
-	tt.Press(sx, sy)
-	tt.Move((sx+tx)/2, (sy+ty)/2)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: (sx + tx) / 2, Y: (sy + ty) / 2})
 	tt.Frame()
-	tt.Move(tx, ty)
+	tt.MoveTo(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	if !a.launcherPage.drag.mergeReady {
 		t.Fatalf("expected mergeReady=true after hovering center for >500ms")
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	tt.Frame()
 
 	var folderID string
@@ -547,7 +549,7 @@ func TestLauncherDisabledPresetButtonAndMasonryGroups(t *testing.T) {
 		Status:        model.StatusManaged,
 		SortOrder:     3,
 	})
-	a.page = pageLauncher
+	a.page.Set(pageLauncher)
 
 	tt := ui.NewTester(a.View, 1020, 760)
 
@@ -562,8 +564,9 @@ func TestLauncherDisabledPresetButtonAndMasonryGroups(t *testing.T) {
 
 	// 为软件添加快捷启动后按钮恢复可用（PopoverMenuButton 使角色切换为菜单按钮）
 	a.managed[0].LaunchPresets = []model.LaunchPreset{{ID: "p-1", Name: "调试模式"}}
+	a.bumpHome()
 	tt.Frame()
-	presetBtn, ok = tt.Access("快捷启动")
+	presetBtn, ok = tt.AccessNamed("快捷启动")
 	if !ok || presetBtn.Disabled || presetBtn.HasPopup == ui.PopupNone {
 		t.Fatalf("expected '快捷启动' menu button enabled once presets exist, ok=%v disabled=%v popup=%v",
 			ok, presetBtn.Disabled, presetBtn.HasPopup)
@@ -661,7 +664,7 @@ func TestHandleSecondInstanceBehavior(t *testing.T) {
 func TestLauncherBatchManagementFlow(t *testing.T) {
 	a := newTestApp(t)
 	setupLauncherTestManaged(t, a)
-	a.page = pageLauncher
+	a.page.Set(pageLauncher)
 
 	tt := ui.NewTester(a.View, 1120, 760)
 	if !tt.HasText("批量管理") {
@@ -713,10 +716,10 @@ func TestLauncherBatchManagementFlow(t *testing.T) {
 	}
 	clickLabel(t, tt, "移至分组")
 	clickLabel(t, tt, "新建分组并移入...")
-	if !a.batchNewGroupModalOpen {
+	if !a.batchNewGroupModalOpen.Peek() {
 		t.Fatalf("expected batchNewGroupModalOpen=true")
 	}
-	a.batchNewGroupName = "办公套件"
+	a.batchNewGroupName.Set("办公套件")
 	tt.Frame()
 	clickLabel(t, tt, "确认")
 	if len(a.launcherLayout.Groups) != 2 || a.launcherLayout.Groups[1].Title != "办公套件" ||
@@ -734,19 +737,19 @@ func TestLauncherBatchManagementFlow(t *testing.T) {
 func TestLauncherToolbarStyleAndOverflow(t *testing.T) {
 	a := newTestApp(t)
 	setupLauncherTestManaged(t, a)
-	a.page = pageLauncher
+	a.page.Set(pageLauncher)
 
 	// 1. 宽窗口（1120px）：工具栏精简图标按钮完整内联展示，右侧主操作为「悬浮面板」
 	wide := ui.NewTester(a.View, 1120, 760)
 	for _, label := range []string{"6 列网格", "8 列网格", "快捷启动", "已隐藏", "批量管理", "新建分组", "外部文件夹", "刷新", "悬浮面板"} {
-		if _, ok := wide.Access(label); !ok {
+		if _, ok := wide.AccessNamed(label); !ok {
 			t.Fatalf("expected launcher toolbar item %q visible in wide window", label)
 		}
 	}
 
 	// 2. 窄窗口（560px）：尾部按钮自动收纳到「更多操作」菜单中，保持单行整洁不溢出
 	narrow := ui.NewTester(a.View, 560, 760)
-	if _, ok := narrow.Access("刷新"); ok {
+	if _, ok := narrow.AccessNamed("刷新"); ok {
 		t.Fatalf("expected '刷新' collapsed into overflow menu in narrow window")
 	}
 	var toolbarMore ui.AccessInfo
@@ -761,7 +764,7 @@ func TestLauncherToolbarStyleAndOverflow(t *testing.T) {
 	if !foundMore {
 		t.Fatalf("expected launcher toolbar overflow button '更多操作' in narrow window")
 	}
-	narrow.ClickAt(toolbarMore.Bounds.X+toolbarMore.Bounds.W/2, toolbarMore.Bounds.Y+toolbarMore.Bounds.H/2)
+	narrow.ClickAt(ui.Point{X: toolbarMore.Bounds.X + toolbarMore.Bounds.W/2, Y: toolbarMore.Bounds.Y + toolbarMore.Bounds.H/2})
 	narrow.Frame()
 	if !narrow.HasText("刷新") || !narrow.HasText("外部文件夹") {
 		t.Fatalf("expected overflow menu to contain collapsed launcher items, texts: %q", narrow.Texts())

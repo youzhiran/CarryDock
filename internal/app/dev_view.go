@@ -3,39 +3,38 @@ package app
 import (
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) devView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) devView() {
+	p := palette()
 	tr := a.tr()
 
-	ui.Column(c).Fill().Padding(20, 24).Gap(16).MaxWidth(680).Children(func() {
-		ui.Text(c, tr.DevTitle).FontSize(22).Bold()
-		ui.Text(c, tr.DevHint).FontSize(13).TextColor(t.TextMuted)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 24), s.Gap(16), s.MaxWidth(680)).Children(func() {
+		ui.Text(tr.DevTitle).Style(s.FontSize(22), s.FontWeight(s.Bold))
+		ui.Text(tr.DevHint).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 
 		// 图标提取测试卡片
-		ui.Column(c).Padding(16).Gap(10).Radius(12).
-			Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 4, 0, p.shadow).Children(func() {
-			ui.Text(c, tr.DevIconTest).FontSize(14).Bold()
-			ui.Text(c, tr.DevIconTestHint).FontSize(12).TextColor(t.TextMuted)
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.PrimaryButton(c.Key("dev-icon-test"), tr.DevIconTest).Clicked() {
+		ui.Column().Style(s.Padding(16), s.Gap(10), s.Radius(12), s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.cardBorder), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: p.shadow})).Children(func() {
+			ui.Text(tr.DevIconTest).Style(s.FontSize(14), s.FontWeight(s.Bold))
+			ui.Text(tr.DevIconTestHint).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.PrimaryButton(tr.DevIconTest).Key("dev-icon-test").OnClick(func() {
 					a.startDevIconTest()
-				}
+				})
 			})
 		})
 
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("dev-hide"), tr.DevHide).Clicked() {
-				a.devEnabled = false
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Button(tr.DevHide).Key("dev-hide").OnClick(func() {
+				a.devEnabled.Set(false)
 				a.runAsync(func() {
 					_ = a.settingsSvc.SaveDeveloperOptionsEnabled(false)
 				})
 				a.navigateNow(pageSettings)
-			}
-			ui.Button(c.Key("dev-easter"), tr.DevHiddenButton).Opacity(0.25).OnClick(func() {
+			})
+			ui.Button(tr.DevHiddenButton).Key("dev-easter").Style(s.Opacity(0.25)).OnClick(func() {
 				a.showInfo(tr.DevHiddenFeature, tr.DevHiddenFeatureMsg)
 			})
 		})
@@ -46,7 +45,7 @@ func (a *App) startDevIconTest() {
 	win := a.win
 	title := a.tr().DevIconTest
 
-	go func() {
+	a.runAsync(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent: win,
 			Title:  title,
@@ -78,7 +77,8 @@ func (a *App) startDevIconTest() {
 			a.devIconDesc = meta.Description
 			a.devIconVersion = meta.Version
 			a.devIconBmp = bmp
-			a.devIconModalOpen = true
+			a.devIconModalOpen.Set(true)
+			a.bumpModal()
 		})
-	}()
+	})
 }

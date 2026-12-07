@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -443,12 +444,11 @@ func (a *App) cachedMarkdownBlocks(src string) []mdBlock {
 	return blocks
 }
 
-func (a *App) renderMarkdownLite(c *ui.Context, key, src string) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) renderMarkdownLite(key, src string) {
+	p := palette()
 	blocks := a.cachedMarkdownBlocks(src)
 
-	ui.Column(c.Key(key)).FillWidth().Gap(6).Children(func() {
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 		for bi, blk := range blocks {
 			bKey := fmt.Sprintf("%s-b%d", key, bi)
 			switch blk.kind {
@@ -468,16 +468,16 @@ func (a *App) renderMarkdownLite(c *ui.Context, key, src string) {
 				if bi > 0 {
 					topPad = 4
 				}
-				col := ui.Column(c.Key(bKey)).FillWidth().Padding(topPad, 0, 2, 0).Gap(4)
+				col := ui.Column().Key(bKey).Style(style.Width(style.Fill), style.Padding(topPad, 0, 2, 0), style.Gap(4))
 				col.Children(func() {
-					renderMarkdownInlineText(c, bKey+"-txt", blk.inlines, fontSize, true, t.Text)
+					renderMarkdownInlineText(bKey+"-txt", blk.inlines, fontSize, true, style.Palette.Text)
 					if blk.level <= 2 {
-						ui.Box(c).Height(1).FillWidth().Background(p.cardBorder)
+						ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(p.cardBorder))
 					}
 				})
 
 			case mdParagraph:
-				renderMarkdownInlineText(c, bKey, blk.inlines, 13, false, t.Text)
+				renderMarkdownInlineText(bKey, blk.inlines, 13, false, style.Palette.Text)
 
 			case mdListItem:
 				leftPad := float32(blk.level) * 16
@@ -492,45 +492,44 @@ func (a *App) renderMarkdownLite(c *ui.Context, key, src string) {
 						marker = "▪"
 					}
 				}
-				ui.Row(c.Key(bKey)).FillWidth().Padding(0, 0, 0, leftPad).Gap(7).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, marker).FontSize(13).TextColor(t.TextMuted).Shrink(0)
-					renderMarkdownInlineText(c, bKey+"-txt", blk.inlines, 13, false, t.Text).Grow(1).MinWidth(0)
+				ui.Row().Key(bKey).Style(style.Width(style.Fill), style.Padding(0, 0, 0, leftPad), style.Gap(7), style.Align(style.Start)).Children(func() {
+					ui.Text(marker).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					renderMarkdownInlineText(bKey+"-txt", blk.inlines, 13, false, style.Palette.Text).Style(style.Grow(1), style.MinWidth(0))
 				})
 
 			case mdBlockquote:
-				ui.Row(c.Key(bKey)).FillWidth().Padding(6, 10).Radius(4).
-					Background(t.Text.Alpha(0.03)).
-					BorderWidth(0, 0, 0, 3).BorderColor(t.Accent.Alpha(0.55)).Children(func() {
-					renderMarkdownInlineText(c, bKey+"-txt", blk.inlines, 13, false, t.TextMuted).Grow(1).MinWidth(0)
+				ui.Row().Key(bKey).Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(4), style.Background(style.Palette.
+					Text.Alpha(0.03)), style.BorderColor(style.Palette.
+					Accent.Alpha(0.55)), style.BorderWidth(0, 0, 0, 3)).Children(func() {
+					renderMarkdownInlineText(bKey+"-txt", blk.inlines, 13, false, style.Palette.TextMuted).Style(style.Grow(1), style.MinWidth(0))
 				})
 
 			case mdCodeBlock:
-				ui.Column(c.Key(bKey)).FillWidth().Padding(8, 10).Gap(4).Radius(6).
-					Background(t.Text.Alpha(0.05)).Border(1, p.cardBorder).Children(func() {
+				ui.Column().Key(bKey).Style(style.Width(style.Fill), style.Padding(8, 10), style.Gap(4), style.Radius(6), style.Background(style.Palette.
+					Text.Alpha(0.05)), style.BorderWidth(1), style.BorderColor(p.cardBorder)).Children(func() {
 					if blk.lang != "" {
-						ui.Text(c, blk.lang).FontSize(11).TextColor(t.TextMuted).SingleLine()
+						ui.Text(blk.lang).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 					}
-					ui.Text(c, blk.raw).Font("Consolas, Cascadia Mono, monospace").FontSize(12).
-						TextColor(t.Text).Selectable().FillWidth()
+					ui.Text(blk.raw).Style(style.Font("Consolas, Cascadia Mono, monospace"), style.FontSize(12), style.TextColor(style.Palette.
+						Text), style.Width(style.Fill)).Selectable()
 				})
 
 			case mdRule:
-				ui.Box(c.Key(bKey)).Height(1).FillWidth().Background(p.cardBorder)
+				ui.Box().Key(bKey).Style(style.Height(1), style.Width(style.Fill), style.Background(p.cardBorder))
 
 			case mdTable:
-				ui.Column(c.Key(bKey)).FillWidth().Radius(6).Border(1, p.cardBorder).Clip().Children(func() {
-					ui.Row(c).FillWidth().Padding(6, 10).Gap(8).Background(t.Text.Alpha(0.05)).Children(func() {
+				ui.Column().Key(bKey).Style(style.Width(style.Fill), style.Radius(6), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Overflow(style.Clip)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Gap(8), style.Background(style.Palette.Text.Alpha(0.05))).Children(func() {
 						for ci, cell := range blk.headers {
-							renderMarkdownInlineText(c, fmt.Sprintf("%s-h%d", bKey, ci), cell, 12.5, true, t.Text).
-								Grow(1).MinWidth(0)
+							renderMarkdownInlineText(fmt.Sprintf("%s-h%d", bKey, ci), cell, 12.5, true, style.Palette.Text).
+								Style(style.Grow(1), style.MinWidth(0))
 						}
 					})
 					for ri, row := range blk.rows {
-						ui.Row(c).FillWidth().Padding(6, 10).Gap(8).
-							BorderWidth(1, 0, 0, 0).BorderColor(p.cardBorder).Children(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Gap(8), style.BorderColor(p.cardBorder), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 							for ci, cell := range row {
-								renderMarkdownInlineText(c, fmt.Sprintf("%s-r%d-c%d", bKey, ri, ci), cell, 12.5, false, t.Text).
-									Grow(1).MinWidth(0)
+								renderMarkdownInlineText(fmt.Sprintf("%s-r%d-c%d", bKey, ri, ci), cell, 12.5, false, style.Palette.Text).
+									Style(style.Grow(1), style.MinWidth(0))
 							}
 						})
 					}
@@ -540,41 +539,36 @@ func (a *App) renderMarkdownLite(c *ui.Context, key, src string) {
 	})
 }
 
-func inlineToSpan(c *ui.Context, tok mdInline, fontSize float32) ui.Span {
-	t := c.Theme()
+func inlineToSpan(tok mdInline, fontSize float32) ui.Span {
 	switch tok.kind {
 	case mdTextBold:
-		return ui.Span{Text: tok.text, Weight: 600}
+		return ui.Span{Text: tok.text, Style: style.FontWeight(600)}
 	case mdTextItalic:
-		return ui.Span{Text: tok.text, Italic: true}
+		return ui.Span{Text: tok.text, Style: style.Italic(true)}
 	case mdTextStrike:
-		return ui.Span{Text: tok.text, Strikethrough: true}
+		return ui.Span{Text: tok.text, Style: style.Strikethrough(true)}
 	case mdTextCode:
 		codeSize := fontSize - 0.5
 		if codeSize < 11 {
 			codeSize = 11
 		}
 		return ui.Span{
-			Text:       tok.text,
-			Font:       "Consolas, Cascadia Mono, monospace",
-			Size:       codeSize,
-			Background: t.Text.Alpha(0.08),
-			Radius:     4,
-			PaddingX:   4,
-			PaddingY:   1,
+			Text: tok.text,
+			Style: style.Of(style.Font("Consolas, Cascadia Mono, monospace"), style.FontSize(codeSize), style.Background(style.Palette.
+				Text.Alpha(0.08)), style.Radius(4), style.Padding(1, 4)),
 		}
 	default:
 		return ui.Span{Text: tok.text}
 	}
 }
 
-func renderMarkdownInlineText(c *ui.Context, key string, tokens []mdInline, fontSize float32, defaultBold bool, textColor ui.Color) ui.Element {
+func renderMarkdownInlineText(key string, tokens []mdInline, fontSize float32, defaultBold bool, textColor style.Color) ui.Element {
+	boldAttr := style.Attr{}
+	if defaultBold {
+		boldAttr = style.FontWeight(style.Bold)
+	}
 	if len(tokens) == 0 {
-		el := ui.Text(c.Key(key), "").FontSize(fontSize).TextColor(textColor).FillWidth()
-		if defaultBold {
-			el.Bold()
-		}
-		return el
+		return ui.Text("").Key(key).Style(style.FontSize(fontSize), style.TextColor(textColor), style.Width(style.Fill), boldAttr)
 	}
 
 	hasClickableLink := false
@@ -589,44 +583,35 @@ func renderMarkdownInlineText(c *ui.Context, key string, tokens []mdInline, font
 		spans := make([]ui.Span, 0, len(tokens))
 		for _, tok := range tokens {
 			if tok.kind == mdTextLink {
-				spans = append(spans, ui.Span{Text: tok.text, Underline: true})
+				spans = append(spans, ui.Span{Text: tok.text, Style: style.Underline(true)})
 				continue
 			}
-			spans = append(spans, inlineToSpan(c, tok, fontSize))
+			spans = append(spans, inlineToSpan(tok, fontSize))
 		}
-		el := ui.RichText(c.Key(key), spans...).FontSize(fontSize).TextColor(textColor).Selectable().FillWidth()
-		if defaultBold {
-			el.Bold()
-		}
-		return el
+		return ui.Spans(spans).Key(key).Style(style.FontSize(fontSize), style.TextColor(textColor), style.Width(style.Fill), boldAttr).Selectable()
 	}
 
-	el := ui.RichText(c.Key(key)).FontSize(fontSize).TextColor(textColor).Selectable().FillWidth()
-	if defaultBold {
-		el.Bold()
-	}
-	el.Children(func() {
+	return ui.RichText(func() {
 		var run []ui.Span
 		flushRun := func() {
 			if len(run) == 0 {
 				return
 			}
-			ui.RichText(c, run...)
+			ui.Spans(run)
 			run = nil
 		}
 		for _, tok := range tokens {
 			if tok.kind == mdTextLink && isClickableURL(tok.url) {
 				flushRun()
-				ui.Link(c, tok.text, tok.url)
+				ui.Link(tok.text, tok.url)
 				continue
 			}
 			if tok.kind == mdTextLink {
-				run = append(run, ui.Span{Text: tok.text, Underline: true})
+				run = append(run, ui.Span{Text: tok.text, Style: style.Underline(true)})
 				continue
 			}
-			run = append(run, inlineToSpan(c, tok, fontSize))
+			run = append(run, inlineToSpan(tok, fontSize))
 		}
 		flushRun()
-	})
-	return el
+	}).Key(key).Style(style.FontSize(fontSize), style.TextColor(textColor), style.Width(style.Fill), boldAttr).Selectable()
 }

@@ -1,0 +1,164 @@
+package app
+
+import (
+	"carrydock/internal/i18n"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func bumpSig(sig *ui.Signal[uint64]) {
+	if sig == nil {
+		return
+	}
+	sig.Set(sig.Peek() + 1)
+}
+
+func newLauncherViewState() launcherViewState {
+	return launcherViewState{
+		searchQuery:      ui.NewSignal(""),
+		focusSearchSeq:   ui.NewSignal(uint64(0)),
+		scrollState:      ui.NewScrollState(),
+		dragRev:          ui.NewSignal(uint64(0)),
+		pointerRev:       ui.NewSignal(uint64(0)),
+		editingGroupText: ui.NewSignal(""),
+		folderTitleDraft: ui.NewSignal(""),
+	}
+}
+
+func (st *launcherViewState) resetDrag() {
+	if st == nil {
+		return
+	}
+	if st.drag.mergeTimerCancel != nil {
+		st.drag.mergeTimerCancel()
+	}
+	st.drag = tileDragState{}
+	bumpSig(st.dragRev)
+}
+
+func (a *App) initSignals() {
+	a.lang = ui.NewSignal(i18n.LangZhCN)
+	a.themeMode = ui.NewSignal("")
+	a.themeColor = ui.NewSignal("")
+	a.customColorOpen = ui.NewSignal(false)
+	a.customColorDraft = ui.NewSignal(s.Hex("#0078d4"))
+	a.fontFamily = ui.NewSignal("")
+	a.devEnabled = ui.NewSignal(false)
+	a.page = ui.NewSignal(pageHome)
+	a.sidebarOpen = ui.NewSignal(true)
+
+	a.toastSeq = ui.NewSignal(uint64(0))
+	a.homeRev = ui.NewSignal(uint64(0))
+	a.archiveRev = ui.NewSignal(uint64(0))
+	a.settingsRev = ui.NewSignal(uint64(0))
+	a.launcherRev = ui.NewSignal(uint64(0))
+	a.metaRev = ui.NewSignal(uint64(0))
+	a.updateRev = ui.NewSignal(uint64(0))
+	a.modalRev = ui.NewSignal(uint64(0))
+
+	a.searchQuery = ui.NewSignal("")
+	a.homeFocusSearchSeq = ui.NewSignal(uint64(0))
+	a.homeScrollState = ui.NewScrollState()
+
+	a.archiveSearch = ui.NewSignal("")
+	a.archiveFocusFindSeq = ui.NewSignal(uint64(0))
+	a.archiveScrollState = ui.NewScrollState()
+	a.backupSearch = ui.NewSignal("")
+	a.backupFocusFindSeq = ui.NewSignal(uint64(0))
+	a.backupScrollState = ui.NewScrollState()
+
+	a.setUseRelativePaths = ui.NewSignal(false)
+	a.setInstallPath = ui.NewSignal("")
+	a.setArchivePath = ui.NewSignal("")
+	a.setRemoveNested = ui.NewSignal(false)
+	a.setFileLogging = ui.NewSignal(false)
+	a.setCheckUpdateOnStartup = ui.NewSignal(false)
+	a.setScrollState = ui.NewScrollState()
+
+	a.setLauncherEnabled = ui.NewSignal(false)
+	a.setLauncherHideOnLaunch = ui.NewSignal(false)
+	a.setLauncherHideOnBlur = ui.NewSignal(false)
+	a.setCloseToTray = ui.NewSignal(false)
+
+	a.unsavedModalOpen = ui.NewSignal(false)
+	a.devIconModalOpen = ui.NewSignal(false)
+	a.busyOpen = ui.NewSignal(false)
+	a.infoModalOpen = ui.NewSignal(false)
+	a.selectExeOpen = ui.NewSignal(false)
+	a.dupModalOpen = ui.NewSignal(false)
+	a.dupRename = ui.NewSignal("")
+	a.deleteModalOpen = ui.NewSignal(false)
+	a.deleteInstallDir = ui.NewSignal(false)
+	a.deleteArchive = ui.NewSignal(false)
+	a.renameModalOpen = ui.NewSignal(false)
+	a.renameInput = ui.NewSignal("")
+
+	a.swSettingsModalOpen = ui.NewSignal(false)
+	a.swSetRenameInput = ui.NewSignal("")
+	a.swSetArgs = ui.NewSignal("")
+	a.swSetEnvText = ui.NewSignal("")
+	a.swSetPresetName = ui.NewSignal("")
+	a.swSetPresetArgs = ui.NewSignal("")
+
+	a.helpModalOpen = ui.NewSignal(false)
+	a.helpArgs = ui.NewSignal("")
+	a.helpScrollState = ui.NewScrollState()
+
+	a.scanConfirmOpen = ui.NewSignal(false)
+	a.scanCreateBackup = ui.NewSignal(false)
+	a.scanProgressOpen = ui.NewSignal(false)
+	a.assocModalOpen = ui.NewSignal(false)
+	a.assocCreateBackup = ui.NewSignal(false)
+
+	a.linkModalOpen = ui.NewSignal(false)
+	a.linkSelectedName = ui.NewSignal("")
+	a.backupModalOpen = ui.NewSignal(false)
+	a.backupSelectedName = ui.NewSignal("")
+
+	a.extModalOpen = ui.NewSignal(false)
+	a.extCustom = ui.NewSignal("")
+
+	a.updateModalOpen = ui.NewSignal(false)
+	a.reinstallConfirmOpen = ui.NewSignal(false)
+	a.changelogModalOpen = ui.NewSignal(false)
+
+	a.launcherPage = newLauncherViewState()
+	a.launcherOverlay = newLauncherViewState()
+
+	a.extFolderModalOpen = ui.NewSignal(false)
+	a.extFolderSearch = ui.NewSignal("")
+	a.extFolderGroupName = ui.NewSignal("")
+	a.extFolderScroll = ui.NewScrollState()
+
+	a.launcherGroupModalOpen = ui.NewSignal(false)
+	a.launcherGroupNameInput = ui.NewSignal("")
+	a.launcherTileModalOpen = ui.NewSignal(false)
+	a.launcherTileDraftLabel = ui.NewSignal("")
+	a.launcherTileColorPopoverOpen = ui.NewSignal(false)
+	a.launcherTileColorDraft = ui.NewSignal(s.Hex("#0078d4"))
+	a.launcherHiddenModalOpen = ui.NewSignal(false)
+
+	a.batchDeleteModalOpen = ui.NewSignal(false)
+	a.batchDeleteInstallDir = ui.NewSignal(false)
+	a.batchDeleteArchive = ui.NewSignal(false)
+	a.batchNewGroupModalOpen = ui.NewSignal(false)
+	a.batchNewGroupName = ui.NewSignal("")
+}
+
+func (a *App) bumpHome()     { bumpSig(a.homeRev) }
+func (a *App) bumpArchive()  { bumpSig(a.archiveRev) }
+func (a *App) bumpSettings() { bumpSig(a.settingsRev) }
+func (a *App) bumpLauncher() { bumpSig(a.launcherRev) }
+func (a *App) bumpMeta()     { bumpSig(a.metaRev) }
+func (a *App) bumpUpdate()   { bumpSig(a.updateRev) }
+func (a *App) bumpModal()    { bumpSig(a.modalRev) }
+
+func (a *App) bumpAll() {
+	a.bumpHome()
+	a.bumpArchive()
+	a.bumpSettings()
+	a.bumpLauncher()
+	a.bumpMeta()
+	a.bumpUpdate()
+	a.bumpModal()
+}

@@ -19,6 +19,7 @@ import (
 	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,45 +74,62 @@ type altExecEntry struct {
 }
 
 type tileDragState struct {
-	active           bool
-	tileID           string
-	sourceGroupID    string
-	accumDX          float32
-	accumDY          float32
-	startWinX        float32
-	startWinY        float32
-	tileW            float32
-	tileH            float32
-	targetGroupID    string
-	targetCol        int
-	targetRow        int
-	hasTarget        bool
-	mergeCandidateID string
-	mergeHoverSince  time.Time
-	mergeReady       bool
+	active             bool
+	tileID             string
+	sourceGroupID      string
+	tile               launcher.TileConfig
+	accumDX            float32
+	accumDY            float32
+	startWinX          float32
+	startWinY          float32
+	floatX             float32
+	floatY             float32
+	tileW              float32
+	tileH              float32
+	targetGroupID      string
+	targetCol          int
+	targetRow          int
+	hasTarget          bool
+	hasPlaceholder     bool
+	placeholderGroupID string
+	placeholderCol     int
+	placeholderRow     int
+	previewPos         map[string]ui.Point
+	groupRows          map[string]int
+	mergeCandidateID   string
+	mergeHoverSince    time.Time
+	mergeReady         bool
+	mergeTimerCancel   func()
 }
 
 type launcherViewState struct {
-	searchQuery        string
-	focusSearch        bool
+	searchQuery        *ui.Signal[string]
+	focusSearchSeq     *ui.Signal[uint64]
 	selectedID         string
 	hasPendingNavDir   bool
 	pendingNavDir      launcher.Direction
-	scrollState        ui.ScrollState
+	scrollState        *ui.ScrollState
 	drag               tileDragState
+	dragRev            *ui.Signal[uint64]
+	pointerRev         *ui.Signal[uint64]
+	pointerOver        bool
+	winMX              float32
+	winMY              float32
+	groupGridBoxes     map[string]ui.Element
 	groupGridRects     map[string]ui.Rect
 	tileRects          map[string]ui.Rect
 	editingGroupID     string
-	editingGroupText   string
-	focusGroupEdit     bool
-	expandedFolderID   string
+	editingGroupText   *ui.Signal[string]
 	editingFolderTitle bool
-	folderTitleDraft   string
+	expandedFolderID   string
+	folderTitleDraft   *ui.Signal[string]
 }
 
 // App 持有 CarryDock 原生 UI 的全部应用状态与核心服务引用。
 type App struct {
 	win         *mygo.Window
+	uiCtxMu     sync.Mutex
+	uiCtx       *ui.Context
 	appIcon     *ui.Bitmap
 	appIconPNG  []byte
 	settingsSvc *settings.Service
@@ -119,39 +137,48 @@ type App struct {
 	launcherSvc *launcher.Service
 	updaterSvc  *updater.Service
 
-	// 全局外观与导航状态
-	lang               i18n.Lang
-	themeMode          string
-	themeColor         string
-	customColorOpen    bool
-	customColorDraft   ui.Color
-	fontFamily         string
+	// 全局外观与导航状态（信号驱动）
+	lang               *ui.Signal[i18n.Lang]
+	themeMode          *ui.Signal[string]
+	themeColor         *ui.Signal[string]
+	customColorOpen    *ui.Signal[bool]
+	customColorDraft   *ui.Signal[s.Color]
+	fontFamily         *ui.Signal[string]
 	systemFontsLoading bool
 	systemFontsLoaded  bool
 	systemFonts        []string          // 过滤并排序后的系统可用字体名列表
 	installedFontMap   map[string]string // 小写字体名 -> 系统原始规范名（未过滤，用于准确检测可用性）
-	devEnabled         bool
-	page               pageID
-	sidebarOpen        bool
+	devEnabled         *ui.Signal[bool]
+	page               *ui.Signal[pageID]
+	sidebarOpen        *ui.Signal[bool]
 
-	// 待发出的 Toast 队列（由后台任务安全入队，在 View 帧中派发）
+	// 分域响应式刷新信号
+	toastSeq    *ui.Signal[uint64]
+	homeRev     *ui.Signal[uint64]
+	archiveRev  *ui.Signal[uint64]
+	settingsRev *ui.Signal[uint64]
+	launcherRev *ui.Signal[uint64]
+	metaRev     *ui.Signal[uint64]
+	updateRev   *ui.Signal[uint64]
+	modalRev    *ui.Signal[uint64]
+
+	// 待发出的 Toast 队列（由后台任务安全入队，由 View 中的 Effect 派发）
 	pendingToasts []ui.Toast
 
 	// 主页状态
-	managed           []model.Software
-	unmanaged         []model.Software
-	homeLoading       bool
-	homeNotConfigured bool
-	useGrid           bool
-	reorderMode       bool
-	searchQuery       string
-	homeFilter        homeFilterMode
-	homeExternalRoot  string
-	homeFocusSearch   bool
-	homeBatchMode     bool
-	homeBatchSelected map[string]bool
-	homeListState     ui.ListState
-	homeScrollState   ui.ScrollState
+	managed            []model.Software
+	unmanaged          []model.Software
+	homeLoading        bool
+	homeNotConfigured  bool
+	useGrid            bool
+	reorderMode        bool
+	searchQuery        *ui.Signal[string]
+	homeFilter         homeFilterMode
+	homeExternalRoot   string
+	homeFocusSearchSeq *ui.Signal[uint64]
+	homeBatchMode      bool
+	homeBatchSelected  map[string]bool
+	homeScrollState    *ui.ScrollState
 
 	// 可执行文件元数据与备选程序异步缓存（按小写路径索引）
 	exeCache map[string]*exeMeta
@@ -164,23 +191,23 @@ type App struct {
 	linkedSoftware       map[string]model.Software
 	archiveLoading       bool
 	archiveNotConfigured bool
-	archiveSearch        string
+	archiveSearch        *ui.Signal[string]
 	archiveFilter        archiveFilterMode
-	archiveFocusFind     bool
-	archiveScrollState   ui.ScrollState
-	backupSearch         string
+	archiveFocusFindSeq  *ui.Signal[uint64]
+	archiveScrollState   *ui.ScrollState
+	backupSearch         *ui.Signal[string]
 	backupFilter         archiveFilterMode
-	backupFocusFind      bool
-	backupScrollState    ui.ScrollState
+	backupFocusFindSeq   *ui.Signal[uint64]
+	backupScrollState    *ui.ScrollState
 
 	// 设置页表单状态
-	setUseRelativePaths     bool
-	setInstallPath          string
+	setUseRelativePaths     *ui.Signal[bool]
+	setInstallPath          *ui.Signal[string]
 	setSavedInstallPath     string
-	setArchivePath          string
+	setArchivePath          *ui.Signal[string]
 	setSavedArchivePath     string
 	setConfigFilePath       string
-	setRemoveNested         bool
+	setRemoveNested         *ui.Signal[bool]
 	setSavedRemoveNested    bool
 	setMaxDepth             int
 	setSavedMaxDepth        int
@@ -189,36 +216,36 @@ type App struct {
 	setFontFamily           string
 	setLanguage             string
 	setSavedLanguage        string
-	setFileLogging          bool
+	setFileLogging          *ui.Signal[bool]
 	setLogFilePath          string
 	setLogLevel             string
-	setCheckUpdateOnStartup bool
-	setScrollState          ui.ScrollState
+	setCheckUpdateOnStartup *ui.Signal[bool]
+	setScrollState          *ui.ScrollState
 
 	// 5 连击版本解锁开发者选项
 	versionTapCount int
 	firstVersionTap time.Time
 
 	// 切换页面时未保存设置提醒
-	unsavedModalOpen bool
+	unsavedModalOpen *ui.Signal[bool]
 	pendingNavPage   pageID
 
 	// 开发者选项图标测试状态
-	devIconModalOpen bool
+	devIconModalOpen *ui.Signal[bool]
 	devIconPath      string
 	devIconDesc      string
 	devIconVersion   string
 	devIconBmp       *ui.Bitmap
 
 	// 全局进度与消息弹窗
-	busyOpen       bool
+	busyOpen       *ui.Signal[bool]
 	busyMsg        string
-	infoModalOpen  bool
+	infoModalOpen  *ui.Signal[bool]
 	infoModalTitle string
 	infoModalBody  string
 
 	// 选择可执行文件弹窗（添加 / 重新托管 / 更改主程序）
-	selectExeOpen     bool
+	selectExeOpen     *ui.Signal[bool]
 	selectExeMode     string // "add" | "rehost" | "change"
 	selectExePending  *software.PendingAddition
 	selectExeTargetID string
@@ -226,42 +253,42 @@ type App struct {
 	selectExeChoice   string
 
 	// 重复冲突弹窗
-	dupModalOpen          bool
+	dupModalOpen          *ui.Signal[bool]
 	dupInfo               *software.DuplicateInfo
-	dupRename             string
+	dupRename             *ui.Signal[string]
 	dupFromArchiveManager bool
 
 	// 删除确认弹窗
-	deleteModalOpen    bool
+	deleteModalOpen    *ui.Signal[bool]
 	deleteTarget       model.Software
-	deleteInstallDir   bool
-	deleteArchive      bool
+	deleteInstallDir   *ui.Signal[bool]
+	deleteArchive      *ui.Signal[bool]
 	deleteIsArchiveMgr bool
 	deleteIsBackup     bool
 
 	// 修改软件文件夹弹窗
-	renameModalOpen bool
+	renameModalOpen *ui.Signal[bool]
 	renameTarget    model.Software
-	renameInput     string
+	renameInput     *ui.Signal[string]
 
 	// 软件设置弹窗（常规管理 / 系统用户 Path / 启动参数 / 快捷启动预设 / 环境变量）
-	swSettingsModalOpen bool
+	swSettingsModalOpen *ui.Signal[bool]
 	swSetTab            swSetTabID
 	swSetTarget         model.Software
 	swSetExecChoices    []string
 	swSetMainExeChoice  string
-	swSetRenameInput    string
+	swSetRenameInput    *ui.Signal[string]
 	swSetRenameError    string
 	swSetRenameBusy     bool
-	swSetArgs           string
+	swSetArgs           *ui.Signal[string]
 	swSetArgsExe        string
 	swSetAltArgs        map[string]string
-	swSetEnvText        string
+	swSetEnvText        *ui.Signal[string]
 	swSetEnvError       string
 	swSetPresets        []model.LaunchPreset
 	swSetPresetEditID   string
-	swSetPresetName     string
-	swSetPresetArgs     string
+	swSetPresetName     *ui.Signal[string]
+	swSetPresetArgs     *ui.Signal[string]
 	swSetPresetExe      string
 	swSetPresetError    string
 	swSetPresetSeq      uint64
@@ -272,12 +299,12 @@ type App struct {
 	swSetPathBusy       bool
 
 	// 查看程序帮助弹窗（--help）
-	helpModalOpen          bool
+	helpModalOpen          *ui.Signal[bool]
 	helpReturnToSwSettings bool
 	helpTarget             model.Software
 	helpExecChoices        []string
 	helpSelectedExe        string
-	helpArgs               string
+	helpArgs               *ui.Signal[string]
 	helpLoading            bool
 	helpCmdDisplay         string
 	helpOutput             string
@@ -289,51 +316,51 @@ type App struct {
 	helpDuration           time.Duration
 	helpRunSeq             uint64
 	helpCancel             context.CancelFunc
-	helpScrollState        ui.ScrollState
+	helpScrollState        *ui.ScrollState
 	helpRunner             func(context.Context, string, string, winutil.HelpCommandOptions) winutil.HelpCommandResult
 	launchFunc             func(exePath, fallbackWorkDir string, opts winutil.LaunchOptions) error
 	clipboardWriter        func(string)
 
 	// 批量扫描与统一关联弹窗
-	scanConfirmOpen   bool
-	scanCreateBackup  bool
+	scanConfirmOpen   *ui.Signal[bool]
+	scanCreateBackup  *ui.Signal[bool]
 	scanBackupDirText string
-	scanProgressOpen  bool
+	scanProgressOpen  *ui.Signal[bool]
 	scanDone          int
 	scanTotal         int
 	scanCurrent       string
-	assocModalOpen    bool
+	assocModalOpen    *ui.Signal[bool]
 	assocSuggestions  []software.ArchiveAssociationSuggestion
 	assocEnabled      map[string]bool
 	assocSelected     map[string]string
-	assocCreateBackup bool
+	assocCreateBackup *ui.Signal[bool]
 	assocSummaryText  string
 
 	// 归档管理：手动关联与创建备份弹窗
-	linkModalOpen       bool
+	linkModalOpen       *ui.Signal[bool]
 	linkTarget          model.Software
 	linkIsBackup        bool
 	linkCurrentlyLinked bool
 	linkManaged         []model.Software
-	linkSelectedName    string
+	linkSelectedName    *ui.Signal[string]
 	linkNameToID        map[string]string
 
-	backupModalOpen    bool
+	backupModalOpen    *ui.Signal[bool]
 	backupManaged      []model.Software
-	backupSelectedName string
+	backupSelectedName *ui.Signal[string]
 	backupNameToID     map[string]string
 
 	// 设置页：扩展名编辑弹窗
-	extModalOpen bool
+	extModalOpen *ui.Signal[bool]
 	extDraft     map[string]bool
-	extCustom    string
+	extCustom    *ui.Signal[string]
 	extError     string
 
 	// 更新与重装弹窗
 	startupUpdateChecked bool
 	availableUpdate      *updater.ReleaseInfo
 	updateChecking       bool
-	updateModalOpen      bool
+	updateModalOpen      *ui.Signal[bool]
 	updateInfo           *updater.ReleaseInfo
 	updateStatus         string
 	updateProgress       float64
@@ -341,14 +368,14 @@ type App struct {
 	updateInstalling     bool
 	updateFailed         bool
 	updateCancel         context.CancelFunc
-	reinstallConfirmOpen bool
+	reinstallConfirmOpen *ui.Signal[bool]
 	onUpdateCheckDone    func()
 
 	// 更新日志弹窗与 Markdown 渲染状态
 	latestReleaseCache          *updater.ReleaseInfo
 	mdCacheSrc                  string
 	mdCacheBlocks               []mdBlock
-	changelogModalOpen          bool
+	changelogModalOpen          *ui.Signal[bool]
 	changelogMode               changelogMode
 	changelogCurrentLoading     bool
 	changelogCurrentFetched     bool
@@ -377,18 +404,18 @@ type App struct {
 	pendingShowMain       bool
 
 	// 设置页：启动器选项草稿状态
-	setLauncherEnabled      bool
+	setLauncherEnabled      *ui.Signal[bool]
 	setLauncherHotkey       string
 	recordingHotkey         bool
 	recordingHotkeyFocus    bool
 	recordingHotkeyHint     string
-	setLauncherHideOnLaunch bool
-	setLauncherHideOnBlur   bool
-	setCloseToTray          bool
+	setLauncherHideOnLaunch *ui.Signal[bool]
+	setLauncherHideOnBlur   *ui.Signal[bool]
+	setCloseToTray          *ui.Signal[bool]
 	setLauncherGridCols     int
 
 	// 外部文件夹扫描预览弹窗状态
-	extFolderModalOpen bool
+	extFolderModalOpen *ui.Signal[bool]
 	extFolderRoot      string
 	extFolderLoading   bool
 	extFolderError     string
@@ -397,40 +424,40 @@ type App struct {
 	extFolderResult    *software.ExternalScanResult
 	extFolderChecked   map[string]bool
 	extFolderExeChoice map[string]string
-	extFolderSearch    string
+	extFolderSearch    *ui.Signal[string]
 	extFolderPlacement launcher.BatchPlacementMode
-	extFolderGroupName string
-	extFolderScroll    ui.ScrollState
+	extFolderGroupName *ui.Signal[string]
+	extFolderScroll    *ui.ScrollState
 	extFolderScanSeq   uint64
 
 	// 启动器分组、磁贴自定义与隐藏管理弹窗
-	launcherGroupModalOpen       bool
+	launcherGroupModalOpen       *ui.Signal[bool]
 	launcherGroupModalOverlay    bool
 	launcherGroupEditID          string
-	launcherGroupNameInput       string
+	launcherGroupNameInput       *ui.Signal[string]
 	launcherGroupNameErr         string
-	launcherTileModalOpen        bool
+	launcherTileModalOpen        *ui.Signal[bool]
 	launcherTileModalOverlay     bool
 	launcherTileEditSwID         string
 	launcherTileDraftSize        launcher.TileSize
 	launcherTileDraftColor       string
-	launcherTileDraftLabel       string
-	launcherTileColorPopoverOpen bool
-	launcherTileColorDraft       ui.Color
-	launcherHiddenModalOpen      bool
+	launcherTileDraftLabel       *ui.Signal[string]
+	launcherTileColorPopoverOpen *ui.Signal[bool]
+	launcherTileColorDraft       *ui.Signal[s.Color]
+	launcherHiddenModalOpen      *ui.Signal[bool]
 	launcherHiddenModalOverlay   bool
 	launcherBatchMode            bool
 	launcherBatchSelected        map[string]bool
 
 	// 批量删除与批量新建分组弹窗
-	batchDeleteModalOpen   bool
+	batchDeleteModalOpen   *ui.Signal[bool]
 	batchDeleteItems       []model.Software
-	batchDeleteInstallDir  bool
-	batchDeleteArchive     bool
-	batchNewGroupModalOpen bool
+	batchDeleteInstallDir  *ui.Signal[bool]
+	batchDeleteArchive     *ui.Signal[bool]
+	batchNewGroupModalOpen *ui.Signal[bool]
 	batchNewGroupTarget    string
 	batchNewGroupIDs       []string
-	batchNewGroupName      string
+	batchNewGroupName      *ui.Signal[string]
 	batchNewGroupErr       string
 
 	// 后台异步任务与启动器布局串行持久化状态
@@ -459,8 +486,6 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		launcherSvc:      launcherSvc,
 		updaterSvc:       updaterSvc,
 		launcherLayout:   loadedLayout,
-		page:             pageHome,
-		sidebarOpen:      true,
 		installedFontMap: make(map[string]string),
 		exeCache:         make(map[string]*exeMeta),
 		altCache:         make(map[string]*altExecEntry),
@@ -468,6 +493,7 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		linkedSoftware:   make(map[string]model.Software),
 		extDraft:         make(map[string]bool),
 	}
+	a.initSignals()
 	a.loadSettingsSnapshot()
 	return a
 }
@@ -488,7 +514,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 }
 
 func (a *App) checkUpdateOnStartupIfEnabled() {
-	if a.startupUpdateChecked || !a.setCheckUpdateOnStartup || a.updaterSvc == nil {
+	if a.startupUpdateChecked || !a.setCheckUpdateOnStartup.Peek() || a.updaterSvc == nil {
 		return
 	}
 	a.startupUpdateChecked = true
@@ -507,7 +533,8 @@ func (a *App) openAvailableUpdateModal() {
 		a.updateProgress = 0
 		a.updateFailed = false
 	}
-	a.updateModalOpen = true
+	a.updateModalOpen.Set(true)
+	a.bumpUpdate()
 }
 
 func (a *App) loadSystemFontsAsync() {
@@ -515,6 +542,7 @@ func (a *App) loadSystemFontsAsync() {
 		return
 	}
 	a.systemFontsLoading = true
+	a.bumpSettings()
 	a.runAsync(func() {
 		families := ui.FontFamilies()
 		names := make([]string, 0, len(families))
@@ -549,9 +577,10 @@ func (a *App) applyInstalledFonts(rawNames []string) {
 	if a.setFontFamily != "" {
 		if canonical, ok := a.installedFontMap[strings.ToLower(strings.TrimSpace(a.setFontFamily))]; ok {
 			a.setFontFamily = canonical
-			a.fontFamily = canonical
+			a.fontFamily.Set(canonical)
 		}
 	}
+	a.bumpSettings()
 }
 
 func (a *App) isFontInstalled(name string) bool {
@@ -575,7 +604,7 @@ func (a *App) resolvedDefaultFont() string {
 }
 
 func (a *App) tr() i18n.Strings {
-	return i18n.For(a.lang)
+	return i18n.For(a.lang.Peek())
 }
 
 func (a *App) syncWindowTitle() {
@@ -594,7 +623,7 @@ func (a *App) applyNativeThemeMode() {
 		return
 	}
 	src := mygo.ThemeSystem
-	switch a.themeMode {
+	switch a.themeMode.Peek() {
 	case settings.ThemeModeLight:
 		src = mygo.ThemeLight
 	case settings.ThemeModeDark:
@@ -604,7 +633,6 @@ func (a *App) applyNativeThemeMode() {
 	a.win.SetWindowButtonsTheme(src)
 	if a.launcherWin != nil {
 		a.launcherWin.SetWindowButtonsTheme(src)
-		a.launcherWin.Invalidate()
 	}
 }
 
@@ -622,27 +650,26 @@ func (a *App) WaitBackground() {
 	a.bgWG.Wait()
 }
 
-// update 安全地在主线程更新状态并请求重绘；在无窗口单元测试环境下直接执行。
+// update 安全地在主线程更新状态并驱动信号重绘；在单元测试 Tester 环境下通过 Context.Post 投递到下一帧主线程执行。
 func (a *App) update(fn func()) {
 	if a.win != nil {
 		a.win.Update(func() {
 			fn()
-			if a.launcherWin != nil {
-				a.launcherWin.Invalidate()
-			}
 		})
+		return
+	}
+	a.uiCtxMu.Lock()
+	ctx := a.uiCtx
+	a.uiCtxMu.Unlock()
+	if ctx != nil {
+		ctx.Post(fn)
 		return
 	}
 	fn()
 }
 
 func (a *App) invalidateBothWindows() {
-	if a.win != nil {
-		a.win.Invalidate()
-	}
-	if a.launcherWin != nil {
-		a.launcherWin.Invalidate()
-	}
+	// 1.0 由共享信号自动通知主窗口与悬浮启动器窗口，无需手动 Invalidate。
 }
 
 func (a *App) toast(title, desc string) {
@@ -651,12 +678,14 @@ func (a *App) toast(title, desc string) {
 		Description: desc,
 		Timeout:     3500 * time.Millisecond,
 	})
+	bumpSig(a.toastSeq)
 }
 
 func (a *App) showInfo(title, body string) {
 	a.infoModalTitle = title
 	a.infoModalBody = body
-	a.infoModalOpen = true
+	a.infoModalOpen.Set(true)
+	a.bumpModal()
 }
 
 func (a *App) writeClipboard(text string) {
@@ -668,12 +697,13 @@ func (a *App) writeClipboard(text string) {
 }
 
 func (a *App) requestNavigate(target pageID) {
-	if target == a.page {
+	if target == a.page.Peek() {
 		return
 	}
-	if a.page == pageSettings && a.hasUnsavedSettings() {
+	if a.page.Peek() == pageSettings && a.hasUnsavedSettings() {
 		a.pendingNavPage = target
-		a.unsavedModalOpen = true
+		a.unsavedModalOpen.Set(true)
+		a.bumpModal()
 		return
 	}
 	a.navigateNow(target)
@@ -681,7 +711,7 @@ func (a *App) requestNavigate(target pageID) {
 
 func (a *App) navigateNow(target pageID) {
 	a.stopHotkeyRecording(true)
-	a.page = target
+	a.page.Set(target)
 	a.reorderMode = false
 	a.exitHomeBatchMode()
 	a.exitLauncherBatchMode()
@@ -692,6 +722,7 @@ func (a *App) navigateNow(target pageID) {
 		if len(a.managed) == 0 && len(a.unmanaged) == 0 && !a.homeLoading {
 			a.reloadHome()
 		}
+		a.bumpLauncher()
 	case pageArchive, pageBackup:
 		a.reloadArchives()
 	case pageSettings:
@@ -700,328 +731,473 @@ func (a *App) navigateNow(target pageID) {
 }
 
 func (a *App) anyModalOpen() bool {
-	return a.unsavedModalOpen ||
-		a.devIconModalOpen ||
-		a.busyOpen ||
-		a.infoModalOpen ||
-		a.selectExeOpen ||
-		a.dupModalOpen ||
-		a.deleteModalOpen ||
-		a.renameModalOpen ||
-		a.swSettingsModalOpen ||
-		a.helpModalOpen ||
-		a.scanConfirmOpen ||
-		a.scanProgressOpen ||
-		a.assocModalOpen ||
-		a.linkModalOpen ||
-		a.backupModalOpen ||
-		a.extModalOpen ||
-		a.updateModalOpen ||
-		a.reinstallConfirmOpen ||
-		a.changelogModalOpen ||
-		a.launcherGroupModalOpen ||
-		a.launcherTileModalOpen ||
-		a.launcherHiddenModalOpen ||
-		a.extFolderModalOpen ||
-		a.batchDeleteModalOpen ||
-		a.batchNewGroupModalOpen
+	return a.unsavedModalOpen.Peek() ||
+		a.devIconModalOpen.Peek() ||
+		a.busyOpen.Peek() ||
+		a.infoModalOpen.Peek() ||
+		a.selectExeOpen.Peek() ||
+		a.dupModalOpen.Peek() ||
+		a.deleteModalOpen.Peek() ||
+		a.renameModalOpen.Peek() ||
+		a.swSettingsModalOpen.Peek() ||
+		a.helpModalOpen.Peek() ||
+		a.scanConfirmOpen.Peek() ||
+		a.scanProgressOpen.Peek() ||
+		a.assocModalOpen.Peek() ||
+		a.linkModalOpen.Peek() ||
+		a.backupModalOpen.Peek() ||
+		a.extModalOpen.Peek() ||
+		a.updateModalOpen.Peek() ||
+		a.reinstallConfirmOpen.Peek() ||
+		a.changelogModalOpen.Peek() ||
+		a.launcherGroupModalOpen.Peek() ||
+		a.launcherTileModalOpen.Peek() ||
+		a.launcherHiddenModalOpen.Peek() ||
+		a.extFolderModalOpen.Peek() ||
+		a.batchDeleteModalOpen.Peek() ||
+		a.batchNewGroupModalOpen.Peek()
 }
 
-// applyTheme 将全局主题模式、强调色与字体栈应用到当前窗口上下文。
-func (a *App) applyTheme(c *ui.Context) {
-	base := *c.Theme()
-	switch a.themeMode {
+// buildCustomTheme 基于亮/暗基准主题叠加偏好、自定义强调色与字体栈。
+func (a *App) buildCustomTheme(base *ui.Theme, prefs ui.Preferences, accentHex, fontFamily string) *ui.Theme {
+	t := *base.WithPreferences(prefs)
+	if accentHex != "" {
+		t = *t.WithAccent(s.Hex(accentHex))
+	}
+	t.Radius = 8
+	t.Font = settings.BuildFontStack(fontFamily)
+	return &t
+}
+
+// applyThemeEffect 在响应式 Effect 中将全局主题模式、强调色与字体栈应用到当前窗口上下文。
+func (a *App) applyThemeEffect(c *ui.Context) {
+	mode := a.themeMode.Get()
+	accent := a.themeColor.Get()
+	font := a.fontFamily.Get()
+	prefs := c.Preferences()
+
+	switch mode {
 	case settings.ThemeModeLight:
-		if base.Dark {
-			base = *ui.LightTheme().WithPreferences(c.Preferences())
-		}
+		c.SetTheme(a.buildCustomTheme(ui.LightTheme(), prefs, accent, font))
 	case settings.ThemeModeDark:
-		if !base.Dark {
-			base = *ui.DarkTheme().WithPreferences(c.Preferences())
-		}
+		c.SetTheme(a.buildCustomTheme(ui.DarkTheme(), prefs, accent, font))
+	default:
+		light := a.buildCustomTheme(ui.LightTheme(), prefs, accent, font)
+		dark := a.buildCustomTheme(ui.DarkTheme(), prefs, accent, font)
+		c.SetThemes(light, dark)
 	}
-	if a.themeColor != "" {
-		base = *base.WithAccent(ui.Hex(a.themeColor))
-	}
-	base.Radius = 8
-	base.Font = settings.BuildFontStack(a.fontFamily)
-	c.SetTheme(&base)
-	c.SetMenuPresentation(ui.PopoverMenus)
 }
 
-// View 是 MyGo 原生 UI 主视图构建函数。
-func (a *App) View(c *ui.Context) {
-	// 1. 应用主题（支持用户自定义深浅色模式与强调色，并应用优先字体回退链）
-	a.applyTheme(c)
-
-	// 2. 派发后台入队的 Toast
-	if len(a.pendingToasts) > 0 {
-		for _, t := range a.pendingToasts {
-			c.AddToast(t)
+// registerGlobalShortcuts 注册窗口级全局快捷键（仅在无活跃模态弹窗且未录制快捷键时响应）。
+func (a *App) registerGlobalShortcuts() {
+	guard := func(fn func()) func() {
+		return func() {
+			if a.anyModalOpen() || a.recordingHotkey {
+				return
+			}
+			fn()
 		}
-		a.pendingToasts = a.pendingToasts[:0]
 	}
-
-	// 3. 全局快捷键（仅在无活跃模态弹窗且未处于快捷键录制状态时响应）
-	if !a.anyModalOpen() && !a.recordingHotkey {
-		if c.Shortcut(0, ui.KeyF5) || c.Shortcut(ui.Cmd, ui.KeyR) {
-			switch a.page {
-			case pageHome, pageLauncher:
-				a.reloadHome()
-			case pageArchive, pageBackup:
-				a.reloadArchives()
-			}
+	refresh := guard(func() {
+		switch a.page.Peek() {
+		case pageHome, pageLauncher:
+			a.reloadHome()
+		case pageArchive, pageBackup:
+			a.reloadArchives()
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyB) {
-			a.sidebarOpen = !a.sidebarOpen
+	})
+	ui.Shortcut(0, ui.KeyF5, refresh)
+	ui.Shortcut(ui.Cmd, ui.KeyR, refresh)
+	ui.Shortcut(ui.Cmd, ui.KeyB, guard(func() {
+		a.sidebarOpen.Set(!a.sidebarOpen.Peek())
+	}))
+	ui.Shortcut(ui.Cmd, ui.KeyF, guard(func() {
+		switch a.page.Peek() {
+		case pageHome:
+			bumpSig(a.homeFocusSearchSeq)
+		case pageLauncher:
+			bumpSig(a.launcherPage.focusSearchSeq)
+		case pageArchive:
+			bumpSig(a.archiveFocusFindSeq)
+		case pageBackup:
+			bumpSig(a.backupFocusFindSeq)
 		}
-		if c.Shortcut(ui.Cmd, ui.KeyF) {
-			switch a.page {
-			case pageHome:
-				a.homeFocusSearch = true
-			case pageLauncher:
-				a.launcherPage.focusSearch = true
-			case pageArchive:
-				a.archiveFocusFind = true
-			case pageBackup:
-				a.backupFocusFind = true
-			}
-		}
-		if c.Shortcut(ui.Cmd, ui.Key1) {
-			a.requestNavigate(pageHome)
-		} else if c.Shortcut(ui.Cmd, ui.Key2) {
-			a.requestNavigate(pageArchive)
-		} else if c.Shortcut(ui.Cmd, ui.Key3) {
-			a.requestNavigate(pageBackup)
-		} else if c.Shortcut(ui.Cmd, ui.Key4) {
-			a.requestNavigate(pageSettings)
-		} else if c.Shortcut(ui.Cmd, ui.Key5) || c.Shortcut(ui.Cmd, ui.KeyL) {
-			a.requestNavigate(pageLauncher)
-		}
-		if c.Shortcut(ui.Cmd, ui.KeyN) && a.page == pageHome && !a.reorderMode && !a.homeBatchMode {
+	}))
+	ui.Shortcut(ui.Cmd, ui.Key1, guard(func() { a.requestNavigate(pageHome) }))
+	ui.Shortcut(ui.Cmd, ui.Key2, guard(func() { a.requestNavigate(pageArchive) }))
+	ui.Shortcut(ui.Cmd, ui.Key3, guard(func() { a.requestNavigate(pageBackup) }))
+	ui.Shortcut(ui.Cmd, ui.Key4, guard(func() { a.requestNavigate(pageSettings) }))
+	ui.Shortcut(ui.Cmd, ui.Key5, guard(func() { a.requestNavigate(pageLauncher) }))
+	ui.Shortcut(ui.Cmd, ui.KeyL, guard(func() { a.requestNavigate(pageLauncher) }))
+	ui.Shortcut(ui.Cmd, ui.KeyN, guard(func() {
+		if a.page.Peek() == pageHome && !a.reorderMode && !a.homeBatchMode {
 			a.startAddSoftwarePicker()
 		}
-		if c.Shortcut(0, ui.KeyEscape) {
-			if a.page == pageHome && a.homeBatchMode {
-				a.exitHomeBatchMode()
-			} else if a.page == pageLauncher && a.launcherBatchMode && a.launcherPage.editingGroupID == "" {
-				a.exitLauncherBatchMode()
-			}
+	}))
+	ui.Shortcut(0, ui.KeyEscape, guard(func() {
+		if a.page.Peek() == pageHome && a.homeBatchMode {
+			a.exitHomeBatchMode()
+		} else if a.page.Peek() == pageLauncher && a.launcherBatchMode && a.launcherPage.editingGroupID == "" {
+			a.exitLauncherBatchMode()
 		}
-	}
+	}))
+}
 
-	t := c.Theme()
-	p := paletteOf(t)
-	if c.Vibrancy() {
-		c.Root().Background(ui.Transparent)
-	}
+// attachUIContext 记录当前活跃视图的 Context，使测试环境下的后台异步回调可通过 Context.Post 安全回到主线程。
+func (a *App) attachUIContext(c *ui.Context) {
+	a.uiCtxMu.Lock()
+	a.uiCtx = c
+	a.uiCtxMu.Unlock()
+	ui.OnCleanup(func() {
+		a.uiCtxMu.Lock()
+		if a.uiCtx == c {
+			a.uiCtx = nil
+		}
+		a.uiCtxMu.Unlock()
+	})
+}
 
-	ui.Column(c).Fill().Children(func() {
+// View 是 MyGo 1.0 保留式原生 UI 主视图入口（窗口打开时只运行一次）。
+func (a *App) View() {
+	c := ui.Current()
+	c.SetMenuPresentation(ui.PopoverMenus)
+	a.attachUIContext(c)
+
+	// 1. 响应式主题（支持自定义深浅色模式、强调色与字体回退链）
+	ui.Effect(func() {
+		a.applyThemeEffect(c)
+	})
+
+	// 2. 派发后台入队的 Toast
+	ui.Effect(func() {
+		_ = a.toastSeq.Get()
+		if len(a.pendingToasts) == 0 {
+			return
+		}
+		batch := append([]ui.Toast(nil), a.pendingToasts...)
+		a.pendingToasts = a.pendingToasts[:0]
+		for _, t := range batch {
+			c.AddToast(t)
+		}
+	})
+
+	// 3. 全局快捷键
+	a.registerGlobalShortcuts()
+
+	// 4. Mica / Vibrancy 根背景适配
+	vib := c.Vibrancy()
+	c.Root().Style(s.Dynamic(func() s.Attr {
+		if vib.Get() {
+			return s.Background(s.Transparent)
+		}
+		return s.Attr{}
+	}))
+
+	// 5. 窗口主框架与模态弹窗层（随语言切换重建文案，日常交互零重建）
+	ui.DynamicOn(a.lang.Get, func(_ i18n.Lang) {
+		a.mainShellView(c)
+		a.modalsView()
+	})
+}
+
+func (a *App) mainShellView(c *ui.Context) {
+	p := palette()
+	vib := c.Vibrancy()
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		a.titleBarView(c)
 
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
 			a.sidebarView(c)
 
 			// 主内容卡片容器：在 Mica 材质上呈现 Windows 11 风格圆角分层工作区
-			content := ui.Column(c).Grow(1).Background(p.canvas).
-				BorderWidth(1, 0, 0, 1).BorderColor(p.cardBorder)
-			if c.Vibrancy() {
-				content.Radius(10)
-			}
-			content.Children(func() {
-				switch a.page {
-				case pageHome:
-					a.homeView(c)
-				case pageLauncher:
-					a.launcherPageView(c)
-				case pageArchive:
-					a.archiveView(c)
-				case pageBackup:
-					a.backupView(c)
-				case pageSettings:
-					a.settingsView(c)
-				case pageDev:
-					a.devView(c)
-				}
+			ui.Column().Style(
+				s.Grow(1),
+				s.Background(p.canvas),
+				s.BorderWidth(1, 0, 0, 1),
+				s.BorderColor(p.cardBorder),
+				s.Dynamic(func() s.Attr {
+					if vib.Get() {
+						return s.Radius(10)
+					}
+					return s.Attr{}
+				}),
+			).Children(func() {
+				ui.DynamicOn(a.page.Get, func(pg pageID) {
+					switch pg {
+					case pageHome:
+						a.homeView()
+					case pageLauncher:
+						a.launcherPageView()
+					case pageArchive:
+						a.archiveView()
+					case pageBackup:
+						a.backupView()
+					case pageSettings:
+						a.settingsView()
+					case pageDev:
+						a.devView()
+					}
+				})
 			})
 		})
 	})
-
-	// 4. 渲染所有活跃的模态弹窗
-	a.modalsView(c)
 }
 
 func (a *App) titleBarView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+	p := palette()
 	tr := a.tr()
-	bar := c.TitleBar()
-	h := max(bar.Height, 40)
+	barR := c.TitleBar()
+	vib := c.Vibrancy()
 
-	row := ui.Row(c).Height(h).Padding(0, bar.Right+12, 0, bar.Left+12).
-		AlignItems(ui.Center).Gap(8).DragWindow()
-	if !c.Vibrancy() {
-		row.Background(p.sidebarBg)
-	}
+	row := ui.Row().Style(
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Dynamic(func() s.Attr {
+			bar := barR.Get()
+			h := max(bar.Height, 40)
+			bgAttr := s.Attr{}
+			if !vib.Get() {
+				bgAttr = s.Background(p.sidebarBg)
+			}
+			return s.Of(s.Height(h), s.Padding(0, bar.Right+12, 0, bar.Left+12), bgAttr)
+		}),
+	).DragWindow()
+
 	row.Children(func() {
-		toggleTooltip := tr.NavToggleTooltip
-		if !a.sidebarOpen {
-			toggleTooltip = tr.NavExpandTooltip
+		toggleTip := func() string {
+			if !a.sidebarOpen.Get() {
+				return tr.NavExpandTooltip
+			}
+			return tr.NavToggleTooltip
 		}
-		toggleBtn := ui.ButtonBase(c.Key("nav-toggle")).Size(30, 28).Radius(6).Center().
-			Label(toggleTooltip).Tooltip(toggleTooltip)
-		toggleColor := applyHoverIconStyle(toggleBtn, t, false, false, nil)
+		btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
+		toggleBtn := ui.ButtonBase().Key("nav-toggle").Group().
+			Style(s.Width(30), s.Height(28), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), btnAttr).
+			Label(toggleTip).Tooltip(toggleTip).
+			OnClick(func() {
+				a.sidebarOpen.Set(!a.sidebarOpen.Peek())
+			})
 		toggleBtn.Children(func() {
-			ui.Icon(c, iconPanelLeft).FontSize(15).TextColor(toggleColor)
+			ui.Icon(iconPanelLeft).Style(s.FontSize(15), iconAttr)
 		})
-		if toggleBtn.Clicked() {
-			a.sidebarOpen = !a.sidebarOpen
-		}
 
 		if a.appIcon != nil {
-			ui.Image(c, a.appIcon).Size(20, 20).Shrink(0).Fit(ui.Contain)
+			ui.Image(a.appIcon).Fit(ui.Contain).Style(s.Width(20), s.Height(20), s.NoShrink(true))
 		}
-		ui.Text(c, tr.AppName).FontSize(13).Bold().SingleLine()
-		ui.Spacer(c)
+		ui.Text(tr.AppName).Style(s.FontSize(13), s.FontWeight(s.Bold), s.SingleLine(true))
+		ui.Spacer()
 
-		launcherTip := tr.LauncherPopoutTooltip
-		if a.setLauncherEnabled && a.setLauncherHotkey != "" {
-			launcherTip = launcherTip + " (" + a.setLauncherHotkey + ")"
+		launcherTip := func() string {
+			_ = a.settingsRev.Get()
+			if a.setLauncherEnabled.Get() && a.setLauncherHotkey != "" {
+				return tr.LauncherPopoutTooltip + " (" + a.setLauncherHotkey + ")"
+			}
+			return tr.LauncherPopoutTooltip
 		}
-		popBtn := ui.ButtonBase(c.Key("btn-titlebar-launcher")).Size(30, 28).Radius(6).Center().
-			Label(launcherTip).Tooltip(launcherTip)
-		popColor := applyHoverIconStyle(popBtn, t, false, false, nil)
+		popBtn := ui.ButtonBase().Key("btn-titlebar-launcher").Group().
+			Style(s.Width(30), s.Height(28), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), btnAttr).
+			Label(launcherTip).Tooltip(launcherTip).
+			OnClick(func() {
+				a.ShowFloatingLauncher()
+			})
 		popBtn.Children(func() {
-			ui.Icon(c, iconTiles).FontSize(15).TextColor(popColor)
+			ui.Icon(iconTiles).Style(s.FontSize(15), iconAttr)
 		})
-		if popBtn.Clicked() {
-			a.ShowFloatingLauncher()
-		}
 	})
 }
 
 func (a *App) sidebarView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+	p := palette()
 	tr := a.tr()
+	vib := c.Vibrancy()
 
-	w := float32(204)
-	if !a.sidebarOpen {
-		w = 56
-	}
-	side := ui.Column(c).Width(w).Padding(8, 8).Gap(4)
-	if !c.Vibrancy() {
-		side.Background(p.sidebarBg)
-	}
+	side := ui.Column().Style(
+		s.Padding(8, 8),
+		s.Gap(4),
+		s.Dynamic(func() s.Attr {
+			w := float32(204)
+			if !a.sidebarOpen.Get() {
+				w = 56
+			}
+			bgAttr := s.Attr{}
+			if !vib.Get() {
+				bgAttr = s.Background(p.sidebarBg)
+			}
+			return s.Of(s.Width(w), bgAttr)
+		}),
+	)
 	side.Children(func() {
-		a.navButton(c, pageHome, iconHome, tr.NavHome, len(a.managed)+len(a.unmanaged), false)
-		a.navButton(c, pageLauncher, iconTiles, tr.NavLauncher, launcher.CountVisibleTiles(a.reconciledLauncherLayout()), false)
-		a.navButton(c, pageArchive, iconArchive, tr.NavArchive, len(a.archives), false)
-		a.navButton(c, pageBackup, iconRestore, tr.NavBackup, len(a.backups), false)
+		a.navButton(pageHome, iconHome, tr.NavHome, func() int {
+			_ = a.homeRev.Get()
+			return len(a.managed) + len(a.unmanaged)
+		}, nil)
+		a.navButton(pageLauncher, iconTiles, tr.NavLauncher, func() int {
+			_ = a.homeRev.Get()
+			_ = a.launcherRev.Get()
+			return launcher.CountVisibleTiles(a.reconciledLauncherLayout())
+		}, nil)
+		a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
+			_ = a.archiveRev.Get()
+			return len(a.archives)
+		}, nil)
+		a.navButton(pageBackup, iconRestore, tr.NavBackup, func() int {
+			_ = a.archiveRev.Get()
+			return len(a.backups)
+		}, nil)
 
-		ui.Spacer(c)
+		ui.Spacer()
 
-		if a.devEnabled {
-			a.navButton(c, pageDev, iconCode, tr.NavDeveloperOptions, -1, false)
-		}
-		a.navButton(c, pageSettings, iconSettings, tr.NavSettings, -1, a.hasUnsavedSettings())
+		ui.Show(a.devEnabled, func() {
+			a.navButton(pageDev, iconCode, tr.NavDeveloperOptions, nil, nil)
+		})
+		a.navButton(pageSettings, iconSettings, tr.NavSettings, nil, func() bool {
+			_ = a.settingsRev.Get()
+			_ = a.setInstallPath.Get()
+			_ = a.setArchivePath.Get()
+			_ = a.setRemoveNested.Get()
+			return a.hasUnsavedSettings()
+		})
 
-		if a.sidebarOpen {
-			ui.Row(c).Padding(6, 12, 2, 12).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, version.Version).FontSize(11).TextColor(t.TextMuted.Alpha(0.75)).SingleLine()
-				if a.availableUpdate != nil {
-					ui.Spacer(c)
-					badge := ui.ButtonBase(c.Key("sidebar-update-badge")).Padding(2, 7).Radius(999).
-						Background(p.accentTint).Cursor(ui.CursorPointer).
-						Label(tr.UpdateAvailableBadge).
-						Tooltip(i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version))
-					if badge.Hovered() {
-						badge.Background(t.Accent.Alpha(0.22))
+		ui.Dynamic(func() {
+			_ = a.updateRev.Get()
+			open := a.sidebarOpen.Get()
+			if open {
+				ui.Row().Style(s.Padding(6, 12, 2, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text(version.Version).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted.Alpha(0.75)), s.SingleLine(true))
+					if a.availableUpdate != nil {
+						ui.Spacer()
+						ui.ButtonBase().Key("sidebar-update-badge").
+							Style(
+								s.Padding(2, 7), s.Radius(999),
+								s.Background(p.accentTint),
+								s.Hover(s.Background(s.Palette.Accent.Alpha(0.22))),
+								s.Cursor(s.CursorPointer),
+							).
+							Label(tr.UpdateAvailableBadge).
+							Tooltip(i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version)).
+							OnClick(func() {
+								a.openAvailableUpdateModal()
+							}).
+							Children(func() {
+								ui.Text(tr.UpdateAvailableBadge).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent), s.SingleLine(true))
+							})
 					}
-					badge.Children(func() {
-						ui.Text(c, tr.UpdateAvailableBadge).FontSize(10).Bold().TextColor(t.Accent).SingleLine()
-					})
-					if badge.Clicked() {
-						a.openAvailableUpdateModal()
-					}
-				}
-			})
-		} else if a.availableUpdate != nil {
-			accent := t.Accent
-			ui.Row(c).Center().Children(func() {
-				if iconButton(c, "sidebar-update-icon", iconDownload,
-					i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version), false, false, &accent).Clicked() {
-					a.openAvailableUpdateModal()
-				}
-			})
-		}
+				})
+			} else if a.availableUpdate != nil {
+				accent := s.Palette.Accent
+				ui.Row().Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					iconButton("sidebar-update-icon", iconDownload,
+						i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version), false, false, &accent).
+						OnClick(func() {
+							a.openAvailableUpdateModal()
+						})
+				})
+			}
+		})
 	})
 }
 
-func (a *App) navButton(c *ui.Context, id pageID, ico *ui.SVG, label string, badgeCount int, showDot bool) {
-	t := c.Theme()
-	p := paletteOf(t)
-	active := a.page == id
+func (a *App) navButton(id pageID, ico *ui.SVG, label string, badgeCountFn func() int, showDotFn func() bool) {
+	p := palette()
 
-	btn := ui.ButtonBase(c.Key("nav-" + string(id))).Height(38).Radius(8).
-		AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer).Label(label)
-	if a.sidebarOpen {
-		// ButtonBase 默认设置 Justify(Center)，展开侧边栏时显式重置为左对齐
-		btn.Justify(ui.Start).Padding(0, 12)
-	} else {
-		btn.Center().Tooltip(label)
-	}
-
-	switch {
-	case active:
-		btn.Background(p.accentTint)
-		accent := t.Accent
-		btn.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-			// 左侧 3px 圆角指示条，通过叠加绘制保证图标与文字 X 坐标不发生偏移
-			barH := float32(16)
-			painter.Fill(ui.Rect{
-				X: r.X + 2,
-				Y: r.Y + (r.H-barH)/2,
-				W: 3,
-				H: barH,
-			}, accent, 1.5)
+	btn := ui.ButtonBase().Key("nav-"+string(id)).
+		Style(
+			s.Height(38), s.Radius(8), s.Align(s.Center), s.Gap(10), s.Cursor(s.CursorPointer),
+			s.Dynamic(func() s.Attr {
+				open := a.sidebarOpen.Get()
+				active := a.page.Get() == id
+				layoutAttr := s.Of(s.Align(s.Center), s.Justify(s.Center))
+				if open {
+					// ButtonBase 默认设置 Justify(Center)，展开侧边栏时显式重置为左对齐
+					layoutAttr = s.Of(s.Justify(s.Start), s.Padding(0, 12))
+				}
+				if active {
+					return s.Of(layoutAttr, s.Background(p.accentTint))
+				}
+				return s.Of(layoutAttr, s.Hover(s.Background(s.Palette.SurfaceHover)))
+			}),
+		).
+		Label(label).
+		Tooltip(func() string {
+			if a.sidebarOpen.Get() {
+				return ""
+			}
+			return label
+		}).
+		OnClick(func() {
+			a.requestNavigate(id)
 		})
-	case btn.Hovered():
-		btn.Background(t.SurfaceHover)
-	}
+
+	btn.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		if a.page.Peek() != id {
+			return
+		}
+		// 左侧 3px 圆角指示条，通过叠加绘制保证图标与文字 X 坐标不发生偏移
+		barH := float32(16)
+		painter.Fill(ui.Rect{
+			X: r.X + 2,
+			Y: r.Y + (r.H-barH)/2,
+			W: 3,
+			H: barH,
+		}, s.Palette.Accent, 1.5)
+	})
+	ui.Effect(func() {
+		_ = a.page.Get()
+		btn.Repaint()
+	})
 
 	btn.Children(func() {
-		iconColor := t.TextMuted
-		textColor := t.Text
-		if active {
-			iconColor = t.Accent
-			textColor = t.Accent
-		}
-		ui.Icon(c, ico).FontSize(17).TextColor(iconColor).Shrink(0)
-		if a.sidebarOpen {
-			txt := ui.Text(c, label).FontSize(13).TextColor(textColor).SingleLine().Grow(1).MinWidth(0)
-			if active {
-				txt.Bold()
-			}
-			switch {
-			case showDot:
-				ui.Box(c).Size(7, 7).Radius(99).Background(t.Warning).Shrink(0)
-			case badgeCount > 0:
-				bg := p.subtleBg
-				fg := t.TextMuted
-				if active {
-					bg = t.Accent.Alpha(0.18)
-					fg = t.Accent
+		ui.Icon(ico).Style(
+			s.FontSize(17), s.NoShrink(true),
+			s.TextColor(func() s.Color {
+				if a.page.Get() == id {
+					return s.Palette.Accent
 				}
-				ui.Row(c).Padding(1, 7).Radius(999).Background(bg).Center().Shrink(0).Children(func() {
-					ui.Text(c, strconv.Itoa(badgeCount)).FontSize(11).TextColor(fg).SingleLine()
+				return s.Palette.TextMuted
+			}),
+		)
+		ui.Show(a.sidebarOpen, func() {
+			ui.Text(label).Style(
+				s.FontSize(13), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.Dynamic(func() s.Attr {
+					if a.page.Get() == id {
+						return s.Of(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
+					}
+					return s.TextColor(s.Palette.Text)
+				}),
+			)
+			if showDotFn != nil {
+				ui.Show(showDotFn, func() {
+					ui.Box().Style(s.Width(7), s.Height(7), s.Radius(99), s.Background(s.Palette.Warning), s.NoShrink(true))
+				})
+			} else if badgeCountFn != nil {
+				ui.Show(func() bool { return badgeCountFn() > 0 }, func() {
+					ui.Row().Style(
+						s.Padding(1, 7), s.Radius(999), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+						s.Background(func() s.Color {
+							if a.page.Get() == id {
+								return s.Palette.Accent.Alpha(0.18)
+							}
+							return p.subtleBg
+						}),
+					).Children(func() {
+						ui.Text(func() string {
+							return strconv.Itoa(badgeCountFn())
+						}).Style(
+							s.FontSize(11), s.SingleLine(true),
+							s.TextColor(func() s.Color {
+								if a.page.Get() == id {
+									return s.Palette.Accent
+								}
+								return s.Palette.TextMuted
+							}),
+						)
+					})
 				})
 			}
-		}
+		})
 	})
-	if btn.Clicked() {
-		a.requestNavigate(id)
-	}
 }
 
 // ensureExeMeta 异步提取并缓存指定可执行文件的图标、FileDescription 和原生版本号。
@@ -1063,6 +1239,7 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 			entry.desc = metaInfo.Description
 			entry.version = metaInfo.Version
 			entry.icon = bmp
+			a.bumpMeta()
 		})
 	})
 
@@ -1093,6 +1270,7 @@ func (a *App) ensureAltExecutables(installPath string) *altExecEntry {
 			}
 			entry.loading = false
 			entry.paths = paths
+			a.bumpMeta()
 		})
 	})
 
@@ -1102,6 +1280,7 @@ func (a *App) ensureAltExecutables(installPath string) *altExecEntry {
 func (a *App) clearSoftwareCaches() {
 	a.exeCache = make(map[string]*exeMeta)
 	a.altCache = make(map[string]*altExecEntry)
+	a.bumpMeta()
 }
 
 func (a *App) displayNameFor(sw model.Software) string {
@@ -1148,29 +1327,35 @@ func formatVersionBadge(ver string) string {
 	return v
 }
 
-func (a *App) renderSoftwareIcon(c *ui.Context, sw model.Software, size float32) {
-	t := c.Theme()
+func (a *App) renderSoftwareIcon(sw model.Software, size float32) {
 	if sw.Status == model.StatusManaged && sw.ExecutablePath != "" {
-		meta := a.ensureExeMeta(sw.ExecutablePath)
-		if meta != nil && meta.loading {
-			ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-				ui.Spinner(c).Size(min(size*0.6, 20), min(size*0.6, 20))
+		ui.Dynamic(func() {
+			_ = a.metaRev.Get()
+			meta := a.ensureExeMeta(sw.ExecutablePath)
+			if meta != nil && meta.loading {
+				ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Spinner().Style(s.Width(min(size*0.6, 20)), s.Height(min(size*0.6, 20)))
+				})
+				return
+			}
+			if meta != nil && meta.icon != nil {
+				ui.Image(meta.icon).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
+				return
+			}
+			ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(iconAppDefault).Style(s.FontSize(size*0.72), s.TextColor(s.Palette.TextMuted))
 			})
-			return
-		}
-		if meta != nil && meta.icon != nil {
-			ui.Image(c, meta.icon).Size(size, size).Shrink(0).Fit(ui.Contain)
-			return
-		}
-	}
-	if sw.Status == model.StatusUnknownArchive && sw.IsBackupArchive {
-		ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-			ui.Icon(c, iconArchive).FontSize(size * 0.72).TextColor(t.Accent)
 		})
 		return
 	}
-	ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-		ui.Icon(c, iconAppDefault).FontSize(size * 0.72).TextColor(t.TextMuted)
+	if sw.Status == model.StatusUnknownArchive && sw.IsBackupArchive {
+		ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(iconArchive).Style(s.FontSize(size*0.72), s.TextColor(s.Palette.Accent))
+		})
+		return
+	}
+	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Icon(iconAppDefault).Style(s.FontSize(size*0.72), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

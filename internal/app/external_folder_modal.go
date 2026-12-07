@@ -11,6 +11,7 @@ import (
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,7 +25,7 @@ func (a *App) startAddExternalFolderPicker() {
 	title := tr.ExtFolderPickTitle
 	defaultPath := a.extFolderRoot
 
-	go func() {
+	a.runAsync(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      win,
 			Title:       title,
@@ -37,7 +38,7 @@ func (a *App) startAddExternalFolderPicker() {
 		a.update(func() {
 			a.openExternalFolderScanModal(paths[0])
 		})
-	}()
+	})
 }
 
 func (a *App) openExternalFolderScanModal(rootDir string) {
@@ -54,15 +55,16 @@ func (a *App) openExternalFolderScanModal(rootDir string) {
 	a.extFolderRoot = clean
 	a.extFolderMode = software.ExternalScanModeByDir
 	a.extFolderDepth = software.DefaultExternalScanMaxDepth
-	a.extFolderSearch = ""
+	a.extFolderSearch.Set("")
 	a.extFolderError = ""
 	a.extFolderResult = nil
 	a.extFolderChecked = make(map[string]bool)
 	a.extFolderExeChoice = make(map[string]string)
 	a.extFolderPlacement = launcher.PlacementNewGroup
-	a.extFolderGroupName = filepath.Base(clean)
-	a.extFolderScroll = ui.ScrollState{}
-	a.extFolderModalOpen = true
+	a.extFolderGroupName.Set(filepath.Base(clean))
+	a.extFolderScroll.ScrollTo(0, 0)
+	a.extFolderModalOpen.Set(true)
+	a.bumpModal()
 	a.rescanExternalFolder()
 }
 
@@ -76,17 +78,19 @@ func (a *App) rescanExternalFolder() {
 	a.extFolderDepth = depth
 	a.extFolderLoading = true
 	a.extFolderError = ""
+	a.bumpModal()
 
 	a.runAsync(func() {
 		res, err := a.softwareSvc.ScanExternalFolder(root, mode, depth)
 		a.update(func() {
-			if a.extFolderScanSeq != seq || !a.extFolderModalOpen {
+			if a.extFolderScanSeq != seq || !a.extFolderModalOpen.Peek() {
 				return
 			}
 			a.extFolderLoading = false
 			if err != nil {
 				a.extFolderError = err.Error()
 				a.extFolderResult = nil
+				a.bumpModal()
 				return
 			}
 			a.extFolderResult = res
@@ -98,9 +102,10 @@ func (a *App) rescanExternalFolder() {
 			}
 			a.extFolderChecked = checked
 			a.extFolderExeChoice = choices
-			if strings.TrimSpace(a.extFolderGroupName) == "" {
-				a.extFolderGroupName = res.RootName
+			if strings.TrimSpace(a.extFolderGroupName.Peek()) == "" {
+				a.extFolderGroupName.Set(res.RootName)
 			}
+			a.bumpModal()
 		})
 	})
 }
@@ -109,7 +114,7 @@ func (a *App) filteredExternalCandidates() []software.ExternalCandidate {
 	if a.extFolderResult == nil {
 		return nil
 	}
-	q := strings.ToLower(strings.TrimSpace(a.extFolderSearch))
+	q := strings.ToLower(strings.TrimSpace(a.extFolderSearch.Peek()))
 	if q == "" {
 		return a.extFolderResult.Candidates
 	}
@@ -126,6 +131,23 @@ func (a *App) filteredExternalCandidates() []software.ExternalCandidate {
 		}
 	}
 	return out
+}
+
+func (a *App) externalFolderStats() (totalAvail, selectedCount, alreadyCount int) {
+	if a.extFolderResult == nil {
+		return 0, 0, 0
+	}
+	for _, cand := range a.extFolderResult.Candidates {
+		if cand.AlreadyAdded {
+			alreadyCount++
+			continue
+		}
+		totalAvail++
+		if a.extFolderChecked[cand.Key] {
+			selectedCount++
+		}
+	}
+	return totalAvail, selectedCount, alreadyCount
 }
 
 func (a *App) confirmImportExternalFolder() {
@@ -153,41 +175,43 @@ func (a *App) confirmImportExternalFolder() {
 	}
 
 	placement := a.extFolderPlacement
-	groupName := strings.TrimSpace(a.extFolderGroupName)
+	groupName := strings.TrimSpace(a.extFolderGroupName.Peek())
 	if groupName == "" {
 		groupName = a.extFolderResult.RootName
 	}
 
-	a.extFolderModalOpen = false
-	a.busyOpen = true
+	a.extFolderModalOpen.Set(false)
 	a.busyMsg = a.tr().HomeProcessingFiles
+	a.busyOpen.Set(true)
+	a.bumpModal()
 
 	a.runAsync(func() {
 		summary, err := a.softwareSvc.ImportExternalShortcuts(items)
 		if err != nil {
 			a.update(func() {
-				a.busyOpen = false
+				a.busyOpen.Set(false)
 				a.showInfo(a.tr().Error, err.Error())
 			})
 			return
 		}
 		list, listErr := a.softwareSvc.GetSoftwareList()
 		a.update(func() {
-			a.busyOpen = false
+			a.busyOpen.Set(false)
 			if listErr == nil {
 				var managed, unmanaged []model.Software
-				for _, s := range list {
-					switch s.Status {
+				for _, sw := range list {
+					switch sw.Status {
 					case model.StatusManaged:
-						managed = append(managed, s)
+						managed = append(managed, sw)
 					case model.StatusUnknownInstall:
-						unmanaged = append(unmanaged, s)
+						unmanaged = append(unmanaged, sw)
 					}
 				}
 				a.managed = managed
 				a.unmanaged = unmanaged
 				a.homeNotConfigured = false
 				a.homeLoading = false
+				a.bumpHome()
 			} else if !errors.Is(listErr, software.ErrInstallPathNotConfigured) {
 				a.logAndToastError(a.tr().Error, listErr)
 			}
@@ -204,7 +228,6 @@ func (a *App) confirmImportExternalFolder() {
 			}
 
 			a.clearSoftwareCaches()
-			a.invalidateBothWindows()
 
 			tr := a.tr()
 			if summary.Skipped > 0 {
@@ -216,103 +239,112 @@ func (a *App) confirmImportExternalFolder() {
 	})
 }
 
-func (a *App) externalFolderModalView(c *ui.Context) {
-	if !a.extFolderModalOpen {
-		return
-	}
-	t := c.Theme()
-	p := paletteOf(t)
-	tr := a.tr()
+func (a *App) externalFolderModalView() {
+	c := ui.Current()
+	sizeR := c.Size()
 
-	winW, winH := c.Size()
-	if winW <= 0 {
-		winW = 1020
-	}
-	if winH <= 0 {
-		winH = 720
-	}
-	maxModalW := max(float32(360), winW-64)
-	modalW := min(max(winW*0.78, 600), 860)
-	if modalW > maxModalW {
-		modalW = maxModalW
-	}
-	listMaxH := min(max(winH-360, 180), 400)
+	ui.Dialog(a.extFolderModalOpen, func(panel ui.Element) {
+		panel.Key("modal-ext-folder").Style(style.MaxWidth(920))
+		p := palette()
+		tr := a.tr()
 
-	// 统计当前已选、可导入与已添加数量
-	totalAvail, selectedCount, alreadyCount := 0, 0, 0
-	if a.extFolderResult != nil {
-		for _, cand := range a.extFolderResult.Candidates {
-			if cand.AlreadyAdded {
-				alreadyCount++
-				continue
+		listHeightAttr := style.Dynamic(func() style.Attr {
+			winH := sizeR.Get().Height
+			if winH <= 0 {
+				winH = 720
 			}
-			totalAvail++
-			if a.extFolderChecked[cand.Key] {
-				selectedCount++
+			return style.Height(min(max(winH-360, 180), 400))
+		})
+		listMaxHeightAttr := style.Dynamic(func() style.Attr {
+			winH := sizeR.Get().Height
+			if winH <= 0 {
+				winH = 720
 			}
-		}
-	}
-	filtered := a.filteredExternalCandidates()
+			return style.MaxHeight(min(max(winH-360, 180), 400))
+		})
 
-	ui.Modal(c.Key("modal-ext-folder"), &a.extFolderModalOpen, func() {
-		ui.Column(c).Width(modalW).Gap(12).Children(func() {
-			// 顶部标题与源目录路径
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Box(c).Size(34, 34).Radius(8).Background(p.accentTint).Center().Shrink(0).Children(func() {
-					ui.Icon(c, iconExternalLink).FontSize(18).TextColor(t.Accent)
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tr.ExtFolderModalTitle).FontSize(16).Bold().SingleLine()
-					ui.Text(c, a.extFolderRoot).FontSize(11).TextColor(t.TextMuted).
-						SingleLine().TruncateMiddle().Selectable()
-				})
-				if ui.Button(c.Key("ext-change-dir"), tr.ExtFolderChangeDir).
-					Disabled(a.extFolderLoading).Shrink(0).Clicked() {
-					a.startAddExternalFolderPicker()
+		ui.Column().Style(
+			style.Gap(12),
+			style.Dynamic(func() style.Attr {
+				winW := sizeR.Get().Width
+				if winW <= 0 {
+					winW = 1020
 				}
+				maxModalW := max(float32(360), winW-64)
+				modalW := min(max(winW*0.78, 600), 860)
+				if modalW > maxModalW {
+					modalW = maxModalW
+				}
+				return style.Width(modalW)
+			}),
+		).Children(func() {
+			// 顶部标题与源目录路径
+			ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
+				ui.Box().Style(style.Width(34), style.Height(34), style.Radius(8), style.Background(p.accentTint), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(iconExternalLink).Style(style.FontSize(18), style.TextColor(style.Palette.Accent))
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(tr.ExtFolderModalTitle).Style(style.FontSize(16), style.FontWeight(style.Bold), style.SingleLine(true))
+					ui.Text(func() string {
+						_ = a.modalRev.Get()
+						return a.extFolderRoot
+					}).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle().Selectable()
+				})
+				ui.Button(tr.ExtFolderChangeDir).Key("ext-change-dir").
+					Disabled(func() bool {
+						_ = a.modalRev.Get()
+						return a.extFolderLoading
+					}).Style(style.NoShrink(true)).OnClick(func() {
+					a.startAddExternalFolderPicker()
+				})
 			})
 
 			// 扫描模式、扫描深度、搜索与批量勾选工具栏
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				// 模式切换分段控件
-				ui.Row(c.Key("ext-mode-seg")).Padding(3).Radius(8).
-					Background(p.subtleBg).Border(1, p.cardBorder).Gap(2).AlignItems(ui.Center).Children(func() {
-					segBtn := func(key, label string, active bool) bool {
-						b := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 10).Radius(6).Center().
-							Cursor(ui.CursorPointer).Label(label)
-						fg := t.TextMuted
-						if active {
-							b.Background(p.card).Shadow(0, 1, 2, 0, p.shadow)
-							fg = t.Accent
-						} else if b.Hovered() {
-							b.Background(t.Text.Alpha(0.06))
-							fg = t.Text
-						}
-						b.Children(func() {
-							txt := ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine()
+				ui.Dynamic(func() {
+					_ = a.modalRev.Get()
+					ui.Row().Key("ext-mode-seg").Style(style.Padding(3), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(2), style.Align(style.Center)).Children(func() {
+						segBtn := func(key, label string, active bool, onClick func()) {
+							stateAttr := style.Hover(style.Background(style.Palette.Text.Alpha(0.06)))
 							if active {
-								txt.Bold()
+								stateAttr = style.Of(
+									style.Background(p.card),
+									style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Color: p.shadow}),
+								)
+							}
+							b := ui.ButtonBase().Key(key).Group().
+								Style(style.Height(24), style.Padding(0, 10), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), stateAttr).
+								Label(label).
+								OnClick(onClick)
+							b.Children(func() {
+								if active {
+									ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold), style.SingleLine(true))
+								} else {
+									ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)), style.SingleLine(true))
+								}
+							})
+						}
+						segBtn("ext-mode-dir", tr.ExtFolderModeByDir, a.extFolderMode == software.ExternalScanModeByDir, func() {
+							if a.extFolderMode != software.ExternalScanModeByDir {
+								a.extFolderMode = software.ExternalScanModeByDir
+								a.rescanExternalFolder()
 							}
 						})
-						return b.Clicked()
-					}
-					if segBtn("ext-mode-dir", tr.ExtFolderModeByDir, a.extFolderMode == software.ExternalScanModeByDir) &&
-						a.extFolderMode != software.ExternalScanModeByDir {
-						a.extFolderMode = software.ExternalScanModeByDir
-						a.rescanExternalFolder()
-					}
-					if segBtn("ext-mode-exe", tr.ExtFolderModeByExe, a.extFolderMode == software.ExternalScanModeByExe) &&
-						a.extFolderMode != software.ExternalScanModeByExe {
-						a.extFolderMode = software.ExternalScanModeByExe
-						a.rescanExternalFolder()
-					}
+						segBtn("ext-mode-exe", tr.ExtFolderModeByExe, a.extFolderMode == software.ExternalScanModeByExe, func() {
+							if a.extFolderMode != software.ExternalScanModeByExe {
+								a.extFolderMode = software.ExternalScanModeByExe
+								a.rescanExternalFolder()
+							}
+						})
+					})
 				})
 
 				// 深度选择器
 				depthValues := []int{2, 3, 5, 8}
 				depthLabels := make([]string, len(depthValues))
 				depthByLabel := make(map[string]int, len(depthValues))
-				selectedDepthLabel := i18n.Fmt(tr.ExtFolderDepthFmt, a.extFolderDepth)
+				curDepthLabel := i18n.Fmt(tr.ExtFolderDepthFmt, a.extFolderDepth)
 				hasCurDepth := false
 				for i, d := range depthValues {
 					lbl := i18n.Fmt(tr.ExtFolderDepthFmt, d)
@@ -323,72 +355,89 @@ func (a *App) externalFolderModalView(c *ui.Context) {
 					}
 				}
 				if !hasCurDepth {
-					depthLabels = append(depthLabels, selectedDepthLabel)
-					depthByLabel[selectedDepthLabel] = a.extFolderDepth
+					depthLabels = append(depthLabels, curDepthLabel)
+					depthByLabel[curDepthLabel] = a.extFolderDepth
 				}
-				if ui.Select(c.Key("ext-depth-sel"), &selectedDepthLabel, depthLabels).Width(116).Changed() {
-					if nextDepth, ok := depthByLabel[selectedDepthLabel]; ok && nextDepth != a.extFolderDepth {
+				depthSig := ui.NewSignal(curDepthLabel)
+				ui.Select(depthSig, depthLabels).Key("ext-depth-sel").Style(style.Width(116)).OnChange(func() {
+					if nextDepth, ok := depthByLabel[depthSig.Peek()]; ok && nextDepth != a.extFolderDepth {
 						a.extFolderDepth = nextDepth
 						a.rescanExternalFolder()
 					}
-				}
+				})
 
-				ui.SearchField(c.Key("ext-search"), &a.extFolderSearch).
-					Placeholder(tr.ExtFolderSearchPlaceholder).Width(200).Grow(1)
+				// 搜索框（保持挂载不失焦）
+				ui.SearchField(a.extFolderSearch).
+					Placeholder(tr.ExtFolderSearchPlaceholder).Key("ext-search").
+					Style(style.Width(200), style.Grow(1))
 
-				if ui.Button(c.Key("ext-sel-all"), tr.ExtFolderSelectAll).
-					Disabled(a.extFolderLoading || len(filtered) == 0).Clicked() {
-					for _, cand := range filtered {
+				ui.Button(tr.ExtFolderSelectAll).Key("ext-sel-all").
+					Disabled(func() bool {
+						_ = a.modalRev.Get()
+						_ = a.extFolderSearch.Get()
+						return a.extFolderLoading || len(a.filteredExternalCandidates()) == 0
+					}).OnClick(func() {
+					for _, cand := range a.filteredExternalCandidates() {
 						if !cand.AlreadyAdded {
 							a.extFolderChecked[cand.Key] = true
 						}
 					}
-				}
-				if ui.Button(c.Key("ext-sel-none"), tr.ExtFolderDeselectAll).
-					Disabled(a.extFolderLoading || len(filtered) == 0).Clicked() {
-					for _, cand := range filtered {
+					a.bumpModal()
+				})
+				ui.Button(tr.ExtFolderDeselectAll).Key("ext-sel-none").
+					Disabled(func() bool {
+						_ = a.modalRev.Get()
+						_ = a.extFolderSearch.Get()
+						return a.extFolderLoading || len(a.filteredExternalCandidates()) == 0
+					}).OnClick(func() {
+					for _, cand := range a.filteredExternalCandidates() {
 						if !cand.AlreadyAdded {
 							a.extFolderChecked[cand.Key] = false
 						}
 					}
-				}
+					a.bumpModal()
+				})
 			})
 
 			// 候选项列表区
-			ui.Column(c).FillWidth().Padding(8).Radius(10).Background(p.subtleBg).
-				Border(1, p.cardBorder).Children(func() {
-				switch {
-				case a.extFolderLoading:
-					ui.Column(c).Height(listMaxH).FillWidth().Center().Gap(10).Children(func() {
-						ui.Spinner(c).Size(24, 24)
-						ui.Text(c, tr.ExtFolderScanning).FontSize(13).TextColor(t.TextMuted)
-					})
-				case a.extFolderError != "":
-					ui.Column(c).Height(listMaxH).FillWidth().Center().Padding(16).Gap(8).Children(func() {
-						ui.Icon(c, iconAlertTriangle).FontSize(26).TextColor(t.Danger)
-						ui.Text(c, a.extFolderError).FontSize(13).TextColor(t.Danger).TextAlign(ui.Center)
-					})
-				case len(filtered) == 0:
-					ui.Column(c).Height(listMaxH).FillWidth().Center().Padding(16).Gap(6).Children(func() {
-						ui.Icon(c, iconFolder).FontSize(26).TextColor(t.TextMuted)
-						ui.Text(c, tr.ExtFolderEmptyTitle).FontSize(14).Bold().TextAlign(ui.Center)
-						ui.Text(c, tr.ExtFolderEmptyHint).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-					})
-				default:
-					ui.Scroll(c.Key("ext-list-scroll")).TrackScroll(&a.extFolderScroll).
-						MaxHeight(listMaxH).FillWidth().Children(func() {
-						ui.Column(c).Gap(6).Padding(0, 6, 0, 0).Children(func() {
-							for _, cand := range filtered {
-								a.renderExternalCandidateRow(c, cand, t, p, tr)
-							}
+			ui.Column().Style(style.Width(style.Fill), style.Padding(8), style.Radius(10), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder)).Children(func() {
+				ui.Dynamic(func() {
+					_ = a.modalRev.Get()
+					_ = a.extFolderSearch.Get()
+					filtered := a.filteredExternalCandidates()
+					switch {
+					case a.extFolderLoading:
+						ui.Column().Style(listHeightAttr, style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+							ui.Spinner().Style(style.Width(24), style.Height(24))
+							ui.Text(tr.ExtFolderScanning).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 						})
-					})
-				}
+					case a.extFolderError != "":
+						ui.Column().Style(listHeightAttr, style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(8)).Children(func() {
+							ui.Icon(iconAlertTriangle).Style(style.FontSize(26), style.TextColor(style.Palette.Danger))
+							ui.Text(a.extFolderError).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.TextAlign(style.Center))
+						})
+					case len(filtered) == 0:
+						ui.Column().Style(listHeightAttr, style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(6)).Children(func() {
+							ui.Icon(iconFolder).Style(style.FontSize(26), style.TextColor(style.Palette.TextMuted))
+							ui.Text(tr.ExtFolderEmptyTitle).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextAlign(style.Center))
+							ui.Text(tr.ExtFolderEmptyHint).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+						})
+					default:
+						ui.ScrollView().Key("ext-list-scroll").TrackScroll(a.extFolderScroll).
+							Style(listMaxHeightAttr, style.Width(style.Fill)).Children(func() {
+							ui.Column().Style(style.Gap(6), style.Padding(0, 6, 0, 0)).Children(func() {
+								for _, cand := range filtered {
+									a.renderExternalCandidateRow(cand, p, tr)
+								}
+							})
+						})
+					}
+				})
 			})
 
 			// 启动器放置方式与统计栏
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, tr.ExtFolderPlacementLabel).FontSize(12).Bold().Shrink(0)
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				ui.Text(tr.ExtFolderPlacementLabel).Style(style.FontSize(12), style.FontWeight(style.Bold), style.NoShrink(true))
 
 				placeModes := []launcher.BatchPlacementMode{
 					launcher.PlacementNewGroup,
@@ -412,42 +461,60 @@ func (a *App) externalFolderModalView(c *ui.Context) {
 						break
 					}
 				}
-				if ui.Select(c.Key("ext-place-sel"), &curPlaceLabel, placeLabels).Width(190).Changed() {
-					if pm, ok := placeByLabel[curPlaceLabel]; ok {
+				placeSig := ui.NewSignal(curPlaceLabel)
+				ui.Select(placeSig, placeLabels).Key("ext-place-sel").Style(style.Width(190)).OnChange(func() {
+					if pm, ok := placeByLabel[placeSig.Peek()]; ok {
 						a.extFolderPlacement = pm
+						a.bumpModal()
 					}
-				}
+				})
 
-				if a.extFolderPlacement == launcher.PlacementNewGroup {
-					ui.TextInput(c.Key("ext-group-name"), &a.extFolderGroupName).
-						Placeholder(tr.ExtFolderGroupNamePlaceholder).Width(180)
-				}
+				ui.Show(func() bool {
+					_ = a.modalRev.Get()
+					return a.extFolderPlacement == launcher.PlacementNewGroup
+				}, func() {
+					ui.TextInput(a.extFolderGroupName).
+						Placeholder(tr.ExtFolderGroupNamePlaceholder).Key("ext-group-name").
+						Style(style.Width(180))
+				})
 
-				ui.Spacer(c)
-				if a.extFolderResult != nil {
-					ui.Text(c, i18n.Fmt(tr.ExtFolderStatsFmt, selectedCount, totalAvail, alreadyCount)).
-						FontSize(12).TextColor(t.TextMuted).SingleLine()
-				}
+				ui.Spacer()
+				ui.Show(func() bool {
+					_ = a.modalRev.Get()
+					return a.extFolderResult != nil
+				}, func() {
+					ui.Text(func() string {
+						_ = a.modalRev.Get()
+						totalAvail, selectedCount, alreadyCount := a.externalFolderStats()
+						return i18n.Fmt(tr.ExtFolderStatsFmt, selectedCount, totalAvail, alreadyCount)
+					}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				})
 			})
 
 			// 底部操作按钮
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c.Key("ext-cancel"), tr.Cancel).Clicked() {
-					a.extFolderModalOpen = false
-				}
-				if ui.PrimaryButton(c.Key("ext-import"), i18n.Fmt(tr.ExtFolderImportBtnFmt, selectedCount)).
-					Disabled(a.extFolderLoading || selectedCount == 0).Clicked() {
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Button(tr.Cancel).Key("ext-cancel").OnClick(func() {
+					a.extFolderModalOpen.Set(false)
+				})
+				ui.PrimaryButton(func() string {
+					_ = a.modalRev.Get()
+					_, selectedCount, _ := a.externalFolderStats()
+					return i18n.Fmt(tr.ExtFolderImportBtnFmt, selectedCount)
+				}).Key("ext-import").
+					Disabled(func() bool {
+						_ = a.modalRev.Get()
+						_, selectedCount, _ := a.externalFolderStats()
+						return a.extFolderLoading || selectedCount == 0
+					}).OnClick(func() {
 					a.confirmImportExternalFolder()
-				}
+				})
 			})
 		})
 	})
 }
 
 func (a *App) renderExternalCandidateRow(
-	c *ui.Context,
 	cand software.ExternalCandidate,
-	t *ui.Theme,
 	p appPalette,
 	tr i18n.Strings,
 ) {
@@ -457,27 +524,29 @@ func (a *App) renderExternalCandidateRow(
 		subPath = tr.ExtFolderRootDirLabel
 	}
 
-	row := ui.Row(c.Key("ext-cand-"+cand.Key)).Padding(8, 10).Radius(8).
-		Background(p.card).Border(1, p.cardBorder).Gap(10).AlignItems(ui.Center).FillWidth()
+	row := ui.Row().Key("ext-cand-"+cand.Key).Style(style.Padding(8, 10), style.Radius(8), style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Align(style.Center), style.Width(style.Fill))
 
 	row.Children(func() {
-		cb := ui.Checkbox(c.Key("ext-cb-"+cand.Key), &checked, "").Disabled(cand.AlreadyAdded)
-		if cb.Changed() && !cand.AlreadyAdded {
-			a.extFolderChecked[cand.Key] = checked
-		}
+		cbSig := ui.NewSignal(checked)
+		ui.Checkbox(cbSig, "").Key("ext-cb-" + cand.Key).Disabled(cand.AlreadyAdded).OnChange(func() {
+			if !cand.AlreadyAdded {
+				a.extFolderChecked[cand.Key] = cbSig.Peek()
+				a.bumpModal()
+			}
+		})
 
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				titleColor := t.Text
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+				titleColor := style.Palette.Text
 				if cand.AlreadyAdded {
-					titleColor = t.TextMuted
+					titleColor = style.Palette.TextMuted
 				}
-				ui.Text(c, cand.Name).FontSize(13).Bold().TextColor(titleColor).SingleLine().MinWidth(0)
+				ui.Text(cand.Name).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(titleColor), style.SingleLine(true), style.MinWidth(0))
 				if cand.AlreadyAdded {
-					pillBadge(c, tr.ExtFolderAlreadyAdded, p.subtleBg, t.TextMuted)
+					pillBadge(tr.ExtFolderAlreadyAdded, p.subtleBg, style.Palette.TextMuted)
 				}
 			})
-			ui.Text(c, subPath).FontSize(11).TextColor(t.TextMuted).SingleLine().TruncateMiddle()
+			ui.Text(subPath).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle()
 		})
 
 		curExe := a.extFolderExeChoice[cand.Key]
@@ -486,13 +555,16 @@ func (a *App) renderExternalCandidateRow(
 		}
 		if a.extFolderMode == software.ExternalScanModeByDir && len(cand.Executables) > 1 {
 			labels, labelToPath, selectedLabel := buildHelpExecChoices(cand.Executables, cand.InstallPath, curExe)
-			sel := ui.Select(c.Key("ext-exe-"+cand.Key), &selectedLabel, labels).
-				Width(220).Disabled(cand.AlreadyAdded)
-			if sel.Changed() && !cand.AlreadyAdded {
-				if nextExe, ok := labelToPath[selectedLabel]; ok {
-					a.extFolderExeChoice[cand.Key] = nextExe
+			selSig := ui.NewSignal(selectedLabel)
+			ui.Select(selSig, labels).Key("ext-exe-" + cand.Key).
+				Style(style.Width(220)).Disabled(cand.AlreadyAdded).OnChange(func() {
+				if !cand.AlreadyAdded {
+					if nextExe, ok := labelToPath[selSig.Peek()]; ok {
+						a.extFolderExeChoice[cand.Key] = nextExe
+						a.bumpModal()
+					}
 				}
-			}
+			})
 		} else if curExe != "" {
 			relExe := curExe
 			if rel, err := filepath.Rel(cand.InstallPath, curExe); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
@@ -504,7 +576,7 @@ func (a *App) renderExternalCandidateRow(
 			if len([]rune(relExe)) > 34 {
 				relExe = filepath.Base(curExe)
 			}
-			ui.Text(c, relExe).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(0).
+			ui.Text(relExe).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true)).
 				Tooltip(winutil.NormalizePathEntry(curExe))
 		}
 	})

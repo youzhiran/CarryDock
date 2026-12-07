@@ -27,6 +27,7 @@ import (
 	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,8 +53,8 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 	if err := tt.Click("前往设置"); err != nil {
 		t.Fatalf("click settings CTA failed: %v", err)
 	}
-	if a.page != pageSettings {
-		t.Fatalf("expected pageSettings, got %v", a.page)
+	if a.page.Peek() != pageSettings {
+		t.Fatalf("expected pageSettings, got %v", a.page.Peek())
 	}
 	if !tt.HasText("绿色软件安装目录") {
 		t.Fatalf("expected settings view content, got texts: %q", tt.Texts())
@@ -64,22 +65,22 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	a.setInstallPath = installDir
+	a.setInstallPath.Set(installDir)
 	a.saveInstallPath()
 	tt.Frame()
 
 	if err := tt.Click("归档管理"); err != nil {
 		t.Fatalf("click Archive Manager nav failed: %v", err)
 	}
-	if a.page != pageArchive {
-		t.Fatalf("expected pageArchive, got %v", a.page)
+	if a.page.Peek() != pageArchive {
+		t.Fatalf("expected pageArchive, got %v", a.page.Peek())
 	}
 
 	if err := tt.Click("备份文件"); err != nil {
 		t.Fatalf("click Backups nav failed: %v", err)
 	}
-	if a.page != pageBackup {
-		t.Fatalf("expected pageBackup, got %v", a.page)
+	if a.page.Peek() != pageBackup {
+		t.Fatalf("expected pageBackup, got %v", a.page.Peek())
 	}
 
 	// 4. 切回设置页，验证 5 连击版本解锁开发者选项
@@ -90,7 +91,7 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 		a.handleVersionTap()
 	}
 	tt.Frame()
-	if !a.devEnabled || !tt.HasText("开发者选项") {
+	if !a.devEnabled.Peek() || !tt.HasText("开发者选项") {
 		t.Fatalf("expected developer options to be unlocked after 5 taps")
 	}
 
@@ -98,8 +99,8 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 	if err := tt.Click("开发者选项"); err != nil {
 		t.Fatalf("click Developer Options nav failed: %v", err)
 	}
-	if a.page != pageDev || !tt.HasText("图标提取测试") {
-		t.Fatalf("expected developer options view, page=%v", a.page)
+	if a.page.Peek() != pageDev || !tt.HasText("图标提取测试") {
+		t.Fatalf("expected developer options view, page=%v", a.page.Peek())
 	}
 }
 
@@ -190,7 +191,7 @@ func TestGridCardLongTitleDoesNotOverflow(t *testing.T) {
 
 func TestArchiveActionIconButtonHoverContrast(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageArchive
+	a.page.Set(pageArchive)
 	a.archiveNotConfigured = false
 	a.archiveLoading = false
 	a.archives = []model.Software{
@@ -207,10 +208,10 @@ func TestArchiveActionIconButtonHoverContrast(t *testing.T) {
 	}
 
 	cx, cy := rRestore.X+rRestore.W/2, rRestore.Y+rRestore.H/2
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 
-	if got := tt.Cursor(); got != ui.CursorPointer {
+	if got := tt.Cursor(); got != style.CursorPointer {
 		t.Fatalf("expected CursorPointer when hovering archive action button, got %v", got)
 	}
 
@@ -239,7 +240,7 @@ func TestFontPickerDefaultPriorityUnavailableGrayedAndSystemFonts(t *testing.T) 
 		t.Fatalf("expected resolvedDefaultFont = HarmonyOS Sans SC, got %q", got)
 	}
 
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 	tt := ui.NewTester(a.View, 1020, 760)
 
 	if !tt.HasText("优先顺序：PingFang → 鸿蒙 → 微软雅黑（当前：HarmonyOS Sans SC）") {
@@ -247,28 +248,28 @@ func TestFontPickerDefaultPriorityUnavailableGrayedAndSystemFonts(t *testing.T) 
 	}
 
 	// 向下滚动设置页直到「应用字体」下拉触发器进入可视区域（正向 DY 表示向下滚动）
-	tt.Scroll(500, 300, 0, 450)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 450)
 	tt.Frame()
 
 	trigInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "应用字体")
 	if !ok {
 		t.Fatalf("expected font picker popup button in accessibility tree")
 	}
-	tt.ClickAt(trigInfo.Bounds.X+trigInfo.Bounds.W/2, trigInfo.Bounds.Y+trigInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: trigInfo.Bounds.X + trigInfo.Bounds.W/2, Y: trigInfo.Bounds.Y + trigInfo.Bounds.H/2})
 	tt.Frame()
 
 	// 未安装的预设字体应置灰禁用，且点击后不生效
-	pfInfo, ok := tt.AccessByRole(ui.RoleOption, "PingFang SC")
+	pfInfo, ok := tt.AccessByRole(ui.RoleListItem, "PingFang SC")
 	if !ok {
 		t.Fatalf("expected PingFang SC option in font popup")
 	}
 	if !pfInfo.Disabled {
 		t.Fatalf("expected uninstalled PingFang SC option to be disabled")
 	}
-	tt.ClickAt(pfInfo.Bounds.X+pfInfo.Bounds.W/2, pfInfo.Bounds.Y+pfInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: pfInfo.Bounds.X + pfInfo.Bounds.W/2, Y: pfInfo.Bounds.Y + pfInfo.Bounds.H/2})
 	tt.Frame()
-	if a.fontFamily != "" {
-		t.Fatalf("clicking disabled font option should not change fontFamily, got %q", a.fontFamily)
+	if a.fontFamily.Peek() != "" {
+		t.Fatalf("clicking disabled font option should not change fontFamily, got %q", a.fontFamily.Peek())
 	}
 
 	// 过滤纯符号与 @ 竖排字体，保留并展示更多系统已安装字体
@@ -280,17 +281,17 @@ func TestFontPickerDefaultPriorityUnavailableGrayedAndSystemFonts(t *testing.T) 
 	}
 
 	// 向下滚动弹窗以保证位于底部的系统字体项在视口内可见并可点击
-	tt.Scroll(pfInfo.Bounds.X+40, pfInfo.Bounds.Y+40, 0, 240)
+	tt.Scroll(ui.Point{X: pfInfo.Bounds.X + 40, Y: pfInfo.Bounds.Y + 40}, 0, 240)
 	tt.Frame()
 
-	jbInfo, ok := tt.AccessByRole(ui.RoleOption, "JetBrains Mono")
+	jbInfo, ok := tt.AccessByRole(ui.RoleListItem, "JetBrains Mono")
 	if !ok {
 		t.Fatalf("expected JetBrains Mono option in font popup")
 	}
-	tt.ClickAt(jbInfo.Bounds.X+jbInfo.Bounds.W/2, jbInfo.Bounds.Y+jbInfo.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: jbInfo.Bounds.X + jbInfo.Bounds.W/2, Y: jbInfo.Bounds.Y + jbInfo.Bounds.H/2})
 	tt.Frame()
-	if a.fontFamily != "JetBrains Mono" || a.setFontFamily != "JetBrains Mono" {
-		t.Fatalf("expected fontFamily to update to JetBrains Mono, got fontFamily=%q setFontFamily=%q", a.fontFamily, a.setFontFamily)
+	if a.fontFamily.Peek() != "JetBrains Mono" || a.setFontFamily != "JetBrains Mono" {
+		t.Fatalf("expected fontFamily to update to JetBrains Mono, got fontFamily=%q setFontFamily=%q", a.fontFamily.Peek(), a.setFontFamily)
 	}
 }
 
@@ -300,7 +301,7 @@ func clickLabel(t *testing.T, tt *ui.Tester, label string) {
 	if !ok {
 		t.Fatalf("expected element %q in view, texts: %q", label, tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 }
 
@@ -347,7 +348,7 @@ func TestHomeFilterChipsAndEmptySearchState(t *testing.T) {
 	}
 
 	// 3. 无匹配结果空状态 + 点击「清除筛选」还原
-	a.searchQuery = "nonexistent-tool-xyz"
+	a.searchQuery.Set("nonexistent-tool-xyz")
 	tt.Frame()
 	if !tt.HasText("没有匹配的项目") {
 		t.Fatalf("expected empty search state message, got texts: %q", tt.Texts())
@@ -356,8 +357,8 @@ func TestHomeFilterChipsAndEmptySearchState(t *testing.T) {
 		t.Fatalf("click clear filter failed: %v", err)
 	}
 	tt.Frame()
-	if a.searchQuery != "" || a.homeFilter != homeFilterAll {
-		t.Fatalf("expected filter & search reset, got search=%q filter=%q", a.searchQuery, a.homeFilter)
+	if a.searchQuery.Peek() != "" || a.homeFilter != homeFilterAll {
+		t.Fatalf("expected filter & search reset, got search=%q filter=%q", a.searchQuery.Peek(), a.homeFilter)
 	}
 	if !tt.HasText("7-Zip") || !tt.HasText("PortableUnknown") {
 		t.Fatalf("expected all items restored after clearing filter, texts: %q", tt.Texts())
@@ -366,7 +367,7 @@ func TestHomeFilterChipsAndEmptySearchState(t *testing.T) {
 
 func TestArchiveSearchAndLinkedFilter(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageArchive
+	a.page.Set(pageArchive)
 	a.archives = []model.Software{
 		{Name: "Alpha.zip", ArchivePath: `C:\Arch\Alpha.zip`},
 		{Name: "Beta.7z", ArchivePath: `C:\Arch\Beta.7z`},
@@ -400,7 +401,7 @@ func TestArchiveSearchAndLinkedFilter(t *testing.T) {
 	}
 
 	// 3. 归档页搜索无结果 -> 清除筛选还原
-	a.archiveSearch = "no-such-archive"
+	a.archiveSearch.Set("no-such-archive")
 	tt.Frame()
 	if !tt.HasText("没有匹配的项目") {
 		t.Fatalf("expected archive empty search prompt, got texts: %q", tt.Texts())
@@ -409,15 +410,15 @@ func TestArchiveSearchAndLinkedFilter(t *testing.T) {
 		t.Fatalf("click clear archive filter failed: %v", err)
 	}
 	tt.Frame()
-	if a.archiveSearch != "" || a.archiveFilter != archiveFilterAll {
-		t.Fatalf("expected archive search & filter reset, got search=%q filter=%q", a.archiveSearch, a.archiveFilter)
+	if a.archiveSearch.Peek() != "" || a.archiveFilter != archiveFilterAll {
+		t.Fatalf("expected archive search & filter reset, got search=%q filter=%q", a.archiveSearch.Peek(), a.archiveFilter)
 	}
 	if !tt.HasText("Alpha.zip") || !tt.HasText("Beta.7z") {
 		t.Fatalf("expected all archives visible after clear, texts: %q", tt.Texts())
 	}
 
 	// 4. 切换到备份文件页，验证仅显示备份文件及独立搜索/筛选状态
-	a.page = pageBackup
+	a.page.Set(pageBackup)
 	tt.Frame()
 	if !tt.HasText("Alpha_bak.zip") || !tt.HasText("Linked_bak.zip") || tt.HasText("Alpha.zip") {
 		t.Fatalf("expected only backups on pageBackup, texts: %q", tt.Texts())
@@ -433,7 +434,7 @@ func TestArchiveSearchAndLinkedFilter(t *testing.T) {
 		t.Fatalf("expected only unlinked backups, texts: %q", tt.Texts())
 	}
 
-	a.backupSearch = "no-such-backup"
+	a.backupSearch.Set("no-such-backup")
 	tt.Frame()
 	if !tt.HasText("没有匹配的项目") {
 		t.Fatalf("expected backup empty search prompt, got texts: %q", tt.Texts())
@@ -442,8 +443,8 @@ func TestArchiveSearchAndLinkedFilter(t *testing.T) {
 		t.Fatalf("click clear backup filter failed: %v", err)
 	}
 	tt.Frame()
-	if a.backupSearch != "" || a.backupFilter != archiveFilterAll {
-		t.Fatalf("expected backup search & filter reset, got search=%q filter=%q", a.backupSearch, a.backupFilter)
+	if a.backupSearch.Peek() != "" || a.backupFilter != archiveFilterAll {
+		t.Fatalf("expected backup search & filter reset, got search=%q filter=%q", a.backupSearch.Peek(), a.backupFilter)
 	}
 	if !tt.HasText("Alpha_bak.zip") || !tt.HasText("Linked_bak.zip") {
 		t.Fatalf("expected all backups visible after clear, texts: %q", tt.Texts())
@@ -464,12 +465,12 @@ func TestGlobalKeyboardShortcuts(t *testing.T) {
 	// Ctrl+B 收起/展开侧边栏
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Frame()
-	if a.sidebarOpen {
+	if a.sidebarOpen.Peek() {
 		t.Fatalf("expected Ctrl+B to collapse sidebar")
 	}
 	tt.Key(ui.Cmd, ui.KeyB)
 	tt.Frame()
-	if !a.sidebarOpen {
+	if !a.sidebarOpen.Peek() {
 		t.Fatalf("expected second Ctrl+B to expand sidebar")
 	}
 
@@ -481,7 +482,7 @@ func TestGlobalKeyboardShortcuts(t *testing.T) {
 	}
 
 	// 备份文件页 Ctrl+F 聚焦备份搜索框
-	a.page = pageBackup
+	a.page.Set(pageBackup)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
@@ -492,36 +493,36 @@ func TestGlobalKeyboardShortcuts(t *testing.T) {
 	// Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 切换页面
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	if a.page != pageHome {
-		t.Fatalf("expected Ctrl+1 to navigate to pageHome, got %v", a.page)
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected Ctrl+1 to navigate to pageHome, got %v", a.page.Peek())
 	}
 
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
-	if a.page != pageArchive {
-		t.Fatalf("expected Ctrl+2 to navigate to pageArchive, got %v", a.page)
+	if a.page.Peek() != pageArchive {
+		t.Fatalf("expected Ctrl+2 to navigate to pageArchive, got %v", a.page.Peek())
 	}
 
 	tt.Key(ui.Cmd, ui.Key3)
 	tt.Frame()
-	if a.page != pageBackup {
-		t.Fatalf("expected Ctrl+3 to navigate to pageBackup, got %v", a.page)
+	if a.page.Peek() != pageBackup {
+		t.Fatalf("expected Ctrl+3 to navigate to pageBackup, got %v", a.page.Peek())
 	}
 
 	tt.Key(ui.Cmd, ui.Key4)
 	tt.Frame()
-	if a.page != pageSettings {
-		t.Fatalf("expected Ctrl+4 to navigate to pageSettings, got %v", a.page)
+	if a.page.Peek() != pageSettings {
+		t.Fatalf("expected Ctrl+4 to navigate to pageSettings, got %v", a.page.Peek())
 	}
 }
 
 func TestSettingsAboutLinks(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动到底部的「关于」卡片区域（正向 DY 表示向下滚动）
-	tt.Scroll(500, 300, 0, 2600)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
 	tt.Frame()
 
 	if !tt.HasText("carrydock.devyi.com") || !tt.HasText("github.com/youzhiran/CarryDock") {
@@ -585,12 +586,12 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 
 	tt := ui.NewTester(a.View, 1020, 720)
 	for _, removedBtn := range []string{"更改主程序", "当前仅发现一个可执行程序", "删除"} {
-		if _, ok := tt.Access(removedBtn); ok {
+		if _, ok := tt.AccessNamed(removedBtn); ok {
 			t.Fatalf("expected list row not to have button %q", removedBtn)
 		}
 	}
 	for _, keptBtn := range []string{"软件设置", "更多操作"} {
-		if _, ok := tt.Access(keptBtn); !ok {
+		if _, ok := tt.AccessNamed(keptBtn); !ok {
 			t.Fatalf("expected list row to keep button %q", keptBtn)
 		}
 	}
@@ -766,7 +767,7 @@ func TestArchiveAndBackupSoftwareIconAndCornerBadge(t *testing.T) {
 	}
 
 	// 归档管理页：验证绿色软件图标 + 灰蓝归档角标
-	a.page = pageArchive
+	a.page.Set(pageArchive)
 	tt := ui.NewTester(a.View, 1020, 720)
 	rArchTitle, ok := tt.Find("ToolOne.zip")
 	if !ok {
@@ -788,7 +789,7 @@ func TestArchiveAndBackupSoftwareIconAndCornerBadge(t *testing.T) {
 	}
 
 	// 备份文件页：验证绿色软件图标 + 强调色备份角标
-	a.page = pageBackup
+	a.page.Set(pageBackup)
 	tt.Frame()
 	rBakTitle, ok := tt.Find("ToolOne-20261123_131205.zip")
 	if !ok {
@@ -812,16 +813,19 @@ func TestArchiveAndBackupSoftwareIconAndCornerBadge(t *testing.T) {
 
 func TestThemeModeAndThemeColorSettings(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	var lastTheme *ui.Theme
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.View(c)
-		lastTheme = c.Theme()
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		a.View()
+		ui.Effect(func() {
+			lastTheme = c.Theme()
+		})
 	}, 1020, 760)
 
 	// 向下滚动设置页使「外观」卡片中的主题模式与主题颜色进入可视区域
-	tt.Scroll(500, 300, 0, 560)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 560)
 	tt.Frame()
 
 	if !tt.HasText("主题模式") || !tt.HasText("主题颜色") {
@@ -830,8 +834,8 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 
 	// 切换为深色模式并验证即时生效与持久化
 	clickLabel(t, tt, "深色")
-	if a.themeMode != settings.ThemeModeDark || a.settingsSvc.GetThemeMode() != settings.ThemeModeDark {
-		t.Fatalf("expected dark theme mode saved, got state=%q stored=%q", a.themeMode, a.settingsSvc.GetThemeMode())
+	if a.themeMode.Peek() != settings.ThemeModeDark || a.settingsSvc.GetThemeMode() != settings.ThemeModeDark {
+		t.Fatalf("expected dark theme mode saved, got state=%q stored=%q", a.themeMode.Peek(), a.settingsSvc.GetThemeMode())
 	}
 	if lastTheme == nil || !lastTheme.Dark {
 		t.Fatalf("expected rendered theme to be dark, got %+v", lastTheme)
@@ -839,8 +843,8 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 
 	// 切换为浅色模式并验证即时生效与持久化
 	clickLabel(t, tt, "浅色")
-	if a.themeMode != settings.ThemeModeLight || a.settingsSvc.GetThemeMode() != settings.ThemeModeLight {
-		t.Fatalf("expected light theme mode saved, got state=%q stored=%q", a.themeMode, a.settingsSvc.GetThemeMode())
+	if a.themeMode.Peek() != settings.ThemeModeLight || a.settingsSvc.GetThemeMode() != settings.ThemeModeLight {
+		t.Fatalf("expected light theme mode saved, got state=%q stored=%q", a.themeMode.Peek(), a.settingsSvc.GetThemeMode())
 	}
 	if lastTheme == nil || lastTheme.Dark {
 		t.Fatalf("expected rendered theme to be light, got %+v", lastTheme)
@@ -848,23 +852,23 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 
 	// 选择预设主题色「紫罗兰」(#7c3aed) 并验证即时生效与持久化
 	clickLabel(t, tt, "紫罗兰")
-	if a.themeColor != "#7c3aed" || a.settingsSvc.GetThemeColor() != "#7c3aed" {
-		t.Fatalf("expected theme color #7c3aed saved, got state=%q stored=%q", a.themeColor, a.settingsSvc.GetThemeColor())
+	if a.themeColor.Peek() != "#7c3aed" || a.settingsSvc.GetThemeColor() != "#7c3aed" {
+		t.Fatalf("expected theme color #7c3aed saved, got state=%q stored=%q", a.themeColor.Peek(), a.settingsSvc.GetThemeColor())
 	}
-	wantAccent := ui.Hex("#7c3aed").SRGB()
-	gotAccent := lastTheme.Accent.SRGB()
+	wantAccent := style.Hex("#7c3aed")
+	gotAccent := lastTheme.Accent
 	if gotAccent.R != wantAccent.R || gotAccent.G != wantAccent.G || gotAccent.B != wantAccent.B {
 		t.Fatalf("expected rendered theme Accent %+v, got %+v", wantAccent, gotAccent)
 	}
 
 	// 点击自定义按钮弹出 ColorPicker 并确认不会报错，再次点击关闭弹窗
 	clickLabel(t, tt, "自定义")
-	if !a.customColorOpen {
+	if !a.customColorOpen.Peek() {
 		t.Fatalf("expected custom color popover to open")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.customColorOpen {
+	if a.customColorOpen.Peek() {
 		t.Fatalf("expected custom color popover to close on Escape")
 	}
 
@@ -879,10 +883,10 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 		t.Fatalf("expected at least 2 '跟随系统' buttons (mode + color), got %d", len(sysBtns))
 	}
 	colorSys := sysBtns[len(sysBtns)-1]
-	tt.ClickAt(colorSys.Bounds.X+colorSys.Bounds.W/2, colorSys.Bounds.Y+colorSys.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: colorSys.Bounds.X + colorSys.Bounds.W/2, Y: colorSys.Bounds.Y + colorSys.Bounds.H/2})
 	tt.Frame()
-	if a.themeColor != "" || a.settingsSvc.GetThemeColor() != "" {
-		t.Fatalf("expected theme color reset to empty, got state=%q stored=%q", a.themeColor, a.settingsSvc.GetThemeColor())
+	if a.themeColor.Peek() != "" || a.settingsSvc.GetThemeColor() != "" {
+		t.Fatalf("expected theme color reset to empty, got state=%q stored=%q", a.themeColor.Peek(), a.settingsSvc.GetThemeColor())
 	}
 }
 
@@ -896,14 +900,14 @@ func TestHomeToolbarResponsiveOverflow(t *testing.T) {
 	// 1. 常规宽窗口（1020px）：全部工具栏按钮直接完整展示，不出现「...」更多按钮，且「打开安装目录」不重复
 	wideTester := ui.NewTester(a.View, 1020, 720)
 	for _, label := range []string{"列表视图", "网格视图", "调整排序", "刷新", "打开安装目录", "扫描当前目录软件"} {
-		if _, ok := wideTester.Access(label); !ok {
+		if _, ok := wideTester.AccessNamed(label); !ok {
 			t.Fatalf("expected toolbar button %q visible in wide window", label)
 		}
 	}
 
 	// 2. 窄窗口（560px）：部分工具栏按钮显示不下，自动收纳到「更多操作」菜单中
 	narrowTester := ui.NewTester(a.View, 560, 720)
-	if _, ok := narrowTester.Access("扫描当前目录软件"); ok {
+	if _, ok := narrowTester.AccessNamed("扫描当前目录软件"); ok {
 		t.Fatalf("expected '扫描当前目录软件' collapsed into overflow menu in narrow window")
 	}
 	// 点击工具栏的「更多操作」按钮，验证被折叠的按钮出现在弹出菜单中
@@ -919,7 +923,7 @@ func TestHomeToolbarResponsiveOverflow(t *testing.T) {
 	if !foundMore {
 		t.Fatalf("expected toolbar overflow button '更多操作' in narrow window")
 	}
-	narrowTester.ClickAt(toolbarMore.Bounds.X+toolbarMore.Bounds.W/2, toolbarMore.Bounds.Y+toolbarMore.Bounds.H/2)
+	narrowTester.ClickAt(ui.Point{X: toolbarMore.Bounds.X + toolbarMore.Bounds.W/2, Y: toolbarMore.Bounds.Y + toolbarMore.Bounds.H/2})
 	narrowTester.Frame()
 	if !narrowTester.HasText("扫描当前目录软件") {
 		t.Fatalf("expected overflow menu to contain '扫描当前目录软件', got texts: %q", narrowTester.Texts())
@@ -928,11 +932,11 @@ func TestHomeToolbarResponsiveOverflow(t *testing.T) {
 
 func TestSettingsLogLevelStrategySwitch(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动到「日志设置」卡片区域
-	tt.Scroll(500, 300, 0, 1950)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 1950)
 	tt.Frame()
 
 	if !tt.HasText("日志输出级别") || !tt.HasText("常规 (INFO)") {
@@ -1012,27 +1016,28 @@ func TestSoftwareNativeVersionDisplaySearchAndModals(t *testing.T) {
 	}
 
 	// 4. 支持按版本号搜索（不带 v 与带 v）
-	a.searchQuery = "24.08"
+	a.searchQuery.Set("24.08")
 	tt.Frame()
 	if !tt.HasText("7-Zip File Manager") || tt.HasText("NoVerTool") {
 		t.Fatalf("expected search by '24.08' to match only 7-Zip File Manager, texts: %q", tt.Texts())
 	}
-	a.searchQuery = "v24.08"
+	a.searchQuery.Set("v24.08")
 	tt.Frame()
 	if !tt.HasText("7-Zip File Manager") || tt.HasText("NoVerTool") {
 		t.Fatalf("expected search by 'v24.08' to match only 7-Zip File Manager, texts: %q", tt.Texts())
 	}
-	a.searchQuery = ""
+	a.searchQuery.Set("")
 	tt.Frame()
 
 	// 5. 重复覆盖弹窗：归档更新显示当前软件版本；可执行文件更新显示版本对比与相同版本提示
-	a.dupModalOpen = true
 	a.dupInfo = &software.DuplicateInfo{
 		SourceType:              software.SourceArchive,
 		SourcePath:              `c:\downloads\7z2409-x64.zip`,
 		IntendedName:            "7-Zip",
 		ExistingManagedSoftware: &a.managed[0],
 	}
+	a.dupModalOpen.Set(true)
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("当前软件版本：v24.08") {
 		t.Fatalf("expected current version in archive duplicate modal, texts: %q", tt.Texts())
@@ -1044,28 +1049,32 @@ func TestSoftwareNativeVersionDisplaySearchAndModals(t *testing.T) {
 		IntendedName:            "7-Zip",
 		ExistingManagedSoftware: &a.managed[0],
 	}
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("版本对比：v24.08 → v24.09") {
 		t.Fatalf("expected version comparison in executable duplicate modal, texts: %q", tt.Texts())
 	}
 
 	a.exeCache[strings.ToLower(exeIncoming)].version = "24.08"
+	a.bumpMeta()
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("版本对比：v24.08 → v24.08（版本相同）") {
 		t.Fatalf("expected same version suffix in duplicate modal, texts: %q", tt.Texts())
 	}
-	a.dupModalOpen = false
+	a.dupModalOpen.Set(false)
 
 	// 6. 选择主程序弹窗渲染候选程序版本号
-	a.selectExeOpen = true
 	a.selectExeMode = "change"
 	a.selectExePaths = []string{exe7z, exeNoVer}
 	a.selectExeChoice = exe7z
+	a.selectExeOpen.Set(true)
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("v24.08") {
 		t.Fatalf("expected candidate version badge in select executable modal, texts: %q", tt.Texts())
 	}
-	a.selectExeOpen = false
+	a.selectExeOpen.Set(false)
 
 	// 7. 开发者选项图标提取测试弹窗渲染文件版本
 	imgSrc := image.NewNRGBA(image.Rect(0, 0, 16, 16))
@@ -1081,16 +1090,16 @@ func TestSoftwareNativeVersionDisplaySearchAndModals(t *testing.T) {
 	a.devIconDesc = "7-Zip File Manager"
 	a.devIconVersion = "24.08"
 	a.devIconBmp = bmp
-	a.devIconModalOpen = true
+	a.devIconModalOpen.Set(true)
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("文件版本：24.08") {
 		t.Fatalf("expected file version in dev icon test modal, texts: %q", tt.Texts())
 	}
-	a.devIconModalOpen = false
+	a.devIconModalOpen.Set(false)
 
 	// 8. 发现新版本替换旧版本弹窗与降级提示渲染
-	a.dupModalOpen = true
-	a.dupRename = "Everything-1.4.1.1026"
+	a.dupRename.Set("Everything-1.4.1.1026")
 	a.dupInfo = &software.DuplicateInfo{
 		SourceType:              software.SourceArchive,
 		SourcePath:              `c:\downloads\Everything-1.4.1.1026.x64.zip`,
@@ -1103,6 +1112,8 @@ func TestSoftwareNativeVersionDisplaySearchAndModals(t *testing.T) {
 		CurrentVersion:          "1.4.1.1024",
 		IncomingVersion:         "1.4.1.1026",
 	}
+	a.dupModalOpen.Set(true)
+	a.bumpModal()
 	tt.Frame()
 	for _, want := range []string{
 		"发现新版本",
@@ -1117,6 +1128,7 @@ func TestSoftwareNativeVersionDisplaySearchAndModals(t *testing.T) {
 	}
 
 	a.dupInfo.IncomingVersion = "1.4.1.1020"
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("检测到已安装软件") || !tt.HasText("版本对比：v1.4.1.1024 → v1.4.1.1020（低于当前版本）") {
 		t.Fatalf("expected downgrade prompt in replace modal, texts: %q", tt.Texts())
@@ -1164,8 +1176,8 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 	if a.availableUpdate == nil || a.availableUpdate.Version != "v99.0.0+9999" {
 		t.Fatalf("expected availableUpdate v99.0.0+9999, got %+v", a.availableUpdate)
 	}
-	if !a.updateModalOpen || a.updateInfo == nil {
-		t.Fatalf("expected updateModalOpen to be true, open=%v info=%+v", a.updateModalOpen, a.updateInfo)
+	if !a.updateModalOpen.Peek() || a.updateInfo == nil {
+		t.Fatalf("expected updateModalOpen to be true, open=%v info=%+v", a.updateModalOpen.Peek(), a.updateInfo)
 	}
 	tt := ui.NewTester(a.View, 1020, 680)
 	if !tt.HasText("发现新版本：v99.0.0+9999") || !tt.HasText("启动自动检查更新内容") {
@@ -1174,14 +1186,14 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 
 	// 关闭弹窗后侧边栏仍保留更新徽标，点击可重新打开更新弹窗
 	clickLabel(t, tt, "取消")
-	if a.updateModalOpen {
+	if a.updateModalOpen.Peek() {
 		t.Fatalf("expected update modal closed after clicking cancel")
 	}
 	if !tt.HasText("有新版本") {
 		t.Fatalf("expected sidebar update badge '有新版本', texts: %q", tt.Texts())
 	}
 	clickLabel(t, tt, "有新版本")
-	if !a.updateModalOpen {
+	if !a.updateModalOpen.Peek() {
 		t.Fatalf("expected clicking sidebar badge to reopen update modal")
 	}
 
@@ -1194,12 +1206,12 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 			"assets": [{"name": "CarryDock-windows.zip", "browser_download_url": "https://example.com/CarryDock.zip"}]
 		}`))
 	})
-	b.infoModalOpen = true
+	b.infoModalOpen.Set(true)
 	doneB := make(chan struct{}, 1)
 	b.onUpdateCheckDone = func() { doneB <- struct{}{} }
 	b.checkUpdateOnStartupIfEnabled()
 	waitCheckDone(t, doneB)
-	if b.updateModalOpen {
+	if b.updateModalOpen.Peek() {
 		t.Fatalf("expected update modal NOT to steal focus when another modal is open")
 	}
 	if b.availableUpdate == nil || len(b.pendingToasts) == 0 {
@@ -1219,8 +1231,8 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 	cApp.onUpdateCheckDone = func() { doneC <- struct{}{} }
 	cApp.checkUpdateOnStartupIfEnabled()
 	waitCheckDone(t, doneC)
-	if cApp.updateModalOpen || cApp.availableUpdate != nil || len(cApp.pendingToasts) != 0 {
-		t.Fatalf("expected silent no-op when up to date, modal=%v avail=%+v toasts=%d", cApp.updateModalOpen, cApp.availableUpdate, len(cApp.pendingToasts))
+	if cApp.updateModalOpen.Peek() || cApp.availableUpdate != nil || len(cApp.pendingToasts) != 0 {
+		t.Fatalf("expected silent no-op when up to date, modal=%v avail=%+v toasts=%d", cApp.updateModalOpen.Peek(), cApp.availableUpdate, len(cApp.pendingToasts))
 	}
 
 	// Case D: 网络/HTTP 错误时静默，不弹窗也不弹出错误 Toast
@@ -1231,8 +1243,8 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 	dApp.onUpdateCheckDone = func() { doneD <- struct{}{} }
 	dApp.checkUpdateOnStartupIfEnabled()
 	waitCheckDone(t, doneD)
-	if dApp.updateModalOpen || len(dApp.pendingToasts) != 0 {
-		t.Fatalf("expected silent failure on startup check, modal=%v toasts=%d", dApp.updateModalOpen, len(dApp.pendingToasts))
+	if dApp.updateModalOpen.Peek() || len(dApp.pendingToasts) != 0 {
+		t.Fatalf("expected silent failure on startup check, modal=%v toasts=%d", dApp.updateModalOpen.Peek(), len(dApp.pendingToasts))
 	}
 
 	// Case E: 关闭启动检查更新时不发起请求
@@ -1278,15 +1290,15 @@ func TestStartupUpdateCheckBehavior(t *testing.T) {
 
 func TestSettingsCheckUpdateOnStartupToggle(t *testing.T) {
 	a := newTestApp(t)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
-	if !a.setCheckUpdateOnStartup {
+	if !a.setCheckUpdateOnStartup.Peek() {
 		t.Fatalf("expected startup update check enabled by default")
 	}
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	// 向下滚动设置页直到「关于」卡片中的开关进入可视区域
-	tt.Scroll(500, 300, 0, 2600)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
 	tt.Frame()
 
 	if !tt.HasText("启动时检查更新") {
@@ -1310,16 +1322,16 @@ func TestSettingsCheckUpdateOnStartupToggle(t *testing.T) {
 		t.Fatalf("timed out waiting for persisted CheckUpdateOnStartup=%v, got %v", want, a.settingsSvc.GetCheckUpdateOnStartup())
 	}
 
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
-	if a.setCheckUpdateOnStartup {
+	if a.setCheckUpdateOnStartup.Peek() {
 		t.Fatalf("expected setCheckUpdateOnStartup to toggle off")
 	}
 	waitPersisted(false)
 
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
-	if !a.setCheckUpdateOnStartup {
+	if !a.setCheckUpdateOnStartup.Peek() {
 		t.Fatalf("expected setCheckUpdateOnStartup to toggle back on")
 	}
 	waitPersisted(true)
@@ -1340,7 +1352,7 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	swSvc := software.NewService(setSvc)
 	a := New(setSvc, swSvc, updater.NewService(), nil)
 	t.Cleanup(a.WaitBackground)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
 	if !tt.HasText("相对路径模式（U 盘 / 移动硬盘）") {
@@ -1351,12 +1363,13 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected RoleSwitch for relative path mode")
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	tt.Frame()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if a.settingsSvc.GetUseRelativePaths() && a.setInstallPath == "."+string(filepath.Separator)+"Apps" {
+		tt.Frame()
+		if a.settingsSvc.GetUseRelativePaths() && a.setInstallPath.Peek() == "."+string(filepath.Separator)+"Apps" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1364,8 +1377,8 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	if !a.settingsSvc.GetUseRelativePaths() {
 		t.Fatalf("expected GetUseRelativePaths() = true")
 	}
-	if a.setInstallPath != "."+string(filepath.Separator)+"Apps" {
-		t.Fatalf("expected setInstallPath converted to .\\Apps, got %q", a.setInstallPath)
+	if a.setInstallPath.Peek() != "."+string(filepath.Separator)+"Apps" {
+		t.Fatalf("expected setInstallPath converted to .\\Apps, got %q", a.setInstallPath.Peek())
 	}
 
 	tt.Frame()
@@ -1425,27 +1438,26 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 
 	// 1. 打开软件设置弹窗，校验非法环境变量格式会提示错误
 	a.openSoftwareSettingsModal(a.managed[0])
-	a.swSetEnvText = "INVALID_LINE_WITHOUT_EQ"
+	a.swSetEnvText.Set("INVALID_LINE_WITHOUT_EQ")
 	tt.Frame()
 	if !tt.HasText("软件设置 — Node.js") {
 		t.Fatalf("expected software settings modal title, texts: %q", tt.Texts())
 	}
 	clickLabel(t, tt, "保存")
-	if !a.swSettingsModalOpen || a.swSetEnvError == "" || !tt.HasText("第 1 行格式无效") {
+	if !a.swSettingsModalOpen.Peek() || a.swSetEnvError == "" || !tt.HasText("第 1 行格式无效") {
 		t.Fatalf("expected env validation error and modal to stay open, err=%q texts=%q", a.swSetEnvError, tt.Texts())
 	}
 
 	// 2. 输入合法参数与环境变量并保存
-	a.swSetArgs = "--experimental-strip-types"
-	a.swSetEnvText = "NODE_ENV=development\nAPP_HOME=%INSTALL_DIR%"
+	a.swSetArgs.Set("--experimental-strip-types")
+	a.swSetEnvText.Set("NODE_ENV=development\nAPP_HOME=%INSTALL_DIR%")
 	tt.Frame()
 	clickLabel(t, tt, "保存")
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		cur, _ := swSvc.LoadManagedSoftware()
-		if len(cur) == 1 && cur[0].LaunchArgs == "--experimental-strip-types" {
-			a.managed = cur
+		tt.Frame()
+		if !a.homeLoading && len(a.managed) == 1 && a.managed[0].LaunchArgs == "--experimental-strip-types" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1462,8 +1474,9 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	clickLabel(t, tt, "一键注册到用户 Path")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		tt.Frame()
 		entries, _ := mockPath.ListUserPath()
-		if winutil.PathListContains(entries, nodeDir) {
+		if winutil.PathListContains(entries, nodeDir) && !a.homeLoading && len(a.managed) == 1 && len(a.managed[0].PathEntries) > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1472,9 +1485,7 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	if !winutil.PathListContains(entries, nodeDir) {
 		t.Fatalf("expected %q in mock user path, got %v", nodeDir, entries)
 	}
-	cur, _ := swSvc.LoadManagedSoftware()
-	a.managed = cur
-	a.swSettingsModalOpen = false
+	a.swSettingsModalOpen.Set(false)
 	tt.Frame()
 	if !tt.HasText("PATH") {
 		t.Fatalf("expected PATH badge on software row, texts: %q", tt.Texts())
@@ -1497,12 +1508,13 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	if delConfirm == nil {
 		t.Fatalf("expected delete confirm button in modal")
 	}
-	tt.ClickAt(delConfirm.Bounds.X+delConfirm.Bounds.W/2, delConfirm.Bounds.Y+delConfirm.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: delConfirm.Bounds.X + delConfirm.Bounds.W/2, Y: delConfirm.Bounds.Y + delConfirm.Bounds.H/2})
 	tt.Frame()
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		tt.Frame()
 		left, _ := mockPath.ListUserPath()
-		if len(left) == 0 && !a.busyOpen {
+		if len(left) == 0 && !a.busyOpen.Peek() {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1590,10 +1602,13 @@ func TestProgramHelpModalFlow(t *testing.T) {
 		mu.Unlock()
 	}
 
+	tt := ui.NewTester(a.View, 1020, 760)
+
 	waitCalls := func(want int) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
+			tt.Frame()
 			mu.Lock()
 			n := len(calls)
 			mu.Unlock()
@@ -1604,8 +1619,6 @@ func TestProgramHelpModalFlow(t *testing.T) {
 		}
 		t.Fatalf("timed out waiting for %d helpRunner calls (loading=%v)", want, a.helpLoading)
 	}
-
-	tt := ui.NewTester(a.View, 1020, 760)
 
 	// 1. 打开「查看程序帮助」，应默认执行 --help 且不带入 LaunchArgs
 	a.openProgramHelpModal(a.managed[0], "", false)
@@ -1619,7 +1632,7 @@ func TestProgramHelpModalFlow(t *testing.T) {
 	if !winutil.SamePath(first.exePath, mainExe) || first.opts.Args != "--help" || first.opts.Env["MY_ENV"] != "1" {
 		t.Fatalf("unexpected first help call: %+v", first)
 	}
-	if !a.helpModalOpen || !tt.HasText("程序帮助 — MyTool") || !tt.HasText("Usage: tool.exe --help") {
+	if !a.helpModalOpen.Peek() || !tt.HasText("程序帮助 — MyTool") || !tt.HasText("Usage: tool.exe --help") {
 		t.Fatalf("expected program help modal output, texts: %q", tt.Texts())
 	}
 	if !tt.HasText("退出码 0 · 15ms") {
@@ -1640,13 +1653,13 @@ func TestProgramHelpModalFlow(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected RolePopUpButton tool.exe in help modal")
 	}
-	tt.ClickAt(exeSel.Bounds.X+exeSel.Bounds.W/2, exeSel.Bounds.Y+exeSel.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: exeSel.Bounds.X + exeSel.Bounds.W/2, Y: exeSel.Bounds.Y + exeSel.Bounds.H/2})
 	tt.Frame()
-	subOpt, ok := tt.AccessByRole(ui.RoleOption, relSub)
+	subOpt, ok := tt.AccessByRole(ui.RoleListItem, relSub)
 	if !ok {
 		t.Fatalf("expected RoleOption %q in exe select popup, texts: %q", relSub, tt.Texts())
 	}
-	tt.ClickAt(subOpt.Bounds.X+subOpt.Bounds.W/2, subOpt.Bounds.Y+subOpt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: subOpt.Bounds.X + subOpt.Bounds.W/2, Y: subOpt.Bounds.Y + subOpt.Bounds.H/2})
 	tt.Frame()
 	waitCalls(3)
 	tt.Frame()
@@ -1685,24 +1698,25 @@ func TestProgramHelpModalFlow(t *testing.T) {
 	nextMode = ""
 	mu.Unlock()
 	clickLabel(t, tt, "关闭")
-	if a.helpModalOpen {
+	if a.helpModalOpen.Peek() {
 		t.Fatalf("expected helpModalOpen=false after clicking close")
 	}
 
 	a.openSoftwareSettingsModal(a.managed[0])
 	a.swSetTab = swSetTabArgs
-	a.swSetArgs = "--custom-draft"
+	a.swSetArgs.Set("--custom-draft")
+	a.bumpModal()
 	tt.Frame()
 	clickLabel(t, tt, "查看帮助 (--help)")
 	waitCalls(5)
 	tt.Frame()
-	if a.swSettingsModalOpen || !a.helpModalOpen {
-		t.Fatalf("expected swSettingsModalOpen=false and helpModalOpen=true, got sw=%v help=%v", a.swSettingsModalOpen, a.helpModalOpen)
+	if a.swSettingsModalOpen.Peek() || !a.helpModalOpen.Peek() {
+		t.Fatalf("expected swSettingsModalOpen=false and helpModalOpen=true, got sw=%v help=%v", a.swSettingsModalOpen.Peek(), a.helpModalOpen.Peek())
 	}
 
 	clickLabel(t, tt, "关闭")
-	if a.helpModalOpen || !a.swSettingsModalOpen || a.swSetTab != swSetTabArgs || a.swSetArgs != "--custom-draft" {
-		t.Fatalf("expected return to software settings with tab & draft intact, help=%v sw=%v tab=%v args=%q", a.helpModalOpen, a.swSettingsModalOpen, a.swSetTab, a.swSetArgs)
+	if a.helpModalOpen.Peek() || !a.swSettingsModalOpen.Peek() || a.swSetTab != swSetTabArgs || a.swSetArgs.Peek() != "--custom-draft" {
+		t.Fatalf("expected return to software settings with tab & draft intact, help=%v sw=%v tab=%v args=%q", a.helpModalOpen.Peek(), a.swSettingsModalOpen.Peek(), a.swSetTab, a.swSetArgs.Peek())
 	}
 }
 
@@ -1768,14 +1782,14 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	if _, ok := tt.Access("启动其他程序"); ok {
+	if _, ok := tt.AccessNamed("启动其他程序"); ok {
 		t.Fatalf("did not expect Launch Other Program button when single exe has no presets")
 	}
 
 	// 1. 打开软件设置：验证左侧 5 项导航吸顶排列、常规管理整合功能、多程序启动参数、快捷启动预设与保存
 	a.openSoftwareSettingsModal(a.managed[0])
-	a.swSetArgs = "--default-arg"
-	a.swSetEnvText = "CLI_MODE=test"
+	a.swSetArgs.Set("--default-arg")
+	a.swSetEnvText.Set("CLI_MODE=test")
 	tt.Frame()
 
 	for _, navLabel := range []string{"常规管理", "系统用户 Path", "启动参数", "快捷启动方式", "临时环境变量"} {
@@ -1803,18 +1817,19 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Target Executable select in Launch Args tab, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(argsExeSel.Bounds.X+argsExeSel.Bounds.W/2, argsExeSel.Bounds.Y+argsExeSel.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: argsExeSel.Bounds.X + argsExeSel.Bounds.W/2, Y: argsExeSel.Bounds.Y + argsExeSel.Bounds.H/2})
 	tt.Frame()
-	altOpt, ok := tt.AccessByRole(ui.RoleOption, "alt.exe")
+	altOpt, ok := tt.AccessByRole(ui.RoleListItem, "alt.exe")
 	if !ok {
 		t.Fatalf("expected alt.exe option in Launch Args target select")
 	}
-	tt.ClickAt(altOpt.Bounds.X+altOpt.Bounds.W/2, altOpt.Bounds.Y+altOpt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: altOpt.Bounds.X + altOpt.Bounds.W/2, Y: altOpt.Bounds.Y + altOpt.Bounds.H/2})
 	tt.Frame()
 	if a.swSetArgsExe != "alt.exe" {
 		t.Fatalf("expected swSetArgsExe=alt.exe, got %q", a.swSetArgsExe)
 	}
 	a.swSetAltArgs = map[string]string{"alt.exe": "--alt-flag"}
+	a.bumpModal()
 	tt.Frame()
 	if !tt.HasText("alt.exe --alt-flag") {
 		t.Fatalf("expected preview for alt.exe --alt-flag, texts: %q", tt.Texts())
@@ -1842,7 +1857,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 先测试空名称校验
-	a.swSetPresetArgs = "--oops"
+	a.swSetPresetArgs.Set("--oops")
 	tt.Frame()
 	clickLabel(t, tt, "添加到菜单")
 	if a.swSetPresetError == "" || !tt.HasText("请输入快捷启动名称。") {
@@ -1850,8 +1865,8 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 添加第一个预设「开发模式」（跟随主程序）
-	a.swSetPresetName = "开发模式"
-	a.swSetPresetArgs = "--port 8080 --dev"
+	a.swSetPresetName.Set("开发模式")
+	a.swSetPresetArgs.Set("--port 8080 --dev")
 	tt.Frame()
 	clickLabel(t, tt, "添加到菜单")
 	if len(a.swSetPresets) != 1 {
@@ -1859,8 +1874,8 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 添加第二个预设「纯净启动」（无参数）
-	a.swSetPresetName = "纯净启动"
-	a.swSetPresetArgs = ""
+	a.swSetPresetName.Set("纯净启动")
+	a.swSetPresetArgs.Set("")
 	tt.Frame()
 	clickLabel(t, tt, "添加到菜单")
 	if len(a.swSetPresets) != 2 {
@@ -1868,7 +1883,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 向下滚动后点击第二个预设的上移按钮，将其移至首位
-	tt.Scroll(510, 380, 0, 200)
+	tt.Scroll(ui.Point{X: 510, Y: 380}, 0, 200)
 	tt.Frame()
 	secondID := a.swSetPresets[1].ID
 	allBtns := tt.AccessAll()
@@ -1881,7 +1896,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	if len(upBtns) != 2 || !upBtns[0].Disabled || upBtns[1].Disabled {
 		t.Fatalf("expected 2 move-up buttons with first disabled and second enabled, got %+v", upBtns)
 	}
-	tt.ClickAt(upBtns[1].Bounds.X+upBtns[1].Bounds.W/2, upBtns[1].Bounds.Y+upBtns[1].Bounds.H/2)
+	tt.ClickAt(ui.Point{X: upBtns[1].Bounds.X + upBtns[1].Bounds.W/2, Y: upBtns[1].Bounds.Y + upBtns[1].Bounds.H/2})
 	tt.Frame()
 	if a.swSetPresets[0].ID != secondID {
 		t.Fatalf("expected second preset moved to index 0, got %+v", a.swSetPresets)
@@ -1892,9 +1907,9 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected edit preset button")
 	}
-	tt.ClickAt(editBtn.Bounds.X+editBtn.Bounds.W/2, editBtn.Bounds.Y+editBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: editBtn.Bounds.X + editBtn.Bounds.W/2, Y: editBtn.Bounds.Y + editBtn.Bounds.H/2})
 	tt.Frame()
-	a.swSetPresetName = "安全模式"
+	a.swSetPresetName.Set("安全模式")
 	tt.Frame()
 	clickLabel(t, tt, "更新")
 	if a.swSetPresets[0].Name != "安全模式" {
@@ -1902,22 +1917,22 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 滚回顶部表单，添加第三个预设「调试工具」，指定目标程序为 alt.exe
-	tt.Scroll(510, 380, 0, -200)
+	tt.Scroll(ui.Point{X: 510, Y: 380}, 0, -200)
 	tt.Frame()
 	presetExeSel, ok := tt.AccessByRole(ui.RolePopUpButton, "跟随主程序（cli.exe）")
 	if !ok {
 		t.Fatalf("expected Target Executable select in Presets tab")
 	}
-	tt.ClickAt(presetExeSel.Bounds.X+presetExeSel.Bounds.W/2, presetExeSel.Bounds.Y+presetExeSel.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: presetExeSel.Bounds.X + presetExeSel.Bounds.W/2, Y: presetExeSel.Bounds.Y + presetExeSel.Bounds.H/2})
 	tt.Frame()
-	presetAltOpt, ok := tt.AccessByRole(ui.RoleOption, "alt.exe")
+	presetAltOpt, ok := tt.AccessByRole(ui.RoleListItem, "alt.exe")
 	if !ok {
 		t.Fatalf("expected alt.exe option in Preset target select")
 	}
-	tt.ClickAt(presetAltOpt.Bounds.X+presetAltOpt.Bounds.W/2, presetAltOpt.Bounds.Y+presetAltOpt.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: presetAltOpt.Bounds.X + presetAltOpt.Bounds.W/2, Y: presetAltOpt.Bounds.Y + presetAltOpt.Bounds.H/2})
 	tt.Frame()
-	a.swSetPresetName = "调试工具"
-	a.swSetPresetArgs = "--preset-alt"
+	a.swSetPresetName.Set("调试工具")
+	a.swSetPresetArgs.Set("--preset-alt")
 	tt.Frame()
 	clickLabel(t, tt, "添加到菜单")
 	if len(a.swSetPresets) != 3 || a.swSetPresets[2].ExecutablePath != "alt.exe" {
@@ -1928,9 +1943,8 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	clickLabel(t, tt, "保存")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		cur, _ := swSvc.LoadManagedSoftware()
-		if len(cur) == 1 && len(cur[0].LaunchPresets) == 3 {
-			a.managed = cur
+		tt.Frame()
+		if !a.homeLoading && len(a.managed) == 1 && len(a.managed[0].LaunchPresets) == 3 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1941,11 +1955,11 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	tt.Frame()
 
 	// 2. 单可执行文件下因存在预设，应展示「启动其他程序」按钮；点击应列出预设并触发带预设参数与目标程序的启动
-	launchOtherBtn, ok := tt.Access("启动其他程序")
+	launchOtherBtn, ok := tt.AccessNamed("启动其他程序")
 	if !ok {
 		t.Fatalf("expected Launch Other Program button when presets exist")
 	}
-	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: launchOtherBtn.Bounds.X + launchOtherBtn.Bounds.W/2, Y: launchOtherBtn.Bounds.Y + launchOtherBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("安全模式") || !tt.HasText("开发模式") || !tt.HasText("调试工具") || !tt.HasText("--port 8080 --dev") {
 		t.Fatalf("expected presets inside Launch Other Program menu, texts: %q", tt.Texts())
@@ -1961,7 +1975,7 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 	}
 
 	// 点击指定目标程序 alt.exe 的预设「调试工具」
-	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: launchOtherBtn.Bounds.X + launchOtherBtn.Bounds.W/2, Y: launchOtherBtn.Bounds.Y + launchOtherBtn.Bounds.H/2})
 	tt.Frame()
 	clickLabel(t, tt, "调试工具")
 	mu.Lock()
@@ -1973,12 +1987,13 @@ func TestLaunchPresetsInLaunchOtherMenu(t *testing.T) {
 
 	// 3. 同时存在备选可执行文件 alt.exe 时，菜单中应同时展示预设与备选程序，且点击 alt.exe 应自动附带已配置的 --alt-flag
 	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe, altExe}}
+	a.bumpMeta()
 	tt.Frame()
-	launchOtherBtn, ok = tt.Access("启动其他程序")
+	launchOtherBtn, ok = tt.AccessNamed("启动其他程序")
 	if !ok {
 		t.Fatalf("expected Launch Other Program button")
 	}
-	tt.ClickAt(launchOtherBtn.Bounds.X+launchOtherBtn.Bounds.W/2, launchOtherBtn.Bounds.Y+launchOtherBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: launchOtherBtn.Bounds.X + launchOtherBtn.Bounds.W/2, Y: launchOtherBtn.Bounds.Y + launchOtherBtn.Bounds.H/2})
 	tt.Frame()
 	if !tt.HasText("开发模式") || !tt.HasText("alt.exe") {
 		t.Fatalf("expected both preset and alt.exe in menu, texts: %q", tt.Texts())
@@ -2162,10 +2177,10 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	updSvc := updater.NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
 	a := New(setSvc, swSvc, updSvc, nil)
 	t.Cleanup(a.WaitBackground)
-	a.page = pageSettings
+	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	tt.Scroll(500, 300, 0, 2600)
+	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, "当前版本更新日志"); !ok {
@@ -2177,8 +2192,8 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 
 	// 1. 点击「当前版本更新日志」，验证内置当前版本 Markdown 渲染
 	clickLabel(t, tt, "当前版本更新日志")
-	if !a.changelogModalOpen || a.changelogMode != changelogModeCurrent {
-		t.Fatalf("expected changelog modal opened in current mode, open=%v mode=%v", a.changelogModalOpen, a.changelogMode)
+	if !a.changelogModalOpen.Peek() || a.changelogMode != changelogModeCurrent {
+		t.Fatalf("expected changelog modal opened in current mode, open=%v mode=%v", a.changelogModalOpen.Peek(), a.changelogMode)
 	}
 	if !tt.HasText("当前版本新增") || !tt.HasText("当前更新说明") || tt.HasText("### 当前版本新增") || tt.HasText("**当前更新说明**") {
 		t.Fatalf("expected rendered Markdown for current changelog without raw syntax, texts: %q", tt.Texts())
@@ -2188,6 +2203,7 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	clickLabel(t, tt, "最新版本")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		tt.Frame()
 		if !a.changelogLatestLoading && a.latestReleaseCache != nil {
 			break
 		}
@@ -2204,8 +2220,8 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 
 	// 3. 点击「立即更新」跳转到更新弹窗，同样以 Markdown 渲染更新日志
 	clickLabel(t, tt, "立即更新")
-	if a.changelogModalOpen || !a.updateModalOpen {
-		t.Fatalf("expected transition from changelog modal to update modal, cl=%v upd=%v", a.changelogModalOpen, a.updateModalOpen)
+	if a.changelogModalOpen.Peek() || !a.updateModalOpen.Peek() {
+		t.Fatalf("expected transition from changelog modal to update modal, cl=%v upd=%v", a.changelogModalOpen.Peek(), a.updateModalOpen.Peek())
 	}
 	if !tt.HasText("最新版特性") || !tt.HasText("Markdown 渲染") || tt.HasText("### 最新版特性") {
 		t.Fatalf("expected rendered Markdown in update modal, texts: %q", tt.Texts())
@@ -2279,22 +2295,23 @@ func TestExternalFolderShortcutsFilterDisplayAndModal(t *testing.T) {
 	if !tt.HasText("移除外部快捷方式 \"CPU-Z 自定义\"") || tt.HasText("同时删除软件安装目录") {
 		t.Fatalf("expected read-only remove dialog without delete dir checkbox, texts: %q", tt.Texts())
 	}
-	a.deleteModalOpen = false
+	a.deleteModalOpen.Set(false)
 	tt.Frame()
 
 	// 验证拖放文件夹触发外部文件夹扫描预览弹窗并导入到新建启动器分组
 	a.handleDroppedPaths([]string{extDir})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if a.extFolderModalOpen && !a.extFolderLoading && a.extFolderResult != nil {
+		tt.Frame()
+		if a.extFolderModalOpen.Peek() && !a.extFolderLoading && a.extFolderResult != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	tt.Frame()
-	if !a.extFolderModalOpen || a.extFolderResult == nil || len(a.extFolderResult.Candidates) != 1 {
+	if !a.extFolderModalOpen.Peek() || a.extFolderResult == nil || len(a.extFolderResult.Candidates) != 1 {
 		t.Fatalf("expected external folder modal with 1 candidate, open=%v res=%+v err=%q",
-			a.extFolderModalOpen, a.extFolderResult, a.extFolderError)
+			a.extFolderModalOpen.Peek(), a.extFolderResult, a.extFolderError)
 	}
 	if !tt.HasText("添加外部文件夹快捷方式") || !tt.HasText("CPUZ") || !tt.HasText("导入所选 (1)") {
 		t.Fatalf("expected external folder modal texts, got: %q", tt.Texts())
@@ -2303,7 +2320,8 @@ func TestExternalFolderShortcutsFilterDisplayAndModal(t *testing.T) {
 	clickLabel(t, tt, "导入所选 (1)")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !a.busyOpen && len(a.managed) == 1 && a.managed[0].Name == "CPUZ" {
+		tt.Frame()
+		if !a.busyOpen.Peek() && len(a.managed) == 1 && a.managed[0].Name == "CPUZ" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -2403,13 +2421,13 @@ func TestHomeFilterByExternalFolder(t *testing.T) {
 	}
 
 	// 3. 叠加搜索关键词过滤
-	a.searchQuery = "cpuz"
+	a.searchQuery.Set("cpuz")
 	tt.Frame()
 	managed, _ = a.visibleHomeItems()
 	if len(managed) != 1 || managed[0].ID != "e1" {
 		t.Fatalf("expected only e1 when combining folder filter and search, got %+v", managed)
 	}
-	a.searchQuery = ""
+	a.searchQuery.Set("")
 	tt.Frame()
 
 	// 4. 在下拉菜单切换回「全部外部文件夹 (4)」
@@ -2438,6 +2456,7 @@ func TestHomeFilterByExternalFolder(t *testing.T) {
 	a.homeFilter = homeFilterExternal
 	a.homeExternalRoot = normalizePathKey(`D:\DriveA\Tools`)
 	a.managed = a.managed[:3] // 移除 e3 和 e4
+	a.bumpHome()
 	tt.Frame()
 	if a.homeExternalRoot != "" {
 		t.Fatalf("expected stale homeExternalRoot cleared automatically, got %q", a.homeExternalRoot)
@@ -2534,7 +2553,7 @@ func TestHomeBatchManagementFlow(t *testing.T) {
 	if batchLauncherBtn == nil {
 		t.Fatalf("expected batch bar '启动器' button, texts=%q", tt.Texts())
 	}
-	tt.ClickAt(batchLauncherBtn.Bounds.X+batchLauncherBtn.Bounds.W/2, batchLauncherBtn.Bounds.Y+batchLauncherBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: batchLauncherBtn.Bounds.X + batchLauncherBtn.Bounds.W/2, Y: batchLauncherBtn.Bounds.Y + batchLauncherBtn.Bounds.H/2})
 	tt.Frame()
 	clickLabel(t, tt, "从启动器隐藏")
 	for _, sw := range a.managed {
@@ -2545,12 +2564,12 @@ func TestHomeBatchManagementFlow(t *testing.T) {
 
 	// 5. 打开批量删除弹窗，校验外部只读保护提示与普通软件勾选框，执行删除
 	clickLabel(t, tt, "删除 / 移除")
-	if !a.batchDeleteModalOpen || !tt.HasText("批量删除 / 移除 2 个项目") ||
+	if !a.batchDeleteModalOpen.Peek() || !tt.HasText("批量删除 / 移除 2 个项目") ||
 		!tt.HasText("其中 1 个外部快捷方式仅移除 CarryDock 记录，绝不删除磁盘原文件。") {
 		t.Fatalf("expected batch delete modal with external read-only note, open=%v texts=%q",
-			a.batchDeleteModalOpen, tt.Texts())
+			a.batchDeleteModalOpen.Peek(), tt.Texts())
 	}
-	a.batchDeleteInstallDir = true // 模拟勾选删除托管目录，验证外部文件夹绝不会被删
+	a.batchDeleteInstallDir.Set(true) // 模拟勾选删除托管目录，验证外部文件夹绝不会被删
 	tt.Frame()
 	var confirmBtn *ui.AccessInfo
 	for i := range tt.AccessAll() {
@@ -2563,12 +2582,12 @@ func TestHomeBatchManagementFlow(t *testing.T) {
 	if confirmBtn == nil {
 		t.Fatalf("expected confirm button '删除 / 移除' in batch delete modal")
 	}
-	tt.ClickAt(confirmBtn.Bounds.X+confirmBtn.Bounds.W/2, confirmBtn.Bounds.Y+confirmBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: confirmBtn.Bounds.X + confirmBtn.Bounds.W/2, Y: confirmBtn.Bounds.Y + confirmBtn.Bounds.H/2})
 	tt.Frame()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !a.busyOpen && !a.homeBatchMode && len(a.managed) == 0 {
+		if !a.busyOpen.Peek() && !a.homeBatchMode && len(a.managed) == 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

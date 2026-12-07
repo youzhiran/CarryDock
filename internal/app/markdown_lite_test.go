@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,9 +108,9 @@ func TestRenderMarkdownLiteWithUITester(t *testing.T) {
 		"| UI | 正常 |",
 	}, "\n")
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			a.renderChangelogBody(c, "test-cl", md)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			a.renderChangelogBody("test-cl", md)
 		})
 	}, 720, 560)
 

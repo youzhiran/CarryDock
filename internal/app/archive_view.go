@@ -13,12 +13,14 @@ import (
 	"carrydock/internal/model"
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *App) reloadArchives() {
 	a.archiveLoading = true
 	a.archiveNotConfigured = false
+	a.bumpArchive()
 
 	a.runAsync(func() {
 		items, err := a.softwareSvc.ListArchivesForManager(true)
@@ -30,6 +32,7 @@ func (a *App) reloadArchives() {
 				a.backups = nil
 				a.linkedPaths = make(map[string]bool)
 				a.linkedSoftware = make(map[string]model.Software)
+				a.bumpArchive()
 			})
 			return
 		}
@@ -37,6 +40,7 @@ func (a *App) reloadArchives() {
 			a.update(func() {
 				a.archiveLoading = false
 				a.logAndToastError(a.tr().Error, err)
+				a.bumpArchive()
 			})
 			return
 		}
@@ -80,6 +84,7 @@ func (a *App) reloadArchives() {
 			a.backups = backups
 			a.linkedPaths = linked
 			a.linkedSoftware = linkedSw
+			a.bumpArchive()
 		})
 	})
 }
@@ -230,24 +235,28 @@ func (a *App) countLinkedArchives(items []model.Software) (linked, unlinked int)
 	return linked, unlinked
 }
 
-func (a *App) archiveView(c *ui.Context) {
-	a.archiveCollectionView(c, false)
+func (a *App) archiveView() {
+	a.archiveCollectionView(false)
 }
 
-func (a *App) backupView(c *ui.Context) {
-	a.archiveCollectionView(c, true)
+func (a *App) backupView() {
+	a.archiveCollectionView(true)
 }
 
-func (a *App) archiveCollectionView(c *ui.Context, isBackup bool) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) archiveCollectionView(isBackup bool) {
+	p := palette()
 	tr := a.tr()
 
-	items := a.archives
-	search := &a.archiveSearch
+	getItems := func() []model.Software {
+		if isBackup {
+			return a.backups
+		}
+		return a.archives
+	}
+	searchSig := a.archiveSearch
 	filter := &a.archiveFilter
-	focusFind := &a.archiveFocusFind
-	scrollState := &a.archiveScrollState
+	focusSeq := a.archiveFocusFindSeq
+	scrollState := a.archiveScrollState
 	keyPrefix := "arch"
 	title := tr.ArchiveTitle
 	searchPlaceholder := tr.ArchiveSearchPlaceholder
@@ -255,11 +264,10 @@ func (a *App) archiveCollectionView(c *ui.Context, isBackup bool) {
 	emptyTitle := tr.ArchiveNoArchiveFiles
 	emptyHint := tr.ArchiveNoArchiveHint
 	if isBackup {
-		items = a.backups
-		search = &a.backupSearch
+		searchSig = a.backupSearch
 		filter = &a.backupFilter
-		focusFind = &a.backupFocusFind
-		scrollState = &a.backupScrollState
+		focusSeq = a.backupFocusFindSeq
+		scrollState = a.backupScrollState
 		keyPrefix = "bak"
 		title = tr.BackupTitle
 		searchPlaceholder = tr.BackupSearchPlaceholder
@@ -268,241 +276,279 @@ func (a *App) archiveCollectionView(c *ui.Context, isBackup bool) {
 		emptyHint = tr.BackupNoBackupHint
 	}
 
-	ui.Column(c).Fill().Padding(20, 24).Gap(14).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20, 24), s.Gap(14)).Children(func() {
 		// 顶部标题与操作栏
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(22).Bold().SingleLine()
-			if len(items) > 0 {
-				ui.Badge(c, fmt.Sprintf("%d", len(items))).Background(p.subtleBg).TextColor(t.Text)
-			}
-			ui.Spacer(c)
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(22), s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Show(func() bool {
+				_ = a.archiveRev.Get()
+				return len(getItems()) > 0
+			}, func() {
+				ui.Badge(func() string {
+					_ = a.archiveRev.Get()
+					return fmt.Sprintf("%d", len(getItems()))
+				}).Style(s.Background(p.subtleBg), s.TextColor(s.Palette.Text))
+			})
+			ui.Spacer()
 
-			if iconButton(c, keyPrefix+"-refresh", iconRefresh, tr.Refresh, false, false, nil).Clicked() {
+			iconButton(keyPrefix+"-refresh", iconRefresh, tr.Refresh, false, false, nil).OnClick(func() {
 				a.reloadArchives()
-			}
+			})
 			if !isBackup {
-				if ui.Button(c.Key("arch-open-dir"), tr.ArchiveOpenArchiveDir).Clicked() {
+				ui.Button(tr.ArchiveOpenArchiveDir).Key("arch-open-dir").OnClick(func() {
 					if root, err := a.softwareSvc.ResolveArchiveDirectoryPath(); err == nil {
 						a.openDirectoryAsync(root)
 					} else {
 						a.showInfo(tr.HomeInstallDirNotConfig, tr.HomeInstallDirNotConfigMsg)
 					}
-				}
+				})
 			} else {
-				if ui.Button(c.Key("bak-open-dir"), tr.ArchiveOpenBackupDir).Clicked() {
+				ui.Button(tr.ArchiveOpenBackupDir).Key("bak-open-dir").OnClick(func() {
 					if dir, err := a.softwareSvc.ResolveBackupDirectoryPath(); err == nil {
 						a.openDirectoryAsync(dir)
 					} else {
 						a.showInfo(tr.HomeInstallDirNotConfig, tr.HomeInstallDirNotConfigMsg)
 					}
-				}
-				if ui.PrimaryButton(c.Key("bak-create-backup"), "").Children(func() {
-					ui.Icon(c, iconPlus).FontSize(14)
-					ui.Text(c, tr.ArchiveCreateBackup).SingleLine()
-				}).Clicked() {
+				})
+				ui.PrimaryButton("").Key("bak-create-backup").Children(func() {
+					ui.Icon(iconPlus).Style(s.FontSize(14))
+					ui.Text(tr.ArchiveCreateBackup).Style(s.SingleLine(true))
+				}).OnClick(func() {
 					a.openCreateBackupModal()
-				}
+				})
 			}
 		})
 
-		if !a.archiveLoading && !a.archiveNotConfigured && len(items) > 0 {
-			if *filter == "" {
-				*filter = archiveFilterAll
-			}
-			linkedCount, unlinkedCount := a.countLinkedArchives(items)
-
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				sf := ui.SearchField(c.Key(keyPrefix+"-search"), search).
-					Placeholder(searchPlaceholder).Label(searchPlaceholder).Width(240)
-				if *focusFind {
-					*focusFind = false
-					sf.Focus()
-				}
-				ui.Spacer(c)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if filterChip(c, keyPrefix+"-filter-all", tr.FilterAll, len(items), *filter == archiveFilterAll).Clicked() {
-						*filter = archiveFilterAll
-					}
-					if filterChip(c, keyPrefix+"-filter-linked", tr.FilterLinked, linkedCount, *filter == archiveFilterLinked).Clicked() {
-						*filter = archiveFilterLinked
-					}
-					if filterChip(c, keyPrefix+"-filter-unlinked", tr.FilterUnlinked, unlinkedCount, *filter == archiveFilterUnlinked).Clicked() {
-						*filter = archiveFilterUnlinked
+		// 搜索与筛选栏（搜索框独立挂载，输入不失焦）
+		ui.Show(func() bool {
+			_ = a.archiveRev.Get()
+			return !a.archiveLoading && !a.archiveNotConfigured && len(getItems()) > 0
+		}, func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				var sfEl ui.Element
+				ui.SearchField(searchSig).
+					Placeholder(searchPlaceholder).Key(keyPrefix + "-search").
+					Label(searchPlaceholder).Style(s.Width(240)).Ref(&sfEl)
+				ui.Watch(focusSeq.Get, func(v, _ uint64) {
+					if v > 0 {
+						sfEl.Focus()
 					}
 				})
-			})
-		}
 
-		switch {
-		case a.archiveLoading:
-			ui.Column(c).Grow(1).Center().Gap(12).Children(func() {
-				ui.Spinner(c).Size(28, 28)
-				ui.Text(c, tr.Loading).FontSize(13).TextColor(t.TextMuted)
-			})
-
-		case a.archiveNotConfigured:
-			ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-				ui.Column(c).MaxWidth(440).Padding(32, 36).Gap(12).Radius(14).
-					Background(p.card).Border(1, p.cardBorder).Shadow(0, 2, 12, 0, p.shadow).
-					Center().Children(func() {
-					ui.Box(c).Size(60, 60).Radius(16).Background(p.accentTint).Center().Children(func() {
-						ui.Icon(c, emptyIcon).FontSize(28).TextColor(t.Accent)
+				ui.Spacer()
+				ui.Dynamic(func() {
+					_ = a.archiveRev.Get()
+					items := getItems()
+					curFilter := *filter
+					if curFilter == "" {
+						curFilter = archiveFilterAll
+					}
+					linkedCount, unlinkedCount := a.countLinkedArchives(items)
+					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+						filterChip(keyPrefix+"-filter-all", tr.FilterAll, len(items), curFilter == archiveFilterAll).OnClick(func() {
+							*filter = archiveFilterAll
+							a.bumpArchive()
+						})
+						filterChip(keyPrefix+"-filter-linked", tr.FilterLinked, linkedCount, curFilter == archiveFilterLinked).OnClick(func() {
+							*filter = archiveFilterLinked
+							a.bumpArchive()
+						})
+						filterChip(keyPrefix+"-filter-unlinked", tr.FilterUnlinked, unlinkedCount, curFilter == archiveFilterUnlinked).OnClick(func() {
+							*filter = archiveFilterUnlinked
+							a.bumpArchive()
+						})
 					})
-					ui.Text(c, tr.HomeConfigureInstallFirst).FontSize(17).Bold().TextAlign(ui.Center)
-					ui.Row(c).Padding(4, 0, 0, 0).Children(func() {
-						if ui.PrimaryButton(c, tr.HomeGoToSettings).Clicked() {
-							a.requestNavigate(pageSettings)
+				})
+			})
+		})
+
+		// 主内容区
+		ui.Dynamic(func() {
+			_ = a.archiveRev.Get()
+			q := searchSig.Get()
+			items := getItems()
+			curFilter := *filter
+			if curFilter == "" {
+				curFilter = archiveFilterAll
+			}
+
+			switch {
+			case a.archiveLoading:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+					ui.Spinner().Style(s.Width(28), s.Height(28))
+					ui.Text(tr.Loading).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				})
+
+			case a.archiveNotConfigured:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+					ui.Column().Style(
+						s.MaxWidth(440), s.Padding(32, 36), s.Gap(12), s.Radius(14),
+						s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.cardBorder),
+						s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 12, Spread: 0, Color: p.shadow}),
+						s.Align(s.Center), s.Justify(s.Center),
+					).Children(func() {
+						ui.Box().Style(s.Width(60), s.Height(60), s.Radius(16), s.Background(p.accentTint), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(emptyIcon).Style(s.FontSize(28), s.TextColor(s.Palette.Accent))
+						})
+						ui.Text(tr.HomeConfigureInstallFirst).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextAlign(s.Center))
+						ui.Row().Style(s.Padding(4, 0, 0, 0)).Children(func() {
+							ui.PrimaryButton(tr.HomeGoToSettings).OnClick(func() {
+								a.requestNavigate(pageSettings)
+							})
+						})
+					})
+				})
+
+			case len(items) == 0:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(24)).Children(func() {
+					ui.Column().Style(
+						s.MaxWidth(440), s.Padding(32, 36), s.Gap(12), s.Radius(14),
+						s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.cardBorder),
+						s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 12, Spread: 0, Color: p.shadow}),
+						s.Align(s.Center), s.Justify(s.Center),
+					).Children(func() {
+						ui.Box().Style(s.Width(60), s.Height(60), s.Radius(16), s.Background(p.subtleBg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(emptyIcon).Style(s.FontSize(28), s.TextColor(s.Palette.TextMuted))
+						})
+						ui.Text(emptyTitle).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextAlign(s.Center))
+						if emptyHint != "" {
+							ui.Text(emptyHint).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+						}
+						if isBackup {
+							ui.Row().Style(s.Padding(4, 0, 0, 0)).Children(func() {
+								ui.PrimaryButton(tr.ArchiveCreateBackup).Key("bak-empty-create").OnClick(func() {
+									a.openCreateBackupModal()
+								})
+							})
 						}
 					})
 				})
-			})
 
-		case len(items) == 0:
-			ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-				ui.Column(c).MaxWidth(440).Padding(32, 36).Gap(12).Radius(14).
-					Background(p.card).Border(1, p.cardBorder).Shadow(0, 2, 12, 0, p.shadow).
-					Center().Children(func() {
-					ui.Box(c).Size(60, 60).Radius(16).Background(p.subtleBg).Center().Children(func() {
-						ui.Icon(c, emptyIcon).FontSize(28).TextColor(t.TextMuted)
+			default:
+				filtered := a.filteredArchives(items, q, curFilter)
+				hasFilter := strings.TrimSpace(q) != "" || curFilter != archiveFilterAll
+
+				if hasFilter && len(filtered) == 0 {
+					emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
+						searchSig.Set("")
+						*filter = archiveFilterAll
+						a.bumpArchive()
 					})
-					ui.Text(c, emptyTitle).FontSize(17).Bold().TextAlign(ui.Center)
-					if emptyHint != "" {
-						ui.Text(c, emptyHint).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-					}
-					if isBackup {
-						ui.Row(c).Padding(4, 0, 0, 0).Children(func() {
-							if ui.PrimaryButton(c.Key("bak-empty-create"), tr.ArchiveCreateBackup).Clicked() {
-								a.openCreateBackupModal()
-							}
-						})
-					}
-				})
-			})
-
-		default:
-			filtered := a.filteredArchives(items, *search, *filter)
-			hasFilter := strings.TrimSpace(*search) != "" ||
-				(*filter != "" && *filter != archiveFilterAll)
-
-			if hasFilter && len(filtered) == 0 {
-				if emptySearchView(c, tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter) {
-					*search = ""
-					*filter = archiveFilterAll
+					return
 				}
-				return
-			}
 
-			ui.Scroll(c.Key(keyPrefix + "-scroll")).TrackScroll(scrollState).Grow(1).Children(func() {
-				ui.Column(c).Gap(8).Padding(2, 4, 16, 0).Children(func() {
-					for i := range filtered {
-						a.archiveFileRow(c, filtered[i], isBackup)
-					}
+				ui.ScrollView().Key(keyPrefix + "-scroll").TrackScroll(scrollState).Style(s.Grow(1)).Children(func() {
+					ui.Column().Style(s.Gap(8), s.Padding(2, 4, 16, 0)).Children(func() {
+						for i := range filtered {
+							a.archiveFileRow(filtered[i], isBackup)
+						}
+					})
 				})
-			})
-		}
+			}
+		})
 	})
 }
 
-func (a *App) archiveFileRow(c *ui.Context, item model.Software, isBackup bool) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) archiveFileRow(item model.Software, isBackup bool) {
+	p := palette()
 	tr := a.tr()
 	isLinked := a.isArchiveLinked(item.ArchivePath)
 
-	row := ui.Row(c.Key("arch-row-"+item.ArchivePath)).Padding(12, 16).Radius(11).
-		Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 4, 0, p.shadow).
-		Gap(14).AlignItems(ui.Center)
-	rowHovered := row.Hovered()
-	if rowHovered {
-		row.Background(p.cardHover).Border(1, p.borderStrong)
-	}
+	row := ui.Row().Key("arch-row-"+item.ArchivePath).Group().Style(
+		s.Padding(12, 16), s.Radius(11),
+		s.Background(p.card), s.BorderWidth(1), s.BorderColor(p.cardBorder),
+		s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: p.shadow}),
+		s.Gap(14), s.Align(s.Center),
+		s.Hover(s.Background(p.cardHover), s.BorderColor(p.borderStrong)),
+	)
 	row.Children(func() {
-		left := ui.Row(c.Key("arch-reveal-" + item.ArchivePath)).Grow(1).MinWidth(0).Gap(12).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tr.ArchiveRevealInExplorer)
+		left := ui.Row().Key("arch-reveal-"+item.ArchivePath).
+			Style(s.Grow(1), s.MinWidth(0), s.Gap(12), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+			Tooltip(tr.ArchiveRevealInExplorer).
+			OnClick(func() {
+				a.revealInExplorerAsync(item.ArchivePath, false)
+			})
 		left.Children(func() {
-			a.renderArchiveItemIcon(c, item, isBackup, rowHovered)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(8).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, item.Name).FontSize(14).Bold().SingleLine().MinWidth(0)
+			a.renderArchiveItemIcon(item, isBackup)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+					ui.Text(item.Name).Style(s.FontSize(14), s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
 					if isLinked {
-						pillBadge(c, tr.ArchiveLinked, p.successTint, t.Success)
+						pillBadge(tr.ArchiveLinked, p.successTint, s.Palette.Success)
 					} else {
-						pillBadge(c, tr.FilterUnlinked, p.subtleBg, t.TextMuted)
+						pillBadge(tr.FilterUnlinked, p.subtleBg, s.Palette.TextMuted)
 					}
 				})
-				ui.Text(c, item.ArchivePath).FontSize(11).TextColor(t.TextMuted).TruncateMiddle().SingleLine().MinWidth(0)
+				ui.Text(item.ArchivePath).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0)).TruncateMiddle()
 			})
 		})
-		if left.Clicked() {
-			a.revealInExplorerAsync(item.ArchivePath, false)
-		}
 
 		// 右侧操作：还原 / 手动关联 / 删除
-		ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
-			if iconButton(c, "arch-restore-"+item.ArchivePath, iconRefresh, tr.ArchiveRestore, false, false, nil).Clicked() {
+		ui.Row().Style(s.Gap(6), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			iconButton("arch-restore-"+item.ArchivePath, iconRefresh, tr.ArchiveRestore, false, false, nil).OnClick(func() {
 				a.runAddFile(item.ArchivePath, true)
-			}
-			var linkColor *ui.Color
+			})
+			var linkColor *s.Color
 			if isLinked {
-				green := t.Success
+				green := s.Palette.Success
 				linkColor = &green
 			}
-			if iconButton(c, "arch-link-"+item.ArchivePath, iconLink, tr.ArchiveManualLink, false, false, linkColor).Clicked() {
+			iconButton("arch-link-"+item.ArchivePath, iconLink, tr.ArchiveManualLink, false, false, linkColor).OnClick(func() {
 				a.openManualLinkModal(item, isBackup)
-			}
-			if iconButton(c, "arch-del-"+item.ArchivePath, iconTrash, tr.Delete, false, true, nil).Clicked() {
+			})
+			iconButton("arch-del-"+item.ArchivePath, iconTrash, tr.Delete, false, true, nil).OnClick(func() {
 				a.deleteTarget = item
 				a.deleteIsArchiveMgr = true
 				a.deleteIsBackup = isBackup
-				a.deleteModalOpen = true
-			}
+				a.deleteModalOpen.Set(true)
+				a.bumpModal()
+			})
 		})
 	})
 }
 
 // renderArchiveItemIcon 渲染归档/备份条目图标，并在右下角叠加归档或备份小角标。
-func (a *App) renderArchiveItemIcon(c *ui.Context, item model.Software, isBackup bool, rowHovered bool) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) renderArchiveItemIcon(item model.Software, isBackup bool) {
+	p := palette()
 
-	ui.Box(c).Size(44, 44).Shrink(0).Children(func() {
-		ui.Box(c).Size(40, 40).Radius(10).Background(p.subtleBg).Center().Children(func() {
+	ui.Box().Style(s.Width(44), s.Height(44), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Width(40), s.Height(40), s.Radius(10), s.Background(p.subtleBg), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			exePath := a.archiveIconExePath(item, isBackup)
 			if exePath != "" {
-				meta := a.ensureExeMeta(exePath)
-				switch {
-				case meta != nil && meta.loading:
-					ui.Spinner(c).Size(16, 16)
-				case meta != nil && meta.icon != nil:
-					ui.Image(c, meta.icon).Size(28, 28).Shrink(0).Fit(ui.Contain)
-				default:
-					ui.Icon(c, iconAppDefault).FontSize(22).TextColor(t.TextMuted)
-				}
+				ui.Dynamic(func() {
+					_ = a.metaRev.Get()
+					meta := a.ensureExeMeta(exePath)
+					switch {
+					case meta != nil && meta.loading:
+						ui.Spinner().Style(s.Width(16), s.Height(16))
+					case meta != nil && meta.icon != nil:
+						ui.Image(meta.icon).Fit(ui.Contain).Style(s.Width(28), s.Height(28), s.NoShrink(true))
+					default:
+						ui.Icon(iconAppDefault).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
+					}
+				})
 			} else {
-				ui.Icon(c, iconAppDefault).FontSize(22).TextColor(t.TextMuted)
+				ui.Icon(iconAppDefault).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 
 		// 右下角不透明小角标 + 卡片底色描边隔离，避免下方软件图标透色
-		ringColor := p.card
-		if rowHovered {
-			ringColor = p.cardHover
-		}
 		badgeIcon := iconArchive
-		badgeBg := ui.Hex("#64748b")
-		if t.Dark {
-			badgeBg = ui.Hex("#4b5563")
-		}
+		badgeBg := s.LightDark(s.Hex("#64748b"), s.Hex("#4b5563"))
 		if isBackup {
 			badgeIcon = iconRestore
-			badgeBg = t.Accent
+			badgeBg = s.Palette.Accent
 		}
-		badgeFg := ui.Hex("#ffffff")
+		badgeFg := s.Hex("#ffffff")
 
-		ui.Box(c).Size(18, 18).Radius(99).Absolute().Bottom(0).Right(0).
-			Background(badgeBg).Border(1.5, ringColor).Shadow(0, 1, 2, 0, p.shadow).
-			Center().PassThrough().Children(func() {
-			ui.Icon(c, badgeIcon).FontSize(10).TextColor(badgeFg)
+		ui.Box().Style(
+			s.Width(18), s.Height(18), s.Radius(99), s.Position(s.Absolute), s.Bottom(0), s.Right(0),
+			s.Background(badgeBg), s.BorderWidth(1.5), s.BorderColor(p.card),
+			s.GroupHover(s.BorderColor(p.cardHover)),
+			s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: p.shadow}),
+			s.Align(s.Center), s.Justify(s.Center),
+		).PassThrough(true).Children(func() {
+			ui.Icon(badgeIcon).Style(s.FontSize(10), s.TextColor(badgeFg))
 		})
 	})
 }
@@ -529,7 +575,7 @@ func (a *App) openManualLinkModal(item model.Software, isBackup bool) {
 	a.linkCurrentlyLinked = false
 	a.linkManaged = managed
 	a.linkNameToID = make(map[string]string, len(managed))
-	a.linkSelectedName = ""
+	selected := ""
 
 	for i, m := range managed {
 		label := fmt.Sprintf("%s (%s)", m.Name, filepath.Base(m.InstallPath))
@@ -538,14 +584,16 @@ func (a *App) openManualLinkModal(item model.Software, isBackup bool) {
 		}
 		a.linkNameToID[label] = m.ID
 		if winutil.SamePath(m.ArchivePath, item.ArchivePath) || winutil.SamePath(m.BackupPath, item.ArchivePath) {
-			a.linkSelectedName = label
+			selected = label
 			a.linkCurrentlyLinked = true
 		}
-		if a.linkSelectedName == "" && i == 0 {
-			a.linkSelectedName = label
+		if selected == "" && i == 0 {
+			selected = label
 		}
 	}
-	a.linkModalOpen = true
+	a.linkSelectedName.Set(selected)
+	a.linkModalOpen.Set(true)
+	a.bumpModal()
 }
 
 func (a *App) openCreateBackupModal() {
@@ -567,7 +615,7 @@ func (a *App) openCreateBackupModal() {
 	}
 	a.backupManaged = managed
 	a.backupNameToID = make(map[string]string, len(managed))
-	a.backupSelectedName = ""
+	selected := ""
 	for i, m := range managed {
 		label := fmt.Sprintf("%s (%s)", m.Name, filepath.Base(m.InstallPath))
 		if _, dup := a.backupNameToID[label]; dup {
@@ -575,8 +623,10 @@ func (a *App) openCreateBackupModal() {
 		}
 		a.backupNameToID[label] = m.ID
 		if i == 0 {
-			a.backupSelectedName = label
+			selected = label
 		}
 	}
-	a.backupModalOpen = true
+	a.backupSelectedName.Set(selected)
+	a.backupModalOpen.Set(true)
+	a.bumpModal()
 }

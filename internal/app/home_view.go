@@ -18,6 +18,7 @@ import (
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,10 +26,12 @@ func (a *App) reloadHome() {
 	a.homeLoading = true
 	a.homeNotConfigured = false
 	a.clearSoftwareCaches()
+	a.bumpHome()
 
 	a.runAsync(func() {
 		list, err := a.softwareSvc.GetSoftwareList()
 		a.update(func() {
+			defer a.bumpHome()
 			a.homeLoading = false
 			if errors.Is(err, software.ErrInstallPathNotConfigured) {
 				a.homeNotConfigured = true
@@ -41,12 +44,12 @@ func (a *App) reloadHome() {
 				return
 			}
 			var managed, unmanaged []model.Software
-			for _, s := range list {
-				switch s.Status {
+			for _, sw := range list {
+				switch sw.Status {
 				case model.StatusManaged:
-					managed = append(managed, s)
+					managed = append(managed, sw)
 				case model.StatusUnknownInstall:
-					unmanaged = append(unmanaged, s)
+					unmanaged = append(unmanaged, sw)
 				}
 			}
 			a.managed = managed
@@ -56,434 +59,449 @@ func (a *App) reloadHome() {
 }
 
 func (a *App) filteredSoftware(items []model.Software) []model.Software {
-	q := strings.ToLower(strings.TrimSpace(a.searchQuery))
+	q := strings.ToLower(strings.TrimSpace(a.searchQuery.Peek()))
 	if q == "" {
 		return items
 	}
 	out := make([]model.Software, 0, len(items))
-	for _, s := range items {
-		name := strings.ToLower(a.displayNameFor(s))
-		ver := strings.ToLower(a.versionFor(s))
+	for _, sw := range items {
+		name := strings.ToLower(a.displayNameFor(sw))
+		ver := strings.ToLower(a.versionFor(sw))
 		verBadge := strings.ToLower(formatVersionBadge(ver))
 		if strings.Contains(name, q) ||
-			strings.Contains(strings.ToLower(s.Name), q) ||
-			strings.Contains(strings.ToLower(s.InstallPath), q) ||
-			strings.Contains(strings.ToLower(s.ExternalRoot), q) ||
-			strings.Contains(strings.ToLower(filepath.Base(s.ExecutablePath)), q) ||
+			strings.Contains(strings.ToLower(sw.Name), q) ||
+			strings.Contains(strings.ToLower(sw.InstallPath), q) ||
+			strings.Contains(strings.ToLower(sw.ExternalRoot), q) ||
+			strings.Contains(strings.ToLower(filepath.Base(sw.ExecutablePath)), q) ||
 			(ver != "" && (strings.Contains(ver, q) || strings.Contains(verBadge, q))) {
-			out = append(out, s)
+			out = append(out, sw)
 		}
 	}
 	return out
 }
 
-func (a *App) homeView(c *ui.Context) {
+func (a *App) homeView() {
 	tr := a.tr()
+	p := palette()
+	isDragOver := ui.NewSignal(false)
 
 	// 整个主页作为外部文件拖放接收区域
-	root := ui.Box(c).Fill()
-	if dropped := root.DroppedFiles(); len(dropped) > 0 {
-		a.handleDroppedPaths(dropped)
-	}
-	isDragOver := root.FileDragOver()
+	root := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).
+		OnFileDrop(func(files []string) {
+			if len(files) > 0 {
+				a.handleDroppedPaths(files)
+			}
+		}).
+		OnFileDragOver(func(over bool) {
+			isDragOver.Set(over)
+		})
 
 	root.Children(func() {
-		t := c.Theme()
-		p := paletteOf(t)
-
-		ui.Column(c).Fill().Padding(20, 24).Gap(14).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24), style.Gap(14)).Children(func() {
 			// 顶部标题栏 + 主工具条
-			a.homeHeaderBar(c)
+			a.homeHeaderBar()
 
-			// 搜索与筛选子栏（非排序、有数据时展示）
-			if !a.reorderMode && !a.homeLoading && !a.homeNotConfigured && (len(a.managed) > 0 || len(a.unmanaged) > 0) {
-				a.homeFilterBar(c)
-			}
+			// 搜索与筛选子栏（搜索框独立挂载不失焦）
+			ui.Show(func() bool {
+				_ = a.homeRev.Get()
+				return !a.reorderMode && !a.homeLoading && !a.homeNotConfigured && (len(a.managed) > 0 || len(a.unmanaged) > 0)
+			}, func() {
+				a.homeFilterBar()
+			})
 
 			// 批量管理操作栏
-			if a.homeBatchMode && !a.reorderMode && !a.homeLoading && !a.homeNotConfigured {
-				a.homeBatchBar(c)
-			}
+			ui.Show(func() bool {
+				_ = a.homeRev.Get()
+				return a.homeBatchMode && !a.reorderMode && !a.homeLoading && !a.homeNotConfigured
+			}, func() {
+				a.homeBatchBar()
+			})
 
 			// 排序模式提示条
-			if a.reorderMode {
-				ui.Row(c).Padding(10, 14).Radius(10).Background(p.accentTint).
-					Border(1, t.Accent.Alpha(0.35)).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconSort).FontSize(15).TextColor(t.Accent)
-					ui.Text(c, tr.HomeReorderHint).FontSize(13).TextColor(t.Text).Grow(1).MinWidth(0)
+			ui.Show(func() bool {
+				_ = a.homeRev.Get()
+				return a.reorderMode
+			}, func() {
+				ui.Row().Style(
+					style.Padding(10, 14), style.Radius(10), style.Background(p.accentTint),
+					style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.35)),
+					style.Gap(10), style.Align(style.Center),
+				).Children(func() {
+					ui.Icon(iconSort).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
+					ui.Text(tr.HomeReorderHint).Style(style.FontSize(13), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 				})
-			}
+			})
 
 			// 主体内容
-			switch {
-			case a.homeLoading:
-				ui.Column(c).Grow(1).Center().Gap(12).Children(func() {
-					ui.Spinner(c).Size(28, 28)
-					ui.Text(c, tr.Loading).FontSize(13).TextColor(t.TextMuted)
-				})
+			ui.Dynamic(func() {
+				_ = a.homeRev.Get()
+				_ = a.searchQuery.Get()
 
-			case a.homeNotConfigured:
-				ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-					ui.Column(c).MaxWidth(440).Padding(32, 36).Gap(12).Radius(14).
-						Background(p.card).Border(1, p.cardBorder).Shadow(0, 2, 12, 0, p.shadow).
-						Center().Children(func() {
-						ui.Box(c).Size(60, 60).Radius(16).Background(p.accentTint).Center().Children(func() {
-							ui.Icon(c, iconFolder).FontSize(28).TextColor(t.Accent)
-						})
-						ui.Text(c, tr.HomeConfigureInstallFirst).FontSize(17).Bold().TextAlign(ui.Center)
-						ui.Text(c, tr.HomeInstallDirNotConfigMsg).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-						ui.Row(c).Padding(4, 0, 0, 0).Children(func() {
-							if ui.PrimaryButton(c, tr.HomeGoToSettings).Clicked() {
-								a.requestNavigate(pageSettings)
-							}
+				switch {
+				case a.homeLoading:
+					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(12)).Children(func() {
+						ui.Spinner().Style(style.Width(28), style.Height(28))
+						ui.Text(tr.Loading).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+					})
+
+				case a.homeNotConfigured:
+					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
+						ui.Column().Style(
+							style.MaxWidth(440), style.Padding(32, 36), style.Gap(12), style.Radius(14),
+							style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+							style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 12, Spread: 0, Color: p.shadow}),
+							style.Align(style.Center), style.Justify(style.Center),
+						).Children(func() {
+							ui.Box().Style(style.Width(60), style.Height(60), style.Radius(16), style.Background(p.accentTint), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+								ui.Icon(iconFolder).Style(style.FontSize(28), style.TextColor(style.Palette.Accent))
+							})
+							ui.Text(tr.HomeConfigureInstallFirst).Style(style.FontSize(17), style.FontWeight(style.Bold), style.TextAlign(style.Center))
+							ui.Text(tr.HomeInstallDirNotConfigMsg).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+							ui.Row().Style(style.Padding(4, 0, 0, 0)).Children(func() {
+								ui.PrimaryButton(tr.HomeGoToSettings).OnClick(func() {
+									a.requestNavigate(pageSettings)
+								})
+							})
 						})
 					})
-				})
 
-			case len(a.managed) == 0 && len(a.unmanaged) == 0:
-				ui.Column(c).Grow(1).Center().Padding(24).Children(func() {
-					ui.Column(c).MaxWidth(460).Padding(32, 36).Gap(12).Radius(14).
-						Background(p.card).Border(1, p.borderStrong).BorderStyle(ui.BorderDashed).
-						Shadow(0, 2, 12, 0, p.shadow).Center().Children(func() {
-						ui.Box(c).Size(60, 60).Radius(16).Background(p.subtleBg).Center().Children(func() {
-							ui.Icon(c, iconUpload).FontSize(28).TextColor(t.Accent)
-						})
-						ui.Text(c, tr.HomeNoSoftware).FontSize(17).Bold().TextAlign(ui.Center)
-						ui.Text(c, tr.HomeNoSoftwareHint).FontSize(13).TextColor(t.TextMuted).TextAlign(ui.Center)
-						ui.Row(c).Gap(8).Padding(6, 0, 0, 0).Children(func() {
-							if ui.PrimaryButton(c, tr.Add).Clicked() {
-								a.startAddSoftwarePicker()
-							}
-							if ui.Button(c, tr.HomeAddExternalFolderBtn).Clicked() {
-								a.startAddExternalFolderPicker()
-							}
-							if ui.Button(c, tr.HomeScanCurrentDir).Clicked() {
-								a.openScanConfirmModal()
-							}
+				case len(a.managed) == 0 && len(a.unmanaged) == 0:
+					ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
+						ui.Column().Style(
+							style.MaxWidth(460), style.Padding(32, 36), style.Gap(12), style.Radius(14),
+							style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.borderStrong), style.BorderStyle(style.Dashed),
+							style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 12, Spread: 0, Color: p.shadow}),
+							style.Align(style.Center), style.Justify(style.Center),
+						).Children(func() {
+							ui.Box().Style(style.Width(60), style.Height(60), style.Radius(16), style.Background(p.subtleBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+								ui.Icon(iconUpload).Style(style.FontSize(28), style.TextColor(style.Palette.Accent))
+							})
+							ui.Text(tr.HomeNoSoftware).Style(style.FontSize(17), style.FontWeight(style.Bold), style.TextAlign(style.Center))
+							ui.Text(tr.HomeNoSoftwareHint).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+							ui.Row().Style(style.Gap(8), style.Padding(6, 0, 0, 0)).Children(func() {
+								ui.PrimaryButton(tr.Add).OnClick(func() {
+									a.startAddSoftwarePicker()
+								})
+								ui.Button(tr.HomeAddExternalFolderBtn).OnClick(func() {
+									a.startAddExternalFolderPicker()
+								})
+								ui.Button(tr.HomeScanCurrentDir).OnClick(func() {
+									a.openScanConfirmModal()
+								})
+							})
 						})
 					})
-				})
 
-			case a.reorderMode:
-				a.homeReorderListView(c)
+				case a.reorderMode:
+					a.homeReorderListView()
 
-			case a.useGrid:
-				a.homeGridContentView(c)
+				case a.useGrid:
+					a.homeGridContentView()
 
-			default:
-				a.homeListContentView(c)
-			}
+				default:
+					a.homeListContentView()
+				}
+			})
 		})
 
 		// 拖放文件悬浮提示遮罩
-		if isDragOver {
-			ui.Column(c).Absolute().Top(12).Right(12).Bottom(12).Left(12).
-				Radius(14).Background(p.card.Alpha(0.95)).Border(2, t.Accent).BorderStyle(ui.BorderDashed).
-				Center().Gap(12).PassThrough().Children(func() {
-				ui.Box(c).Size(64, 64).Radius(18).Background(p.accentTint).Center().Children(func() {
-					ui.Icon(c, iconUpload).FontSize(32).TextColor(t.Accent)
+		ui.Show(isDragOver, func() {
+			ui.Column().Style(
+				style.Position(style.Absolute), style.Top(12), style.Right(12), style.Bottom(12), style.Left(12),
+				style.Radius(14), style.Background(p.card.Alpha(0.95)),
+				style.BorderWidth(2), style.BorderColor(style.Palette.Accent), style.BorderStyle(style.Dashed),
+				style.Align(style.Center), style.Justify(style.Center), style.Gap(12),
+			).PassThrough(true).Children(func() {
+				ui.Box().Style(style.Width(64), style.Height(64), style.Radius(18), style.Background(p.accentTint), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(iconUpload).Style(style.FontSize(32), style.TextColor(style.Palette.Accent))
 				})
-				ui.Text(c, tr.HomeDropToAdd).FontSize(18).Bold()
-				ui.Text(c, tr.HomeDropHint).FontSize(13).TextColor(t.TextMuted)
+				ui.Text(tr.HomeDropToAdd).Style(style.FontSize(18), style.FontWeight(style.Bold))
+				ui.Text(tr.HomeDropHint).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
 			})
-		}
+		})
 	})
 }
 
-func (a *App) homeHeaderBar(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) homeHeaderBar() {
+	c := ui.Current()
+	sizeR := c.Size()
+	p := palette()
 	tr := a.tr()
 
-	row := ui.Row(c.Key("home-header-bar")).Gap(10).AlignItems(ui.Center)
+	ui.Dynamic(func() {
+		_ = a.homeRev.Get()
+		sidebarOpen := a.sidebarOpen.Get()
+		winW := sizeR.Get().Width
 
-	// 计算工具栏当前可用总宽度（优先取窗口实时尺寸减去侧边栏与内边距，确保首帧与缩放即时响应）
-	winW, _ := c.Size()
-	sideW := float32(204)
-	if !a.sidebarOpen {
-		sideW = 56
-	}
-	availW := winW - sideW - 49
-	if availW <= 0 {
-		availW = row.Bounds().W
-	}
-	if availW <= 0 {
-		availW = 760
-	}
-
-	row.Children(func() {
-		ui.Text(c, tr.HomeManagedSoftware).FontSize(22).Bold().SingleLine()
-		if len(a.managed) > 0 {
-			ui.Badge(c, fmt.Sprintf("%d", len(a.managed))).Background(p.subtleBg).TextColor(t.Text)
+		sideW := float32(204)
+		if !sidebarOpen {
+			sideW = 56
 		}
-		if len(a.unmanaged) > 0 {
-			pillBadge(c, i18n.Fmt(tr.HomeCountUnmanagedFmt, len(a.unmanaged)), p.warningTint, t.Warning)
+		availW := winW - sideW - 49
+		if availW <= 0 {
+			availW = 760
 		}
-		ui.Spacer(c)
 
-		if a.reorderMode {
-			if ui.Button(c.Key("reorder-cancel"), tr.Cancel).Clicked() {
-				a.reorderMode = false
-				a.reloadHome()
+		row := ui.Row().Key("home-header-bar").Style(style.Gap(10), style.Align(style.Center))
+		row.Children(func() {
+			ui.Text(tr.HomeManagedSoftware).Style(style.FontSize(22), style.FontWeight(style.Bold), style.SingleLine(true))
+			if len(a.managed) > 0 {
+				ui.Badge(fmt.Sprintf("%d", len(a.managed))).Style(style.Background(p.subtleBg), style.TextColor(style.Palette.Text))
 			}
-			if ui.PrimaryButton(c.Key("reorder-finish"), "").Children(func() {
-				ui.Icon(c, iconCheck).FontSize(14)
-				ui.Text(c, tr.Finish).SingleLine()
-			}).Clicked() {
-				a.saveCurrentOrder()
+			if len(a.unmanaged) > 0 {
+				pillBadge(i18n.Fmt(tr.HomeCountUnmanagedFmt, len(a.unmanaged)), p.warningTint, style.Palette.Warning)
 			}
-			return
-		}
+			ui.Spacer()
 
-		if a.homeBatchMode {
-			if ui.PrimaryButton(c.Key("btn-home-batch-finish"), "").Children(func() {
-				ui.Icon(c, iconCheck).FontSize(14)
-				ui.Text(c, tr.Finish).SingleLine()
-			}).Clicked() {
-				a.exitHomeBatchMode()
-			}
-			return
-		}
-
-		setGrid := func(grid bool) {
-			if a.useGrid == grid {
+			if a.reorderMode {
+				ui.Button(tr.Cancel).Key("reorder-cancel").OnClick(func() {
+					a.reorderMode = false
+					a.reloadHome()
+				})
+				ui.PrimaryButton("").Key("reorder-finish").Children(func() {
+					ui.Icon(iconCheck).Style(style.FontSize(14))
+					ui.Text(tr.Finish).Style(style.SingleLine(true))
+				}).OnClick(func() {
+					a.saveCurrentOrder()
+				})
 				return
 			}
-			a.useGrid = grid
-			v := grid
-			a.runAsync(func() {
-				if err := a.settingsSvc.SaveUseGridLayout(v); err != nil {
-					logger.Warn("保存布局偏好失败: %v", err)
-				}
-			})
-		}
 
-		// 估算左侧标题区与右侧主按钮「添加」所占宽度，动态计算可展开的工具栏按钮预算
-		titleW, _ := c.MeasureText(0, ui.Span{Text: tr.HomeManagedSoftware, Size: 22, Weight: 700})
-		if titleW <= 0 {
-			titleW = float32(len([]rune(tr.HomeManagedSoftware))) * 22
-		}
-		leftW := titleW
-		if len(a.managed) > 0 {
-			leftW += 10 + 32
-		}
-		if len(a.unmanaged) > 0 {
-			unmanagedText := i18n.Fmt(tr.HomeCountUnmanagedFmt, len(a.unmanaged))
-			uw, _ := c.MeasureText(0, ui.Span{Text: unmanagedText, Size: 11, Weight: 700})
-			if uw <= 0 {
-				uw = float32(len([]rune(unmanagedText))) * 11
+			if a.homeBatchMode {
+				ui.PrimaryButton("").Key("btn-home-batch-finish").Children(func() {
+					ui.Icon(iconCheck).Style(style.FontSize(14))
+					ui.Text(tr.Finish).Style(style.SingleLine(true))
+				}).OnClick(func() {
+					a.exitHomeBatchMode()
+				})
+				return
 			}
-			leftW += 10 + uw + 18
-		}
-		addTextW, _ := c.MeasureText(0, ui.Span{Text: tr.Add, Size: 13})
-		if addTextW <= 0 {
-			addTextW = float32(len([]rune(tr.Add))) * 13
-		}
-		addBtnW := 10 + 14 + 6 + addTextW + 28
-		minSpacerW := float32(20)
-		toolbarBudget := availW - leftW - minSpacerW - addBtnW
 
-		type toolbarItem struct {
-			width      float32
-			render     func(hasNextInline bool)
-			renderMenu func(m *ui.Menu)
-		}
-
-		var items []toolbarItem
-
-		// 1. 列表 / 网格 视图切换器
-		items = append(items, toolbarItem{
-			width: 87, // 66px 分段控件 + 10px 间距 + 1px 分隔线 + 10px 间距
-			render: func(hasNextInline bool) {
-				ui.Row(c.Key("view-mode-seg")).Padding(3).Radius(8).
-					Background(p.subtleBg).Border(1, p.cardBorder).Gap(2).AlignItems(ui.Center).Children(func() {
-					segBtn := func(key string, ico *ui.SVG, tip string, active bool) bool {
-						b := ui.ButtonBase(c.Key(key)).Size(28, 24).Radius(6).Center().
-							Cursor(ui.CursorPointer).Label(tip).Tooltip(tip)
-						fg := t.TextMuted
-						switch {
-						case active:
-							b.Background(p.card).Shadow(0, 1, 2, 0, p.shadow)
-							fg = t.Accent
-						case b.Hovered():
-							b.Background(t.Text.Alpha(0.06))
-							fg = t.Text
-						}
-						b.Children(func() {
-							ui.Icon(c, ico).FontSize(14).TextColor(fg)
-						})
-						return b.Clicked()
-					}
-					if segBtn("btn-view-list", iconList, tr.HomeListView, !a.useGrid) {
-						setGrid(false)
-					}
-					if segBtn("btn-view-grid", iconGrid, tr.HomeGridView, a.useGrid) {
-						setGrid(true)
+			setGrid := func(grid bool) {
+				if a.useGrid == grid {
+					return
+				}
+				a.useGrid = grid
+				a.bumpHome()
+				v := grid
+				a.runAsync(func() {
+					if err := a.settingsSvc.SaveUseGridLayout(v); err != nil {
+						logger.Warn("保存布局偏好失败: %v", err)
 					}
 				})
-				if hasNextInline {
-					verticalSep(c)
-				}
-			},
-			renderMenu: func(m *ui.Menu) {
-				if a.useGrid {
-					if m.Item(tr.HomeListView).Icon(menuIconList).Chosen() {
-						setGrid(false)
-					}
-				} else {
-					if m.Item(tr.HomeGridView).Icon(menuIconGrid).Chosen() {
-						setGrid(true)
-					}
-				}
-			},
-		})
+			}
 
-		// 2. 自定义排序（仅列表模式且有 >=2 项时可用）
-		if !a.useGrid && len(a.managed) > 1 {
+			// 估算左侧标题区与右侧主按钮「添加」所占宽度，动态计算可展开的工具栏按钮预算
+			titleW := ui.ShapeText(tr.HomeManagedSoftware, style.Of(style.FontSize(22), style.FontWeight(700)), 0).Width
+			if titleW <= 0 {
+				titleW = float32(len([]rune(tr.HomeManagedSoftware))) * 22
+			}
+			leftW := titleW
+			if len(a.managed) > 0 {
+				leftW += 10 + 32
+			}
+			if len(a.unmanaged) > 0 {
+				unmanagedText := i18n.Fmt(tr.HomeCountUnmanagedFmt, len(a.unmanaged))
+				uw := ui.ShapeText(unmanagedText, style.Of(style.FontSize(11), style.FontWeight(700)), 0).Width
+				if uw <= 0 {
+					uw = float32(len([]rune(unmanagedText))) * 11
+				}
+				leftW += 10 + uw + 18
+			}
+			addTextW := ui.ShapeText(tr.Add, style.FontSize(13), 0).Width
+			if addTextW <= 0 {
+				addTextW = float32(len([]rune(tr.Add))) * 13
+			}
+			addBtnW := 10 + 14 + 6 + addTextW + 28
+			minSpacerW := float32(20)
+			toolbarBudget := availW - leftW - minSpacerW - addBtnW
+
+			type toolbarItem struct {
+				width      float32
+				render     func(hasNextInline bool)
+				renderMenu func(m *ui.Menu)
+			}
+
+			var items []toolbarItem
+
+			// 1. 列表 / 网格 视图切换器
 			items = append(items, toolbarItem{
-				width: 40,
-				render: func(_ bool) {
-					if iconButton(c, "btn-reorder", iconSort, tr.HomeReorder, false, false, nil).Clicked() {
-						a.searchQuery = ""
-						a.homeFilter = homeFilterAll
-						a.homeExternalRoot = ""
-						a.reorderMode = true
+				width: 87, // 66px 分段控件 + 10px 间距 + 1px 分隔线 + 10px 间距
+				render: func(hasNextInline bool) {
+					ui.Row().Key("view-mode-seg").Style(style.Padding(3), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(2), style.Align(style.Center)).Children(func() {
+						segBtn := func(key string, ico *ui.SVG, tip string, active bool, onClick func()) {
+							stateAttr := style.Hover(style.Background(style.Palette.Text.Alpha(0.06)))
+							if active {
+								stateAttr = style.Of(
+									style.Background(p.card),
+									style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Color: p.shadow}),
+								)
+							}
+							b := ui.ButtonBase().Key(key).Group().
+								Style(style.Width(28), style.Height(24), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), stateAttr).
+								Label(tip).Tooltip(tip).
+								OnClick(onClick)
+							b.Children(func() {
+								if active {
+									ui.Icon(ico).Style(style.FontSize(14), style.TextColor(style.Palette.Accent))
+								} else {
+									ui.Icon(ico).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+								}
+							})
+						}
+						segBtn("btn-view-list", iconList, tr.HomeListView, !a.useGrid, func() { setGrid(false) })
+						segBtn("btn-view-grid", iconGrid, tr.HomeGridView, a.useGrid, func() { setGrid(true) })
+					})
+					if hasNextInline {
+						verticalSep()
 					}
 				},
 				renderMenu: func(m *ui.Menu) {
-					if m.Item(tr.HomeReorder).Icon(menuIconSort).Chosen() {
-						a.searchQuery = ""
-						a.homeFilter = homeFilterAll
-						a.homeExternalRoot = ""
-						a.reorderMode = true
+					if a.useGrid {
+						m.Item(tr.HomeListView).Icon(menuIconList).OnClick(func() { setGrid(false) })
+					} else {
+						m.Item(tr.HomeGridView).Icon(menuIconGrid).OnClick(func() { setGrid(true) })
 					}
 				},
 			})
-		}
 
-		// 2.5 批量管理（有已托管项目时可用）
-		if len(a.managed) > 0 {
+			// 2. 自定义排序（仅列表模式且有 >=2 项时可用）
+			if !a.useGrid && len(a.managed) > 1 {
+				enterReorder := func() {
+					a.searchQuery.Set("")
+					a.homeFilter = homeFilterAll
+					a.homeExternalRoot = ""
+					a.reorderMode = true
+					a.bumpHome()
+				}
+				items = append(items, toolbarItem{
+					width: 40,
+					render: func(_ bool) {
+						iconButton("btn-reorder", iconSort, tr.HomeReorder, false, false, nil).OnClick(enterReorder)
+					},
+					renderMenu: func(m *ui.Menu) {
+						m.Item(tr.HomeReorder).Icon(menuIconSort).OnClick(enterReorder)
+					},
+				})
+			}
+
+			// 2.5 批量管理（有已托管项目时可用）
+			if len(a.managed) > 0 {
+				items = append(items, toolbarItem{
+					width: 40,
+					render: func(_ bool) {
+						iconButton("btn-home-batch", iconCheckSquare, tr.BatchManage, false, false, nil).OnClick(func() {
+							a.enterHomeBatchMode()
+						})
+					},
+					renderMenu: func(m *ui.Menu) {
+						m.Item(tr.BatchManage).Icon(menuIconCheckSquare).OnClick(func() {
+							a.enterHomeBatchMode()
+						})
+					},
+				})
+			}
+
+			// 3. 刷新
 			items = append(items, toolbarItem{
 				width: 40,
 				render: func(_ bool) {
-					if iconButton(c, "btn-home-batch", iconCheckSquare, tr.BatchManage, false, false, nil).Clicked() {
-						a.enterHomeBatchMode()
-					}
+					iconButton("btn-refresh", iconRefresh, tr.Refresh, false, false, nil).OnClick(func() {
+						a.reloadHome()
+					})
 				},
 				renderMenu: func(m *ui.Menu) {
-					if m.Item(tr.BatchManage).Icon(menuIconCheckSquare).Chosen() {
-						a.enterHomeBatchMode()
-					}
+					m.Item(tr.Refresh).Icon(menuIconRefresh).OnClick(func() {
+						a.reloadHome()
+					})
 				},
 			})
-		}
 
-		// 3. 刷新
-		items = append(items, toolbarItem{
-			width: 40,
-			render: func(_ bool) {
-				if iconButton(c, "btn-refresh", iconRefresh, tr.Refresh, false, false, nil).Clicked() {
-					a.reloadHome()
-				}
-			},
-			renderMenu: func(m *ui.Menu) {
-				if m.Item(tr.Refresh).Icon(menuIconRefresh).Chosen() {
-					a.reloadHome()
-				}
-			},
-		})
+			// 4. 打开安装目录
+			items = append(items, toolbarItem{
+				width: 40,
+				render: func(_ bool) {
+					iconButton("btn-open-install", iconFolder, tr.HomeOpenInstallDir, false, false, nil).OnClick(func() {
+						a.openInstallDirectory()
+					})
+				},
+				renderMenu: func(m *ui.Menu) {
+					m.Item(tr.HomeOpenInstallDir).Icon(menuIconFolder).OnClick(func() {
+						a.openInstallDirectory()
+					})
+				},
+			})
 
-		// 4. 打开安装目录
-		items = append(items, toolbarItem{
-			width: 40,
-			render: func(_ bool) {
-				if iconButton(c, "btn-open-install", iconFolder, tr.HomeOpenInstallDir, false, false, nil).Clicked() {
-					a.openInstallDirectory()
-				}
-			},
-			renderMenu: func(m *ui.Menu) {
-				if m.Item(tr.HomeOpenInstallDir).Icon(menuIconFolder).Chosen() {
-					a.openInstallDirectory()
-				}
-			},
-		})
+			// 5. 扫描当前目录软件
+			items = append(items, toolbarItem{
+				width: 40,
+				render: func(_ bool) {
+					iconButton("btn-scan-dir", iconSearch, tr.HomeScanCurrentDir, false, false, nil).OnClick(func() {
+						a.openScanConfirmModal()
+					})
+				},
+				renderMenu: func(m *ui.Menu) {
+					m.Item(tr.HomeScanCurrentDir).Icon(menuIconSearch).OnClick(func() {
+						a.openScanConfirmModal()
+					})
+				},
+			})
 
-		// 5. 扫描当前目录软件
-		items = append(items, toolbarItem{
-			width: 40,
-			render: func(_ bool) {
-				if iconButton(c, "btn-scan-dir", iconSearch, tr.HomeScanCurrentDir, false, false, nil).Clicked() {
-					a.openScanConfirmModal()
-				}
-			},
-			renderMenu: func(m *ui.Menu) {
-				if m.Item(tr.HomeScanCurrentDir).Icon(menuIconSearch).Chosen() {
-					a.openScanConfirmModal()
-				}
-			},
-		})
-
-		var totalW float32
-		for _, it := range items {
-			totalW += it.width
-		}
-
-		visibleCount := len(items)
-		if totalW > toolbarBudget {
-			const moreBtnW = float32(40)
-			budget := toolbarBudget - moreBtnW
-			var used float32
-			visibleCount = 0
+			var totalW float32
 			for _, it := range items {
-				if used+it.width <= budget {
-					used += it.width
-					visibleCount++
-				} else {
-					break
+				totalW += it.width
+			}
+
+			visibleCount := len(items)
+			if totalW > toolbarBudget {
+				const moreBtnW = float32(40)
+				budget := toolbarBudget - moreBtnW
+				var used float32
+				visibleCount = 0
+				for _, it := range items {
+					if used+it.width <= budget {
+						used += it.width
+						visibleCount++
+					} else {
+						break
+					}
 				}
 			}
-		}
 
-		overflowItems := items[visibleCount:]
-		hasMoreBtn := len(overflowItems) > 0
-		for i := 0; i < visibleCount; i++ {
-			hasNext := i+1 < visibleCount || hasMoreBtn
-			items[i].render(hasNext)
-		}
+			overflowItems := items[visibleCount:]
+			hasMoreBtn := len(overflowItems) > 0
+			for i := 0; i < visibleCount; i++ {
+				hasNext := i+1 < visibleCount || hasMoreBtn
+				items[i].render(hasNext)
+			}
 
-		// 当空间不足导致部分工具栏按钮未完全显示时，自动收纳进「...」更多菜单
-		if hasMoreBtn {
-			moreBtn := ui.ButtonBase(c.Key("btn-home-more")).Size(30, 30).Radius(6).Center().
-				Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
-			moreColor := applyHoverIconStyle(moreBtn, t, false, false, nil)
-			moreBtn.Children(func() {
-				ui.Icon(c, iconMore).FontSize(15).TextColor(moreColor)
+			// 当空间不足导致部分工具栏按钮未完全显示时，自动收纳进「...」更多菜单
+			if hasMoreBtn {
+				moreBtn := iconButton("btn-home-more", iconMore, tr.HomeMoreActions, false, false, nil)
+				moreBtn.PopoverMenuButton(func(m *ui.Menu) {
+					for _, ov := range overflowItems {
+						ov.renderMenu(m)
+					}
+				}, ui.PopoverMenuButtonOptions{
+					Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+				})
+			}
+
+			// 添加软件主按钮（含添加外部文件夹快捷方式入口）
+			addBtn := ui.PrimaryButton("").Key("btn-add-sw").Children(func() {
+				ui.Icon(iconPlus).Style(style.FontSize(14))
+				ui.Text(tr.Add).Style(style.SingleLine(true))
 			})
-			moreBtn.PopoverMenuButton(func(m *ui.Menu) {
-				for _, ov := range overflowItems {
-					ov.renderMenu(m)
-				}
+			addBtn.PopoverMenuButton(func(m *ui.Menu) {
+				m.Item(tr.HomeAddSoftwareItem).Icon(menuIconPlus).OnClick(func() {
+					a.startAddSoftwarePicker()
+				})
+				m.Item(tr.HomeAddExternalFolderItem).Icon(menuIconExternalLink).OnClick(func() {
+					a.startAddExternalFolderPicker()
+				})
 			}, ui.PopoverMenuButtonOptions{
-				At:   ui.AnchorBottomEnd,
-				Self: ui.AnchorTopEnd,
+				Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
 			})
-		}
-
-		// 添加软件主按钮（含添加外部文件夹快捷方式入口）
-		addBtn := ui.PrimaryButton(c.Key("btn-add-sw"), "").Children(func() {
-			ui.Icon(c, iconPlus).FontSize(14)
-			ui.Text(c, tr.Add).SingleLine()
-		})
-		addBtn.PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tr.HomeAddSoftwareItem).Icon(menuIconPlus).Chosen() {
-				a.startAddSoftwarePicker()
-			}
-			if m.Item(tr.HomeAddExternalFolderItem).Icon(menuIconExternalLink).Chosen() {
-				a.startAddExternalFolderPicker()
-			}
-		}, ui.PopoverMenuButtonOptions{
-			At:   ui.AnchorBottomEnd,
-			Self: ui.AnchorTopEnd,
 		})
 	})
 }
@@ -562,131 +580,154 @@ func collectExternalFolderOptions(managed []model.Software) []externalFolderOpti
 	return opts
 }
 
-func (a *App) homeFilterBar(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) homeFilterBar() {
+	p := palette()
 	tr := a.tr()
-	normalCount, externalCount := 0, 0
-	for _, sw := range a.managed {
-		if sw.IsExternal {
-			externalCount++
-		} else {
-			normalCount++
-		}
-	}
-	extFolders := collectExternalFolderOptions(a.managed)
-	var activeFolder *externalFolderOption
-	if a.homeExternalRoot != "" {
-		for i := range extFolders {
-			if extFolders[i].key == a.homeExternalRoot {
-				activeFolder = &extFolders[i]
-				break
-			}
-		}
-		if activeFolder == nil {
-			a.homeExternalRoot = ""
-		}
-	}
-	if a.homeFilter == "" || (a.homeFilter == homeFilterExternal && externalCount == 0) {
-		a.homeFilter = homeFilterAll
-		a.homeExternalRoot = ""
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		sf := ui.SearchField(c.Key("home-search"), &a.searchQuery).
-			Placeholder(tr.HomeSearchPlaceholder).Label(tr.HomeSearchPlaceholder).Width(240)
-		if a.homeFocusSearch {
-			a.homeFocusSearch = false
-			sf.Focus()
-		}
 
-		ui.Spacer(c)
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		// 搜索框独立挂载，输入时不重建不失焦
+		var sfEl ui.Element
+		ui.SearchField(a.searchQuery).
+			Placeholder(tr.HomeSearchPlaceholder).Key("home-search").
+			Label(tr.HomeSearchPlaceholder).Style(style.Width(240)).Ref(&sfEl)
+		ui.Watch(a.homeFocusSearchSeq.Get, func(v, _ uint64) {
+			if v > 0 {
+				sfEl.Focus()
+			}
+		})
 
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-			if filterChip(c, "home-filter-all", tr.FilterAll, len(a.managed)+len(a.unmanaged), a.homeFilter == homeFilterAll).Clicked() {
-				a.homeFilter = homeFilterAll
-				a.homeExternalRoot = ""
-			}
-			if filterChip(c, "home-filter-managed", tr.FilterManaged, normalCount, a.homeFilter == homeFilterManaged).Clicked() {
-				a.homeFilter = homeFilterManaged
-				a.homeExternalRoot = ""
-			}
-			if externalCount > 0 {
-				isExternalActive := a.homeFilter == homeFilterExternal
-				chipLabel := tr.FilterExternal
-				chipCount := externalCount
-				chipTip := tr.FilterExternalFolderAllTip
-				if isExternalActive && activeFolder != nil {
-					chipLabel = activeFolder.label
-					chipCount = activeFolder.count
-					chipTip = i18n.Fmt(tr.FilterExternalFolderTipFmt, activeFolder.path)
+		ui.Spacer()
+
+		// 筛选胶囊栏（随 homeRev 动态刷新计数和选中态）
+		ui.Dynamic(func() {
+			_ = a.homeRev.Get()
+			normalCount, externalCount := 0, 0
+			for _, sw := range a.managed {
+				if sw.IsExternal {
+					externalCount++
+				} else {
+					normalCount++
 				}
-				btn := ui.ButtonBase(c.Key("home-filter-external")).Height(28).Padding(0, 10).Radius(999).
-					Center().Gap(5).Cursor(ui.CursorPointer).Label(chipLabel).Tooltip(chipTip)
-				switch {
-				case isExternalActive:
-					btn.Background(p.accentTint).Border(1, t.Accent.Alpha(0.42))
-				case btn.Hovered():
-					btn.Background(t.SurfaceHover).Border(1, p.cardBorder)
-				default:
-					btn.Background(p.card).Border(1, p.cardBorder)
-				}
-				btn.Children(func() {
-					fg := t.TextMuted
-					if isExternalActive {
-						fg = t.Accent
-					} else if btn.Hovered() {
-						fg = t.Text
-					}
-					if isExternalActive && activeFolder != nil {
-						ui.Icon(c, iconFolder).FontSize(13).TextColor(fg)
-					}
-					txt := ui.Text(c, chipLabel).FontSize(12).TextColor(fg).SingleLine()
-					if isExternalActive {
-						txt.Bold()
-					}
-					badgeBg := p.subtleBg
-					badgeFg := t.TextMuted
-					if isExternalActive {
-						badgeBg = t.Accent.Alpha(0.18)
-						badgeFg = t.Accent
-					}
-					ui.Row(c).Padding(0, 6).Radius(999).Background(badgeBg).Center().Children(func() {
-						ui.Text(c, fmt.Sprintf("%d", chipCount)).FontSize(11).TextColor(badgeFg).SingleLine()
-					})
-					ui.Icon(c, iconDown).FontSize(12).TextColor(fg)
-				})
-				foldersCopy := slices.Clone(extFolders)
-				extCountCopy := externalCount
-				btn.PopoverMenuButton(func(m *ui.Menu) {
-					allLabel := fmt.Sprintf("%s (%d)", tr.FilterAllExternalFolders, extCountCopy)
-					if m.Item(allLabel).Icon(menuIconFolder).
-						Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == "").Chosen() {
-						a.homeFilter = homeFilterExternal
-						a.homeExternalRoot = ""
-					}
-					if len(foldersCopy) > 0 {
-						m.Separator()
-						for _, opt := range foldersCopy {
-							optCopy := opt
-							itemLabel := fmt.Sprintf("%s (%d)", optCopy.label, optCopy.count)
-							if m.Item(itemLabel).Subtitle(optCopy.path).
-								Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == optCopy.key).Chosen() {
-								a.homeFilter = homeFilterExternal
-								a.homeExternalRoot = optCopy.key
-							}
-						}
-					}
-				}, ui.PopoverMenuButtonOptions{
-					At:   ui.AnchorBottomEnd,
-					Self: ui.AnchorTopEnd,
-				})
 			}
-			if len(a.unmanaged) > 0 {
-				if filterChip(c, "home-filter-unmanaged", tr.FilterUnmanaged, len(a.unmanaged), a.homeFilter == homeFilterUnmanaged).Clicked() {
-					a.homeFilter = homeFilterUnmanaged
+			extFolders := collectExternalFolderOptions(a.managed)
+			var activeFolder *externalFolderOption
+			curExtRoot := a.homeExternalRoot
+			if curExtRoot != "" {
+				for i := range extFolders {
+					if extFolders[i].key == curExtRoot {
+						activeFolder = &extFolders[i]
+						break
+					}
+				}
+				if activeFolder == nil {
+					curExtRoot = ""
 					a.homeExternalRoot = ""
 				}
 			}
+			curFilter := a.homeFilter
+			if curFilter == "" || (curFilter == homeFilterExternal && externalCount == 0) {
+				curFilter = homeFilterAll
+				curExtRoot = ""
+				a.homeFilter = homeFilterAll
+				a.homeExternalRoot = ""
+			}
+
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				filterChip("home-filter-all", tr.FilterAll, len(a.managed)+len(a.unmanaged), curFilter == homeFilterAll).OnClick(func() {
+					a.homeFilter = homeFilterAll
+					a.homeExternalRoot = ""
+					a.bumpHome()
+				})
+				filterChip("home-filter-managed", tr.FilterManaged, normalCount, curFilter == homeFilterManaged).OnClick(func() {
+					a.homeFilter = homeFilterManaged
+					a.homeExternalRoot = ""
+					a.bumpHome()
+				})
+				if externalCount > 0 {
+					isExternalActive := curFilter == homeFilterExternal
+					chipLabel := tr.FilterExternal
+					chipCount := externalCount
+					chipTip := tr.FilterExternalFolderAllTip
+					if isExternalActive && activeFolder != nil {
+						chipLabel = activeFolder.label
+						chipCount = activeFolder.count
+						chipTip = i18n.Fmt(tr.FilterExternalFolderTipFmt, activeFolder.path)
+					}
+					var btnStateAttr style.Attr
+					if isExternalActive {
+						btnStateAttr = style.Of(style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.42)))
+					} else {
+						btnStateAttr = style.Of(
+							style.Background(p.card),
+							style.BorderWidth(1),
+							style.BorderColor(p.cardBorder),
+							style.Hover(style.Background(style.Palette.SurfaceHover)),
+						)
+					}
+					btn := ui.ButtonBase().Key("home-filter-external").Group().
+						Style(style.Height(28), style.Padding(0, 10), style.Radius(999), style.Align(style.Center), style.Justify(style.Center), style.Gap(5), style.Cursor(style.CursorPointer), btnStateAttr).
+						Label(chipLabel).Tooltip(chipTip)
+					btn.Children(func() {
+						fgAttr := style.Of(style.TextColor(style.Palette.TextMuted), style.GroupHover(style.TextColor(style.Palette.Text)))
+						if isExternalActive {
+							fgAttr = style.TextColor(style.Palette.Accent)
+						}
+						if isExternalActive && activeFolder != nil {
+							ui.Icon(iconFolder).Style(style.FontSize(13), fgAttr)
+						}
+						if isExternalActive {
+							ui.Text(chipLabel).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold), style.SingleLine(true))
+						} else {
+							ui.Text(chipLabel).Style(style.FontSize(12), fgAttr, style.SingleLine(true))
+						}
+						badgeBg := p.subtleBg
+						badgeFg := style.Palette.TextMuted
+						if isExternalActive {
+							badgeBg = style.Palette.Accent.Alpha(0.18)
+							badgeFg = style.Palette.Accent
+						}
+						ui.Row().Style(style.Padding(0, 6), style.Radius(999), style.Background(badgeBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Textf("%d", chipCount).Style(style.FontSize(11), style.TextColor(badgeFg), style.SingleLine(true))
+						})
+						ui.Icon(iconDown).Style(style.FontSize(12), fgAttr)
+					})
+					foldersCopy := slices.Clone(extFolders)
+					extCountCopy := externalCount
+					btn.PopoverMenuButton(func(m *ui.Menu) {
+						allLabel := fmt.Sprintf("%s (%d)", tr.FilterAllExternalFolders, extCountCopy)
+						m.Item(allLabel).Icon(menuIconFolder).
+							Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == "").
+							OnClick(func() {
+								a.homeFilter = homeFilterExternal
+								a.homeExternalRoot = ""
+								a.bumpHome()
+							})
+						if len(foldersCopy) > 0 {
+							m.Separator()
+							for _, opt := range foldersCopy {
+								optCopy := opt
+								itemLabel := fmt.Sprintf("%s (%d)", optCopy.label, optCopy.count)
+								m.Item(itemLabel).Subtitle(optCopy.path).
+									Radio(a.homeFilter == homeFilterExternal && a.homeExternalRoot == optCopy.key).
+									OnClick(func() {
+										a.homeFilter = homeFilterExternal
+										a.homeExternalRoot = optCopy.key
+										a.bumpHome()
+									})
+							}
+						}
+					}, ui.PopoverMenuButtonOptions{
+						Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+					})
+				}
+				if len(a.unmanaged) > 0 {
+					filterChip("home-filter-unmanaged", tr.FilterUnmanaged, len(a.unmanaged), curFilter == homeFilterUnmanaged).OnClick(func() {
+						a.homeFilter = homeFilterUnmanaged
+						a.homeExternalRoot = ""
+						a.bumpHome()
+					})
+				}
+			})
 		})
 	})
 }
@@ -695,22 +736,22 @@ func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
 	switch a.homeFilter {
 	case homeFilterManaged:
 		var normal []model.Software
-		for _, s := range a.managed {
-			if !s.IsExternal {
-				normal = append(normal, s)
+		for _, sw := range a.managed {
+			if !sw.IsExternal {
+				normal = append(normal, sw)
 			}
 		}
 		managed = a.filteredSoftware(normal)
 	case homeFilterExternal:
 		var ext []model.Software
-		for _, s := range a.managed {
-			if !s.IsExternal {
+		for _, sw := range a.managed {
+			if !sw.IsExternal {
 				continue
 			}
-			if a.homeExternalRoot != "" && normalizePathKey(softwareExternalRoot(s)) != a.homeExternalRoot {
+			if a.homeExternalRoot != "" && normalizePathKey(softwareExternalRoot(sw)) != a.homeExternalRoot {
 				continue
 			}
-			ext = append(ext, s)
+			ext = append(ext, sw)
 		}
 		managed = a.filteredSoftware(ext)
 	case homeFilterUnmanaged:
@@ -722,206 +763,246 @@ func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
 	return managed, unmanaged
 }
 
-func (a *App) homeBatchBar(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) homeBatchBar() {
+	p := palette()
 	tr := a.tr()
 
-	visibleManaged, _ := a.visibleHomeItems()
-	selectedItems := a.selectedHomeSoftware()
-	selectedCount := len(selectedItems)
+	ui.Dynamic(func() {
+		_ = a.homeRev.Get()
+		_ = a.searchQuery.Get()
+		_ = a.launcherRev.Get()
 
-	ui.Row(c.Key("home-batch-bar")).Padding(10, 14).Radius(10).Background(p.accentTint).
-		Border(1, t.Accent.Alpha(0.32)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Icon(c, iconCheckSquare).FontSize(15).TextColor(t.Accent)
-		ui.Text(c, i18n.Fmt(tr.BatchSelectedCountFmt, selectedCount)).FontSize(13).Bold().TextColor(t.Text)
+		visibleManaged, _ := a.visibleHomeItems()
+		selectedItems := a.selectedHomeSoftware()
+		selectedCount := len(selectedItems)
 
-		if ui.Button(c.Key("home-batch-sel-visible"), tr.BatchSelectVisible).
-			Disabled(len(visibleManaged) == 0).Clicked() {
-			if a.homeBatchSelected == nil {
-				a.homeBatchSelected = make(map[string]bool)
-			}
-			for _, sw := range visibleManaged {
-				a.homeBatchSelected[sw.ID] = true
-			}
-		}
-		if ui.Button(c.Key("home-batch-invert"), tr.BatchInvertSelection).
-			Disabled(len(visibleManaged) == 0).Clicked() {
-			if a.homeBatchSelected == nil {
-				a.homeBatchSelected = make(map[string]bool)
-			}
-			for _, sw := range visibleManaged {
-				if a.homeBatchSelected[sw.ID] {
-					delete(a.homeBatchSelected, sw.ID)
-				} else {
+		ui.Row().Key("home-batch-bar").Style(
+			style.Padding(10, 14), style.Radius(10), style.Background(p.accentTint),
+			style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.32)),
+			style.Gap(8), style.Align(style.Center), style.Wrap(true),
+		).Children(func() {
+			ui.Icon(iconCheckSquare).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
+			ui.Text(i18n.Fmt(tr.BatchSelectedCountFmt, selectedCount)).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(style.Palette.Text))
+
+			ui.Button(tr.BatchSelectVisible).Key("home-batch-sel-visible").
+				Disabled(len(visibleManaged) == 0).OnClick(func() {
+				if a.homeBatchSelected == nil {
+					a.homeBatchSelected = make(map[string]bool)
+				}
+				for _, sw := range visibleManaged {
 					a.homeBatchSelected[sw.ID] = true
 				}
-			}
-		}
-		if ui.Button(c.Key("home-batch-clear"), tr.BatchClearSelection).
-			Disabled(selectedCount == 0).Clicked() {
-			a.homeBatchSelected = make(map[string]bool)
-		}
-
-		ui.Spacer(c)
-
-		selectedIDs := make([]string, len(selectedItems))
-		for i, sw := range selectedItems {
-			selectedIDs[i] = sw.ID
-		}
-
-		// 启动器批量操作菜单（移至分组 / 新建分组 / 显示 / 隐藏）
-		launcherBtn := ui.Button(c.Key("home-batch-launcher"), "").Disabled(selectedCount == 0).Children(func() {
-			ui.Icon(c, iconTiles).FontSize(14).TextColor(t.TextMuted)
-			ui.Text(c, tr.BatchLauncherActions).SingleLine()
-			ui.Icon(c, iconDown).FontSize(12).TextColor(t.TextMuted)
-		})
-		if selectedCount > 0 {
-			idsCopy := slices.Clone(selectedIDs)
-			layoutCopy := a.reconciledLauncherLayout()
-			launcherBtn.PopoverMenuButton(func(m *ui.Menu) {
-				m.Submenu(tr.BatchMoveToGroup, func(sub *ui.Menu) {
-					for _, g := range layoutCopy.Groups {
-						gid := g.ID
-						gName := a.groupDisplayName(g, tr)
-						if sub.Item(gName).Icon(menuIconFolder).Chosen() {
-							a.runHomeBatchPlaceInGroup(idsCopy, gid, gName)
-						}
-					}
-					sub.Separator()
-					if sub.Item(tr.BatchNewGroupAndMove).Icon(menuIconPlus).Chosen() {
-						a.openBatchNewGroupModal("home", idsCopy)
-					}
-				}).Icon(menuIconFolder)
-				m.Separator()
-				if m.Item(tr.BatchShowInLauncher).Icon(menuIconEye).Chosen() {
-					a.runHomeBatchSetLauncherVisible(idsCopy, true)
-				}
-				if m.Item(tr.BatchHideInLauncher).Icon(menuIconEyeOff).Chosen() {
-					a.runHomeBatchSetLauncherVisible(idsCopy, false)
-				}
-			}, ui.PopoverMenuButtonOptions{
-				At:   ui.AnchorBottomEnd,
-				Self: ui.AnchorTopEnd,
+				a.bumpHome()
 			})
-		}
+			ui.Button(tr.BatchInvertSelection).Key("home-batch-invert").
+				Disabled(len(visibleManaged) == 0).OnClick(func() {
+				if a.homeBatchSelected == nil {
+					a.homeBatchSelected = make(map[string]bool)
+				}
+				for _, sw := range visibleManaged {
+					if a.homeBatchSelected[sw.ID] {
+						delete(a.homeBatchSelected, sw.ID)
+					} else {
+						a.homeBatchSelected[sw.ID] = true
+					}
+				}
+				a.bumpHome()
+			})
+			ui.Button(tr.BatchClearSelection).Key("home-batch-clear").
+				Disabled(selectedCount == 0).OnClick(func() {
+				a.homeBatchSelected = make(map[string]bool)
+				a.bumpHome()
+			})
 
-		if ui.Button(c.Key("home-batch-startmenu"), "").Disabled(selectedCount == 0).Children(func() {
-			ui.Icon(c, iconPin).FontSize(14).TextColor(t.TextMuted)
-			ui.Text(c, tr.BatchAddToStartMenu).SingleLine()
-		}).Clicked() {
-			a.runBatchAddToStartMenu(selectedItems)
-		}
+			ui.Spacer()
 
-		if ui.Button(c.Key("home-batch-delete"), "").Disabled(selectedCount == 0).
-			TextColor(t.Danger).Children(func() {
-			ui.Icon(c, iconTrash).FontSize(14).TextColor(t.Danger)
-			ui.Text(c, tr.BatchDeleteBtn).TextColor(t.Danger).SingleLine()
-		}).Clicked() {
-			a.openBatchDeleteModal(selectedItems)
-		}
+			selectedIDs := make([]string, len(selectedItems))
+			for i, sw := range selectedItems {
+				selectedIDs[i] = sw.ID
+			}
+
+			// 启动器批量操作菜单（移至分组 / 新建分组 / 显示 / 隐藏）
+			launcherBtn := ui.Button("").Key("home-batch-launcher").Disabled(selectedCount == 0).Children(func() {
+				ui.Icon(iconTiles).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
+				ui.Text(tr.BatchLauncherActions).Style(style.SingleLine(true))
+				ui.Icon(iconDown).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			if selectedCount > 0 {
+				idsCopy := slices.Clone(selectedIDs)
+				layoutCopy := a.reconciledLauncherLayout()
+				launcherBtn.PopoverMenuButton(func(m *ui.Menu) {
+					m.Submenu(tr.BatchMoveToGroup, func(sub *ui.Menu) {
+						for _, g := range layoutCopy.Groups {
+							gid := g.ID
+							gName := a.groupDisplayName(g, tr)
+							sub.Item(gName).Icon(menuIconFolder).OnClick(func() {
+								a.runHomeBatchPlaceInGroup(idsCopy, gid, gName)
+							})
+						}
+						sub.Separator()
+						sub.Item(tr.BatchNewGroupAndMove).Icon(menuIconPlus).OnClick(func() {
+							a.openBatchNewGroupModal("home", idsCopy)
+						})
+					}).Icon(menuIconFolder)
+					m.Separator()
+					m.Item(tr.BatchShowInLauncher).Icon(menuIconEye).OnClick(func() {
+						a.runHomeBatchSetLauncherVisible(idsCopy, true)
+					})
+					m.Item(tr.BatchHideInLauncher).Icon(menuIconEyeOff).OnClick(func() {
+						a.runHomeBatchSetLauncherVisible(idsCopy, false)
+					})
+				}, ui.PopoverMenuButtonOptions{
+					Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+				})
+			}
+
+			ui.Button("").Key("home-batch-startmenu").Disabled(selectedCount == 0).Children(func() {
+				ui.Icon(iconPin).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
+				ui.Text(tr.BatchAddToStartMenu).Style(style.SingleLine(true))
+			}).OnClick(func() {
+				a.runBatchAddToStartMenu(selectedItems)
+			})
+
+			ui.Button("").Key("home-batch-delete").Disabled(selectedCount == 0).
+				Style(style.TextColor(style.Palette.Danger)).Children(func() {
+				ui.Icon(iconTrash).Style(style.FontSize(14), style.TextColor(style.Palette.Danger))
+				ui.Text(tr.BatchDeleteBtn).Style(style.TextColor(style.Palette.Danger), style.SingleLine(true))
+			}).OnClick(func() {
+				a.openBatchDeleteModal(selectedItems)
+			})
+		})
 	})
 }
 
-func (a *App) homeListContentView(c *ui.Context) {
+func (a *App) homeListContentView() {
 	tr := a.tr()
 	managed, unmanaged := a.visibleHomeItems()
 
 	if len(managed) == 0 && len(unmanaged) == 0 {
-		if emptySearchView(c, tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter) {
-			a.searchQuery = ""
+		emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
+			a.searchQuery.Set("")
 			a.homeFilter = homeFilterAll
 			a.homeExternalRoot = ""
-		}
+			a.bumpHome()
+		})
 		return
 	}
 
-	ui.Scroll(c.Key("home-list-scroll")).TrackScroll(&a.homeScrollState).Grow(1).Children(func() {
-		ui.Column(c).Gap(8).Padding(2, 4, 16, 0).Children(func() {
+	ui.ScrollView().Key("home-list-scroll").TrackScroll(a.homeScrollState).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Gap(8), style.Padding(2, 4, 16, 0)).Children(func() {
 			for i := range managed {
-				a.softwareListRow(c, managed[i])
+				a.softwareListRow(managed[i])
 			}
 
 			if len(unmanaged) > 0 {
-				ui.Row(c).Padding(12, 4, 2, 4).Children(func() {
-					sectionTitleRow(c, iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
+				ui.Row().Style(style.Padding(12, 4, 2, 4)).Children(func() {
+					sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
 				})
 				for i := range unmanaged {
-					a.softwareListRow(c, unmanaged[i])
+					a.softwareListRow(unmanaged[i])
 				}
 			}
 		})
 	})
 }
 
-func (a *App) homeReorderListView(c *ui.Context) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) homeReorderListView() {
+	p := palette()
 	tr := a.tr()
 
-	a.homeListState.Key = func(i int) any { return a.managed[i].ID }
-	a.homeListState.Label = func(i int) string { return a.displayNameFor(a.managed[i]) }
-	a.homeListState.Reorder = func(rows []int, to int) {
-		a.managed = reorderSlice(a.managed, rows, to)
-	}
-
-	ui.List(c.Key("home-reorder-list"), &a.homeListState, len(a.managed), func(i int) {
-		sw := a.managed[i]
-		canUp := i > 0
-		canDown := i < len(a.managed)-1
-
-		ui.Row(c.Key(sw.ID)).Padding(10, 14).Margin(0, 4, 6, 0).Radius(10).
-			Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 3, 0, p.shadow).
-			Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconGrip).FontSize(16).TextColor(t.TextMuted)
-			ui.Box(c).Size(36, 36).Radius(9).Background(p.subtleBg).Center().Shrink(0).Children(func() {
-				a.renderSoftwareIcon(c, sw, 26)
+	ui.List(func() []model.Software {
+		_ = a.homeRev.Get()
+		return a.managed
+	}, func(sw model.Software) string {
+		return sw.ID
+	}, func(sw model.Software, r ui.ListRow) {
+		ui.Row().Key(sw.ID).Style(
+			style.Padding(10, 14), style.Margin(0, 4, 6, 0), style.Radius(10),
+			style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+			style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: p.shadow}),
+			style.Gap(12), style.Align(style.Center),
+		).Children(func() {
+			ui.Icon(iconGrip).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted))
+			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(9), style.Background(p.subtleBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				a.renderSoftwareIcon(sw, 26)
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, a.displayNameFor(sw)).FontSize(14).Bold().SingleLine()
-				ui.Text(c, sw.InstallPath).FontSize(11).TextColor(t.TextMuted).TruncateMiddle().SingleLine()
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(func() string {
+					_ = a.metaRev.Get()
+					return a.displayNameFor(sw)
+				}).Style(style.FontSize(14), style.FontWeight(style.Bold), style.SingleLine(true))
+				ui.Text(sw.InstallPath).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle()
 			})
-			idx := i
-			if iconButton(c, "up-"+sw.ID, iconUp, tr.HomeMoveUp, !canUp, false, nil).Clicked() && idx > 0 {
-				a.managed[idx-1], a.managed[idx] = a.managed[idx], a.managed[idx-1]
-			}
-			if iconButton(c, "down-"+sw.ID, iconDown, tr.HomeMoveDown, !canDown, false, nil).Clicked() && idx < len(a.managed)-1 {
-				a.managed[idx+1], a.managed[idx] = a.managed[idx], a.managed[idx+1]
-			}
+			btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
+			ui.ButtonBase().Key("up-"+sw.ID).Group().
+				Style(style.Width(30), style.Height(30), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), btnAttr).
+				Disabled(func() bool { return r.Index() <= 0 }).
+				Label(tr.HomeMoveUp).Tooltip(tr.HomeMoveUp).
+				OnClick(func() {
+					idx := r.Index()
+					if idx > 0 && idx < len(a.managed) {
+						a.managed[idx-1], a.managed[idx] = a.managed[idx], a.managed[idx-1]
+						a.bumpHome()
+					}
+				}).Children(func() {
+				ui.Icon(iconUp).Style(style.FontSize(15), iconAttr)
+			})
+			ui.ButtonBase().Key("down-"+sw.ID).Group().
+				Style(style.Width(30), style.Height(30), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), btnAttr).
+				Disabled(func() bool {
+					_ = a.homeRev.Get()
+					return r.Index() >= len(a.managed)-1
+				}).
+				Label(tr.HomeMoveDown).Tooltip(tr.HomeMoveDown).
+				OnClick(func() {
+					idx := r.Index()
+					if idx >= 0 && idx < len(a.managed)-1 {
+						a.managed[idx+1], a.managed[idx] = a.managed[idx], a.managed[idx+1]
+						a.bumpHome()
+					}
+				}).Children(func() {
+				ui.Icon(iconDown).Style(style.FontSize(15), iconAttr)
+			})
 		})
-	}).Grow(1)
+	}).RowLabel(func(sw model.Software) string {
+		return a.displayNameFor(sw)
+	}).Reorder(func(rows []int, to int) {
+		a.managed = reorderSlice(a.managed, rows, to)
+		a.bumpHome()
+	}).Style(style.Grow(1)).Key("home-reorder-list")
 }
 
-func (a *App) homeGridContentView(c *ui.Context) {
+func (a *App) homeGridContentView() {
 	tr := a.tr()
 	managed, unmanaged := a.visibleHomeItems()
 
 	if len(managed) == 0 && len(unmanaged) == 0 {
-		if emptySearchView(c, tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter) {
-			a.searchQuery = ""
+		emptySearchView(tr.NoMatchingResults, tr.NoMatchingResultsHint, tr.ClearFilter, func() {
+			a.searchQuery.Set("")
 			a.homeFilter = homeFilterAll
 			a.homeExternalRoot = ""
-		}
+			a.bumpHome()
+		})
 		return
 	}
 
-	ui.Scroll(c.Key("home-grid-scroll")).TrackScroll(&a.homeScrollState).Grow(1).Children(func() {
-		ui.Column(c).Gap(16).Padding(2, 4, 16, 0).Children(func() {
+	ui.ScrollView().Key("home-grid-scroll").TrackScroll(a.homeScrollState).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Gap(16), style.Padding(2, 4, 16, 0)).Children(func() {
 			if len(managed) > 0 {
-				ui.Row(c).Wrap().Gap(14).Children(func() {
+				ui.Row().Style(style.Wrap(true), style.Gap(14)).Children(func() {
 					for i := range managed {
-						a.softwareGridCard(c, managed[i])
+						a.softwareGridCard(managed[i])
 					}
 				})
 			}
 
 			if len(unmanaged) > 0 {
-				ui.Row(c).Padding(4, 2, 0, 2).Children(func() {
-					sectionTitleRow(c, iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
+				ui.Row().Style(style.Padding(4, 2, 0, 2)).Children(func() {
+					sectionTitleRow(iconFolder, tr.HomeUnmanagedFolders, len(unmanaged))
 				})
-				ui.Row(c).Wrap().Gap(14).Children(func() {
+				ui.Row().Style(style.Wrap(true), style.Gap(14)).Children(func() {
 					for i := range unmanaged {
-						a.softwareGridCard(c, unmanaged[i])
+						a.softwareGridCard(unmanaged[i])
 					}
 				})
 			}
@@ -929,17 +1010,13 @@ func (a *App) homeGridContentView(c *ui.Context) {
 	})
 }
 
-func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) softwareListRow(sw model.Software) {
+	p := palette()
 	tr := a.tr()
 
-	title := a.displayNameFor(sw)
-	ver := a.versionFor(sw)
-	verLabel := formatVersionBadge(ver)
 	var subtitle string
 	var statusBadge string
-	titleColor := t.Text
+	titleColor := style.Palette.Text
 	iconBoxBg := p.subtleBg
 
 	switch sw.Status {
@@ -947,12 +1024,12 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 		if isExternalPathMissing(sw) {
 			subtitle = tr.HomeExternalPathMissing
 			statusBadge = tr.HomeExternalPathMissing
-			titleColor = t.Warning
+			titleColor = style.Palette.Warning
 			iconBoxBg = p.warningTint
 		} else if !sw.InstallExists {
 			subtitle = tr.HomeSoftwareDirDeleted
 			statusBadge = tr.HomeSoftwareDirDeleted
-			titleColor = t.Warning
+			titleColor = style.Palette.Warning
 			iconBoxBg = p.warningTint
 		} else {
 			subtitle = filepath.Base(sw.ExecutablePath)
@@ -960,223 +1037,233 @@ func (a *App) softwareListRow(c *ui.Context, sw model.Software) {
 	case model.StatusUnknownInstall:
 		subtitle = tr.HomeUnknownFolder
 		statusBadge = tr.HomeUnknownFolder
-		titleColor = t.Warning
+		titleColor = style.Palette.Warning
 		iconBoxBg = p.warningTint
 	case model.StatusUnknownArchive:
 		subtitle = tr.HomeUnknownArchiveFile
 		statusBadge = tr.HomeUnknownArchiveFile
-		titleColor = t.Warning
+		titleColor = style.Palette.Warning
 		iconBoxBg = p.warningTint
 	}
 
 	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
 	checked := inBatch && a.homeBatchSelected[sw.ID]
 
-	row := ui.Row(c.Key("row-"+sw.ID)).Padding(12, 16).Radius(11).
-		Background(p.card).Border(1, p.cardBorder).Shadow(0, 1, 4, 0, p.shadow).
-		Gap(14).AlignItems(ui.Center)
-	switch {
-	case checked:
-		row.Background(p.accentTint).Border(1.5, t.Accent)
-	case row.Hovered():
-		row.Background(p.cardHover).Border(1, p.borderStrong)
+	rowStateAttr := style.Of(
+		style.Background(p.card),
+		style.BorderWidth(1),
+		style.BorderColor(p.cardBorder),
+		style.Hover(style.Background(p.cardHover), style.BorderColor(p.borderStrong)),
+	)
+	if checked {
+		rowStateAttr = style.Of(
+			style.Background(p.accentTint),
+			style.BorderWidth(1.5),
+			style.BorderColor(style.Palette.Accent),
+		)
 	}
+
+	row := ui.Row().Key("row-"+sw.ID).Style(
+		style.Padding(12, 16), style.Radius(11),
+		style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: p.shadow}),
+		style.Gap(14), style.Align(style.Center),
+		rowStateAttr,
+	)
 
 	// 非批量模式提供右键菜单
 	if !inBatch {
+		swCopy := sw
 		row.PopoverMenu(func(m *ui.Menu) {
-			a.buildSoftwareContextMenu(m, sw)
+			a.buildSoftwareContextMenu(m, swCopy)
 		})
 	}
 
 	row.Children(func() {
 		if inBatch {
-			cbVal := checked
-			cb := ui.Checkbox(c.Key("home-batch-cb-"+sw.ID), &cbVal, "")
-			if cb.Changed() {
+			cbSig := ui.NewSignal(checked)
+			ui.Checkbox(cbSig, "").Key("home-batch-cb-" + sw.ID).OnChange(func() {
 				if a.homeBatchSelected == nil {
 					a.homeBatchSelected = make(map[string]bool)
 				}
-				a.homeBatchSelected[sw.ID] = cbVal
-			}
+				a.homeBatchSelected[sw.ID] = cbSig.Peek()
+				a.bumpHome()
+			})
 		}
 
 		// 左侧可点击启动/勾选区
-		launchArea := ui.Row(c.Key("launch-" + sw.ID)).Grow(1).MinWidth(0).Gap(14).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer)
-		launchArea.Children(func() {
-			ui.Box(c).Size(42, 42).Radius(10).Background(iconBoxBg).Center().Shrink(0).Children(func() {
-				a.renderSoftwareIcon(c, sw, 30)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(8).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, title).FontSize(14).Bold().TextColor(titleColor).SingleLine().MinWidth(0)
-					if verLabel != "" {
-						versionPillBadge(c, verLabel, i18n.Fmt(tr.HomeVersionTooltipFmt, ver))
+		launchArea := ui.Row().Key("launch-"+sw.ID).
+			Style(style.Grow(1), style.MinWidth(0), style.Gap(14), style.Align(style.Center), style.Cursor(style.CursorPointer)).
+			OnClick(func() {
+				if sw.Status != model.StatusManaged {
+					return
+				}
+				if inBatch {
+					if a.homeBatchSelected == nil {
+						a.homeBatchSelected = make(map[string]bool)
 					}
+					a.homeBatchSelected[sw.ID] = !checked
+					a.bumpHome()
+				} else {
+					a.launchSoftware(sw, "")
+				}
+			})
+		launchArea.Children(func() {
+			ui.Box().Style(style.Width(42), style.Height(42), style.Radius(10), style.Background(iconBoxBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				a.renderSoftwareIcon(sw, 30)
+			})
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+					ui.Text(func() string {
+						_ = a.metaRev.Get()
+						return a.displayNameFor(sw)
+					}).Style(style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(titleColor), style.SingleLine(true), style.MinWidth(0))
+
+					ui.Dynamic(func() {
+						_ = a.metaRev.Get()
+						ver := a.versionFor(sw)
+						verLabel := formatVersionBadge(ver)
+						if verLabel != "" {
+							versionPillBadge(verLabel, i18n.Fmt(tr.HomeVersionTooltipFmt, ver))
+						}
+					})
 					if statusBadge != "" {
-						pillBadge(c, statusBadge, p.warningTint, t.Warning)
+						pillBadge(statusBadge, p.warningTint, style.Palette.Warning)
 					}
 					if sw.Status == model.StatusManaged {
 						if sw.IsExternal {
-							pillBadgeWithTip(c, tr.HomeExternalBadge, p.accentTint, t.Accent, externalTooltip(sw, tr))
+							pillBadgeWithTip(tr.HomeExternalBadge, p.accentTint, style.Palette.Accent, externalTooltip(sw, tr))
 						} else {
-							ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
-								// 归档状态徽章（绿/红）
-								archColor := t.Danger
+							ui.Row().Style(style.Gap(4), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+								archColor := style.Palette.Danger
 								archTip := tr.TileArchiveNotExists
 								if sw.ArchiveExists {
-									archColor = t.Success
+									archColor = style.Palette.Success
 									archTip = tr.TileArchiveExists
 								}
-								statusPill(c, iconArchive, archColor, archTip)
+								statusPill(iconArchive, archColor, archTip)
 
-								// 备份状态徽章（蓝/灰）
-								bakColor := t.TextMuted
+								bakColor := style.Palette.TextMuted
 								bakTip := tr.TileBackupNotDetected
 								if sw.IsBackupArchive {
-									bakColor = t.Accent
+									bakColor = style.Palette.Accent
 									bakTip = tr.TileBackupDetected
 								}
-								statusPill(c, iconRestore, bakColor, bakTip)
+								statusPill(iconRestore, bakColor, bakTip)
 							})
 						}
 					}
 					if len(sw.PathEntries) > 0 {
-						pillBadgeWithTip(c, tr.TilePathBadge, p.successTint, t.Success,
+						pillBadgeWithTip(tr.TilePathBadge, p.successTint, style.Palette.Success,
 							i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
 					}
 					if strings.TrimSpace(sw.LaunchArgs) != "" || len(sw.AltLaunchArgs) > 0 {
 						tip := formatLaunchArgsBadgeTip(sw, tr)
-						pillBadgeWithTip(c, tr.TileArgsBadge, p.accentTint, t.Accent, tip)
+						pillBadgeWithTip(tr.TileArgsBadge, p.accentTint, style.Palette.Accent, tip)
 					}
 					if len(sw.LaunchEnv) > 0 {
-						pillBadgeWithTip(c, tr.TileEnvBadge, p.accentTint, t.Accent,
+						pillBadgeWithTip(tr.TileEnvBadge, p.accentTint, style.Palette.Accent,
 							winutil.FormatEnvText(sw.LaunchEnv))
 					}
 				})
-				ui.Row(c).Gap(6).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, subtitle).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(0)
+				ui.Row().Style(style.Gap(6), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+					ui.Text(subtitle).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 					if sw.InstallPath != "" {
-						ui.Text(c, "·").FontSize(12).TextColor(t.TextMuted).Shrink(0)
-						ui.Text(c, sw.InstallPath).FontSize(11).TextColor(t.TextMuted).TruncateMiddle().SingleLine().Grow(1).MinWidth(0)
+						ui.Text("·").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+						ui.Text(sw.InstallPath).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).TruncateMiddle()
 					}
 				})
 			})
 		})
-		if launchArea.Clicked() && sw.Status == model.StatusManaged {
-			if inBatch {
-				if a.homeBatchSelected == nil {
-					a.homeBatchSelected = make(map[string]bool)
-				}
-				a.homeBatchSelected[sw.ID] = !checked
-			} else {
-				a.launchSoftware(sw, "")
-			}
-		}
 
 		if inBatch {
 			return
 		}
 
 		// 右侧快捷操作
-		ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Gap(6), style.NoShrink(true), style.Align(style.Center)).Children(func() {
 			canRehost := (sw.Status == model.StatusUnknownInstall ||
 				(sw.Status == model.StatusManaged && !sw.InstallExists)) &&
 				(sw.ArchiveExists || sw.IsBackupArchive)
 
 			if sw.Status == model.StatusManaged {
-				// 备选程序启动按钮
-				var alternatives []string
-				altLoading := false
-				if sw.InstallExists {
-					if alt := a.ensureAltExecutables(sw.InstallPath); alt != nil {
-						altLoading = alt.loading
-						for _, p := range alt.paths {
-							if sw.ExecutablePath == "" || !winutil.SamePath(p, sw.ExecutablePath) {
-								alternatives = append(alternatives, p)
+				// 备选程序启动按钮（随 metaRev 更新）
+				ui.Dynamic(func() {
+					_ = a.metaRev.Get()
+					var alternatives []string
+					altLoading := false
+					if sw.InstallExists {
+						if alt := a.ensureAltExecutables(sw.InstallPath); alt != nil {
+							altLoading = alt.loading
+							for _, ap := range alt.paths {
+								if sw.ExecutablePath == "" || !winutil.SamePath(ap, sw.ExecutablePath) {
+									alternatives = append(alternatives, ap)
+								}
 							}
 						}
 					}
-				}
-				hasPresets := sw.InstallExists && sw.ExecutablePath != "" && len(sw.LaunchPresets) > 0
-				if altLoading {
-					ui.Box(c).Size(30, 30).Center().Children(func() {
-						ui.Spinner(c).Size(14, 14)
-					})
-				} else if len(alternatives) > 0 || hasPresets {
-					altBtn := ui.ButtonBase(c.Key("alt-"+sw.ID)).Size(30, 30).Radius(6).Center().
-						Label(tr.TileLaunchOther).Tooltip(tr.TileLaunchOther)
-					altColor := applyHoverIconStyle(altBtn, t, false, false, nil)
-					altBtn.Children(func() {
-						ui.Icon(c, iconTerminal).FontSize(15).TextColor(altColor)
-					})
-					altsCopy := slices.Clone(alternatives)
-					presetsCopy := slices.Clone(sw.LaunchPresets)
-					swCopy := sw
-					altBtn.PopoverMenuButton(func(m *ui.Menu) {
-						a.populateLaunchOtherMenu(m, swCopy, presetsCopy, altsCopy)
-					}, ui.PopoverMenuButtonOptions{
-						At:   ui.AnchorBottomEnd,
-						Self: ui.AnchorTopEnd,
-					})
-				} else {
-					ui.Box(c).Size(30, 30)
-				}
+					hasPresets := sw.InstallExists && sw.ExecutablePath != "" && len(sw.LaunchPresets) > 0
+					if altLoading {
+						ui.Box().Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Spinner().Style(style.Width(14), style.Height(14))
+						})
+					} else if len(alternatives) > 0 || hasPresets {
+						altBtn := iconButton("alt-"+sw.ID, iconTerminal, tr.TileLaunchOther, false, false, nil)
+						altsCopy := slices.Clone(alternatives)
+						presetsCopy := slices.Clone(sw.LaunchPresets)
+						swCopy := sw
+						altBtn.PopoverMenuButton(func(m *ui.Menu) {
+							a.populateLaunchOtherMenu(m, swCopy, presetsCopy, altsCopy)
+						}, ui.PopoverMenuButtonOptions{
+							Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+						})
+					} else {
+						ui.Box().Style(style.Width(30), style.Height(30))
+					}
+				})
 			}
 
 			if canRehost {
-				green := t.Success
-				if iconButton(c, "rehost-"+sw.ID, iconRefresh, tr.HomeRehost, false, false, &green).Clicked() {
+				green := style.Palette.Success
+				iconButton("rehost-"+sw.ID, iconRefresh, tr.HomeRehost, false, false, &green).OnClick(func() {
 					a.startRehostSoftware(sw)
-				}
+				})
 			}
 
 			if sw.Status == model.StatusManaged {
-				if iconButton(c, "sw-set-"+sw.ID, iconSliders, tr.TileSoftwareSettings, false, false, nil).Clicked() {
+				iconButton("sw-set-"+sw.ID, iconSliders, tr.TileSoftwareSettings, false, false, nil).OnClick(func() {
 					a.openSoftwareSettingsModal(sw)
-				}
+				})
 			}
 
-			// 快捷更多菜单按钮（重命名文件夹 / 开始菜单快捷方式 / 更改主程序等）
-			rowMoreBtn := ui.ButtonBase(c.Key("row-more-"+sw.ID)).Size(30, 30).Radius(6).Center().
-				Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
-			rowMoreColor := applyHoverIconStyle(rowMoreBtn, t, false, false, nil)
-			rowMoreBtn.Children(func() {
-				ui.Icon(c, iconMore).FontSize(15).TextColor(rowMoreColor)
-			})
+			// 快捷更多菜单按钮
+			rowMoreBtn := iconButton("row-more-"+sw.ID, iconMore, tr.HomeMoreActions, false, false, nil)
 			swCopy := sw
 			rowMoreBtn.PopoverMenuButton(func(m *ui.Menu) {
 				a.buildSoftwareContextMenu(m, swCopy)
 			}, ui.PopoverMenuButtonOptions{
-				At:   ui.AnchorBottomEnd,
-				Self: ui.AnchorTopEnd,
+				Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
 			})
 		})
 	})
 }
 
-func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
-	t := c.Theme()
-	p := paletteOf(t)
+func (a *App) softwareGridCard(sw model.Software) {
+	p := palette()
 	tr := a.tr()
 
-	title := a.displayNameFor(sw)
-	ver := a.versionFor(sw)
-	verLabel := formatVersionBadge(ver)
-	titleColor := t.Text
+	titleColor := style.Palette.Text
 	iconMedBg := p.subtleBg
 	var badgeText string
 	if sw.Status == model.StatusManaged && isExternalPathMissing(sw) {
-		titleColor = t.Warning
+		titleColor = style.Palette.Warning
 		iconMedBg = p.warningTint
 		badgeText = tr.HomeExternalPathMissing
 	} else if sw.Status == model.StatusManaged && !sw.InstallExists {
-		titleColor = t.Warning
+		titleColor = style.Palette.Warning
 		iconMedBg = p.warningTint
 		badgeText = tr.HomeSoftwareDirDeleted
 	} else if sw.Status == model.StatusUnknownInstall {
-		titleColor = t.Warning
+		titleColor = style.Palette.Warning
 		iconMedBg = p.warningTint
 		badgeText = tr.HomeUnknownFolder
 	}
@@ -1184,119 +1271,171 @@ func (a *App) softwareGridCard(c *ui.Context, sw model.Software) {
 	inBatch := a.homeBatchMode && sw.Status == model.StatusManaged
 	checked := inBatch && a.homeBatchSelected[sw.ID]
 
-	card := ui.Column(c.Key("grid-"+sw.ID)).Size(176, 174).Padding(14, 14).Radius(12).
-		Background(p.card).Border(1, p.cardBorder).Shadow(0, 2, 8, 0, p.shadow).
-		Center().Gap(8).Clip().Cursor(ui.CursorPointer)
-	cardHovered := card.Hovered()
-	switch {
-	case checked:
-		card.Background(p.accentTint).Border(1.5, t.Accent).Shadow(0, 4, 12, 0, p.shadowHover)
-	case cardHovered:
-		card.Background(p.cardHover).Border(1, t.Accent.Alpha(0.55)).
-			Shadow(0, 6, 16, 0, p.shadowHover)
+	cardStateAttr := style.Of(
+		style.Background(p.card),
+		style.BorderWidth(1),
+		style.BorderColor(p.cardBorder),
+		style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.shadow}),
+		style.Hover(
+			style.Background(p.cardHover),
+			style.BorderColor(style.Palette.Accent.Alpha(0.55)),
+			style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: 0, Color: p.shadowHover}),
+		),
+	)
+	if checked {
+		cardStateAttr = style.Of(
+			style.Background(p.accentTint),
+			style.BorderWidth(1.5),
+			style.BorderColor(style.Palette.Accent),
+			style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: p.shadowHover}),
+		)
 	}
+
+	card := ui.Column().Key("grid-"+sw.ID).Group().
+		Style(
+			style.Width(176), style.Height(174),
+			style.Padding(14, 14), style.Radius(12),
+			style.Align(style.Center), style.Justify(style.Center), style.Gap(8),
+			style.Overflow(style.Clip), style.Cursor(style.CursorPointer),
+			cardStateAttr,
+		).
+		OnClick(func() {
+			if sw.Status != model.StatusManaged {
+				return
+			}
+			if inBatch {
+				if a.homeBatchSelected == nil {
+					a.homeBatchSelected = make(map[string]bool)
+				}
+				a.homeBatchSelected[sw.ID] = !checked
+				a.bumpHome()
+			} else {
+				a.launchSoftware(sw, "")
+			}
+		})
+
 	if !inBatch {
+		swCopy := sw
 		card.PopoverMenu(func(m *ui.Menu) {
-			a.buildSoftwareContextMenu(m, sw)
+			a.buildSoftwareContextMenu(m, swCopy)
 		})
 	}
 	card.Children(func() {
 		if inBatch {
-			badge := ui.Box(c.Key("home-grid-batch-mark-"+sw.ID)).Size(20, 20).Radius(10).
-				Absolute().Top(8).Left(8).Center().PassThrough()
 			if checked {
-				badge.Background(t.Accent).Children(func() {
-					ui.Icon(c, iconCheck).FontSize(12).TextColor(ui.Hex("#ffffff"))
+				ui.Box().Key("home-grid-batch-mark-"+sw.ID).Style(
+					style.Width(20), style.Height(20), style.Radius(10),
+					style.Position(style.Absolute), style.Top(8), style.Left(8),
+					style.Align(style.Center), style.Justify(style.Center),
+					style.Background(style.Palette.Accent),
+				).PassThrough(true).Children(func() {
+					ui.Icon(iconCheck).Style(style.FontSize(12), style.TextColor(style.Hex("#ffffff")))
 				})
 			} else {
-				badge.Background(p.card.Alpha(0.85)).Border(1.5, p.borderStrong)
+				ui.Box().Key("home-grid-batch-mark-"+sw.ID).Style(
+					style.Width(20), style.Height(20), style.Radius(10),
+					style.Position(style.Absolute), style.Top(8), style.Left(8),
+					style.Align(style.Center), style.Justify(style.Center),
+					style.Background(p.card.Alpha(0.85)),
+					style.BorderWidth(1.5), style.BorderColor(p.borderStrong),
+				).PassThrough(true)
 			}
 		}
-		ui.Box(c).Size(56, 56).Radius(14).Background(iconMedBg).Center().Shrink(0).Children(func() {
-			a.renderSoftwareIcon(c, sw, 40)
+
+		ui.Box().Style(style.Width(56), style.Height(56), style.Radius(14), style.Background(iconMedBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			a.renderSoftwareIcon(sw, 40)
 		})
-		ui.Column(c).FillWidth().Center().Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).Bold().TextColor(titleColor).TextAlign(ui.Center).MaxLines(2).FillWidth()
-			if badgeText == "" && verLabel != "" {
-				ui.Text(c, verLabel).FontSize(11).TextColor(t.TextMuted).SingleLine().TextAlign(ui.Center).FillWidth().
-					Tooltip(i18n.Fmt(tr.HomeVersionTooltipFmt, ver))
+		ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(2)).Children(func() {
+			ui.Text(func() string {
+				_ = a.metaRev.Get()
+				return a.displayNameFor(sw)
+			}).Style(style.FontSize(13), style.FontWeight(style.Bold), style.TextColor(titleColor), style.TextAlign(style.Center), style.MaxLines(2), style.Width(style.Fill))
+
+			if badgeText == "" {
+				ui.Dynamic(func() {
+					_ = a.metaRev.Get()
+					ver := a.versionFor(sw)
+					verLabel := formatVersionBadge(ver)
+					if verLabel != "" {
+						ui.Text(verLabel).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.TextAlign(style.Center), style.Width(style.Fill)).
+							Tooltip(i18n.Fmt(tr.HomeVersionTooltipFmt, ver))
+					}
+				})
 			}
 		})
 		if badgeText != "" {
-			pillBadge(c, badgeText, p.warningTint, t.Warning)
+			pillBadge(badgeText, p.warningTint, style.Palette.Warning)
 		} else if sw.Status == model.StatusManaged {
-			ui.Row(c).Gap(6).Center().Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				if sw.IsExternal {
-					statusMiniPill(c, iconExternalLink, t.Accent, externalTooltip(sw, tr))
+					statusMiniPill(iconExternalLink, style.Palette.Accent, externalTooltip(sw, tr))
 				} else {
-					archColor := t.Danger
+					archColor := style.Palette.Danger
 					archTip := tr.TileArchiveNotExists
 					if sw.ArchiveExists {
-						archColor = t.Success
+						archColor = style.Palette.Success
 						archTip = tr.TileArchiveExists
 					}
-					statusMiniPill(c, iconArchive, archColor, archTip)
+					statusMiniPill(iconArchive, archColor, archTip)
 
-					bakColor := t.TextMuted
+					bakColor := style.Palette.TextMuted
 					bakTip := tr.TileBackupNotDetected
 					if sw.IsBackupArchive {
-						bakColor = t.Accent
+						bakColor = style.Palette.Accent
 						bakTip = tr.TileBackupDetected
 					}
-					statusMiniPill(c, iconRestore, bakColor, bakTip)
+					statusMiniPill(iconRestore, bakColor, bakTip)
 				}
 
 				if len(sw.PathEntries) > 0 {
-					statusMiniPill(c, iconPathEnv, t.Success, i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
+					statusMiniPill(iconPathEnv, style.Palette.Success, i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
 				}
 			})
 		}
 
 		if !inBatch {
-			// 右上角快捷更多按钮：常驻于树中以免弹出菜单时卸载锚点，非悬停时隐藏
-			moreBtn := ui.ButtonBase(c.Key("grid-more-"+sw.ID)).Size(24, 24).Radius(6).
-				Absolute().Top(6).Right(6).Center().Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
-			if !cardHovered && !moreBtn.Hovered() && !moreBtn.Pressed() {
-				moreBtn.Opacity(0)
-			}
-			moreColor := applyHoverIconStyle(moreBtn, t, false, false, nil)
+			// 右上角快捷更多按钮：常驻于树中以免弹出菜单时卸载锚点，悬停卡片时显现
+			btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
+			moreBtn := ui.ButtonBase().Key("grid-more-"+sw.ID).Style(
+				style.Width(24), style.Height(24), style.Radius(6),
+				style.Position(style.Absolute), style.Top(6), style.Right(6),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Opacity(0),
+				style.GroupHover(style.Opacity(1)),
+				style.Hover(style.Opacity(1)),
+				style.Pressed(style.Opacity(1)),
+				btnAttr,
+			).Label(tr.HomeMoreActions).Tooltip(tr.HomeMoreActions)
 			moreBtn.Children(func() {
-				ui.Icon(c, iconMore).FontSize(14).TextColor(moreColor)
+				ui.Icon(iconMore).Style(style.FontSize(14), iconAttr)
 			})
 			swCopy := sw
 			moreBtn.PopoverMenuButton(func(m *ui.Menu) {
 				a.buildSoftwareContextMenu(m, swCopy)
 			}, ui.PopoverMenuButtonOptions{
-				At:   ui.AnchorBottomEnd,
-				Self: ui.AnchorTopEnd,
+				Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
 			})
 		}
 	})
-	if card.Clicked() && sw.Status == model.StatusManaged {
-		if inBatch {
-			if a.homeBatchSelected == nil {
-				a.homeBatchSelected = make(map[string]bool)
-			}
-			a.homeBatchSelected[sw.ID] = !checked
-		} else {
-			a.launchSoftware(sw, "")
-		}
-	}
 }
 
-func statusMiniPill(c *ui.Context, ico *ui.SVG, color ui.Color, tooltip string) {
-	ui.Box(c).Size(24, 18).Radius(5).
-		Background(color.Alpha(0.12)).Border(1, color.Alpha(0.32)).
-		Center().Tooltip(tooltip).Children(func() {
-		ui.Icon(c, ico).FontSize(11).TextColor(color)
+func statusMiniPill(ico *ui.SVG, color style.Color, tooltip string) {
+	ui.Box().Style(
+		style.Width(24), style.Height(18), style.Radius(5),
+		style.Background(color.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(color.Alpha(0.32)),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Tooltip(tooltip).Children(func() {
+		ui.Icon(ico).Style(style.FontSize(11), style.TextColor(color))
 	})
 }
 
-func statusPill(c *ui.Context, ico *ui.SVG, color ui.Color, tooltip string) {
-	ui.Box(c).Height(20).Padding(0, 6).Radius(5).Shrink(0).
-		Background(color.Alpha(0.12)).Border(1, color.Alpha(0.36)).
-		Center().Tooltip(tooltip).Children(func() {
-		ui.Icon(c, ico).FontSize(11).TextColor(color)
+func statusPill(ico *ui.SVG, color style.Color, tooltip string) {
+	ui.Box().Style(
+		style.Height(20), style.Padding(0, 6), style.Radius(5), style.NoShrink(true),
+		style.Background(color.Alpha(0.12)), style.BorderWidth(1), style.BorderColor(color.Alpha(0.36)),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Tooltip(tooltip).Children(func() {
+		ui.Icon(ico).Style(style.FontSize(11), style.TextColor(color))
 	})
 }
 
@@ -1305,9 +1444,9 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 	swCopy := sw
 
 	if swCopy.Status == model.StatusManaged && swCopy.InstallExists && swCopy.ExecutablePath != "" {
-		if m.Item(tr.Open).Icon(menuIconPlay).Chosen() {
+		m.Item(tr.Open).Icon(menuIconPlay).OnClick(func() {
 			a.launchSoftware(swCopy, "")
-		}
+		})
 		cachedAlts := a.cachedAltExecutables(swCopy)
 		if len(swCopy.LaunchPresets) > 0 || len(cachedAlts) > 0 {
 			presetsCopy := slices.Clone(swCopy.LaunchPresets)
@@ -1318,9 +1457,9 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		m.Separator()
 	}
 
-	if m.Item(tr.TileOpenFolder).Icon(menuIconFolder).Disabled(swCopy.InstallPath == "").Chosen() {
+	m.Item(tr.TileOpenFolder).Icon(menuIconFolder).Disabled(swCopy.InstallPath == "").OnClick(func() {
 		a.openSoftwareInstallDir(swCopy)
-	}
+	})
 	if swCopy.Status == model.StatusManaged {
 		renameLabel := tr.TileChangeFolder
 		renameDisabled := !swCopy.InstallExists
@@ -1328,35 +1467,35 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 			renameLabel = tr.TileRenameExternal
 			renameDisabled = false
 		}
-		if m.Item(renameLabel).Icon(menuIconEdit).Disabled(renameDisabled).Chosen() {
+		m.Item(renameLabel).Icon(menuIconEdit).Disabled(renameDisabled).OnClick(func() {
 			a.openRenameFolderModal(swCopy)
-		}
-		if m.Item(tr.TileAddToStartMenu).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).Chosen() {
+		})
+		m.Item(tr.TileAddToStartMenu).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).OnClick(func() {
 			a.runAddToStartMenu(swCopy)
-		}
+		})
 		if !swCopy.IsExternal && !swCopy.InstallExists && (swCopy.ArchiveExists || swCopy.IsBackupArchive) {
-			if m.Item(tr.HomeRehost).Icon(menuIconRefresh).Chosen() {
+			m.Item(tr.HomeRehost).Icon(menuIconRefresh).OnClick(func() {
 				a.startRehostSoftware(swCopy)
-			}
+			})
 		} else if swCopy.InstallExists {
-			if m.Item(tr.HomeChangeExecutable).Icon(menuIconMainExe).Chosen() {
+			m.Item(tr.HomeChangeExecutable).Icon(menuIconMainExe).OnClick(func() {
 				a.openChangeExecutableModal(swCopy)
-			}
+			})
 		}
 
 		m.Separator()
-		if m.Item(tr.TileMoreSoftwareSettings).Icon(menuIconSliders).Chosen() {
+		m.Item(tr.TileMoreSoftwareSettings).Icon(menuIconSliders).OnClick(func() {
 			a.openSoftwareSettingsModal(swCopy)
-		}
+		})
 	}
 	m.Separator()
 	delLabel := tr.Delete
 	if swCopy.IsExternal {
 		delLabel = tr.RemoveShortcut
 	}
-	if m.Item(delLabel).Icon(menuIconTrash).Danger().Chosen() {
+	m.Item(delLabel).Icon(menuIconTrash).Danger().OnClick(func() {
 		a.openDeleteSoftwareModal(swCopy)
-	}
+	})
 }
 
 // --- 主页动作方法 ---
@@ -1370,7 +1509,7 @@ func (a *App) startAddSoftwarePicker() {
 	win := a.win
 	title := a.tr().Add
 
-	go func() {
+	a.runAsync(func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:   win,
 			Title:    title,
@@ -1385,7 +1524,7 @@ func (a *App) startAddSoftwarePicker() {
 		a.update(func() {
 			a.addFilesSequentially(paths)
 		})
-	}()
+	})
 }
 
 func (a *App) handleDroppedPaths(paths []string) {
@@ -1438,13 +1577,14 @@ func (a *App) addFilesSequentially(paths []string) {
 }
 
 func (a *App) runAddFile(filePath string, fromArchiveManager bool) {
-	a.busyOpen = true
 	a.busyMsg = a.tr().HomeProcessingFiles
+	a.busyOpen.Set(true)
+	a.bumpModal()
 
 	a.runAsync(func() {
 		res := a.softwareSvc.AddSoftwareFromFile(filePath)
 		a.update(func() {
-			a.busyOpen = false
+			a.busyOpen.Set(false)
 			a.handleAddResult(res, fromArchiveManager)
 		})
 	})
@@ -1470,7 +1610,8 @@ func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
 		if len(a.selectExePaths) > 0 {
 			a.selectExeChoice = a.selectExePaths[0]
 		}
-		a.selectExeOpen = true
+		a.selectExeOpen.Set(true)
+		a.bumpModal()
 	case software.AddDuplicate:
 		if res.DuplicateInfo == nil {
 			return
@@ -1480,12 +1621,13 @@ func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
 		}
 		a.dupInfo = res.DuplicateInfo
 		if res.DuplicateInfo.IsVersionUpdate && !res.DuplicateInfo.TargetPathCollides {
-			a.dupRename = res.DuplicateInfo.IntendedName
+			a.dupRename.Set(res.DuplicateInfo.IntendedName)
 		} else {
-			a.dupRename = a.suggestAlternativeName(res.DuplicateInfo.IntendedName)
+			a.dupRename.Set(a.suggestAlternativeName(res.DuplicateInfo.IntendedName))
 		}
 		a.dupFromArchiveManager = fromArchiveManager
-		a.dupModalOpen = true
+		a.dupModalOpen.Set(true)
+		a.bumpModal()
 	case software.AddError:
 		if errors.Is(res.Err, software.ErrInstallPathNotConfigured) {
 			a.showInfo(tr.HomeInstallDirNotConfig, tr.HomeInstallDirNotConfigMsg)
@@ -1507,13 +1649,14 @@ func (a *App) suggestAlternativeName(baseName string) string {
 }
 
 func (a *App) startRehostSoftware(sw model.Software) {
-	a.busyOpen = true
 	a.busyMsg = a.tr().HomeRestoring
+	a.busyOpen.Set(true)
+	a.bumpModal()
 
 	a.runAsync(func() {
 		res := a.softwareSvc.RehostSoftware(sw)
 		a.update(func() {
-			a.busyOpen = false
+			a.busyOpen.Set(false)
 			switch res.Type {
 			case software.AddSuccess:
 				a.toast(a.tr().Success, sw.Name)
@@ -1526,7 +1669,8 @@ func (a *App) startRehostSoftware(sw model.Software) {
 					if len(a.selectExePaths) > 0 {
 						a.selectExeChoice = a.selectExePaths[0]
 					}
-					a.selectExeOpen = true
+					a.selectExeOpen.Set(true)
+					a.bumpModal()
 				}
 			case software.AddError:
 				if res.Err != nil {
@@ -1550,7 +1694,8 @@ func (a *App) openChangeExecutableModal(sw model.Software) {
 	if a.selectExeChoice == "" {
 		a.selectExeChoice = execs[0]
 	}
-	a.selectExeOpen = true
+	a.selectExeOpen.Set(true)
+	a.bumpModal()
 }
 
 func (a *App) cachedAltExecutables(sw model.Software) []string {
@@ -1573,37 +1718,39 @@ func (a *App) cachedAltExecutables(sw model.Software) []string {
 func (a *App) populateLaunchOtherMenu(m *ui.Menu, sw model.Software, presets []model.LaunchPreset, alternatives []string) {
 	tr := a.tr()
 	for _, preset := range presets {
-		item := m.Item(preset.Name).Icon(menuIconPlay).ID("preset:" + preset.ID)
+		presetCopy := preset
+		item := m.Item(presetCopy.Name).Icon(menuIconPlay).ID("preset:" + presetCopy.ID)
 		var sub string
-		if preset.ExecutablePath != "" {
-			sub = filepath.Base(preset.ExecutablePath)
-			if preset.Args != "" {
-				sub += " " + preset.Args
+		if presetCopy.ExecutablePath != "" {
+			sub = filepath.Base(presetCopy.ExecutablePath)
+			if presetCopy.Args != "" {
+				sub += " " + presetCopy.Args
 			}
-		} else if preset.Args != "" {
-			sub = preset.Args
+		} else if presetCopy.Args != "" {
+			sub = presetCopy.Args
 		} else {
 			sub = tr.SwSetPresetNoArgs
 		}
 		item.Subtitle(sub)
-		if preset.Args != "" || preset.ExecutablePath != "" {
+		if presetCopy.Args != "" || presetCopy.ExecutablePath != "" {
 			item.Tooltip(sub)
 		}
-		if item.Chosen() {
-			a.launchSoftwareWithPreset(sw, preset)
-		}
+		item.OnClick(func() {
+			a.launchSoftwareWithPreset(sw, presetCopy)
+		})
 	}
 	if len(presets) > 0 && len(alternatives) > 0 {
 		m.Separator()
 	}
 	for _, altPath := range alternatives {
-		item := m.Item(filepath.Base(altPath)).Icon(menuIconTerminal).ID(altPath)
-		if altArgs := software.LookupAltLaunchArgs(sw, altPath); altArgs != "" {
+		altCopy := altPath
+		item := m.Item(filepath.Base(altCopy)).Icon(menuIconTerminal).ID(altCopy)
+		if altArgs := software.LookupAltLaunchArgs(sw, altCopy); altArgs != "" {
 			item.Subtitle(altArgs).Tooltip(altArgs)
 		}
-		if item.Chosen() {
-			a.launchSoftware(sw, altPath)
-		}
+		item.OnClick(func() {
+			a.launchSoftware(sw, altCopy)
+		})
 	}
 }
 
@@ -1715,11 +1862,12 @@ func (a *App) openSoftwareArchiveDir(sw model.Software) {
 func (a *App) openRenameFolderModal(sw model.Software) {
 	a.renameTarget = sw
 	if sw.IsExternal {
-		a.renameInput = a.displayNameFor(sw)
+		a.renameInput.Set(a.displayNameFor(sw))
 	} else {
-		a.renameInput = filepath.Base(sw.InstallPath)
+		a.renameInput.Set(filepath.Base(sw.InstallPath))
 	}
-	a.renameModalOpen = true
+	a.renameModalOpen.Set(true)
+	a.bumpModal()
 }
 
 func (a *App) openSoftwareSettingsModal(sw model.Software) {
@@ -1736,30 +1884,31 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetExecChoices = a.collectSoftwareExecutables(sw)
 	a.swSetMainExeChoice = sw.ExecutablePath
 	if sw.IsExternal {
-		a.swSetRenameInput = a.displayNameFor(sw)
+		a.swSetRenameInput.Set(a.displayNameFor(sw))
 	} else if sw.InstallPath != "" {
-		a.swSetRenameInput = filepath.Base(sw.InstallPath)
+		a.swSetRenameInput.Set(filepath.Base(sw.InstallPath))
 	} else {
-		a.swSetRenameInput = ""
+		a.swSetRenameInput.Set("")
 	}
 	a.swSetRenameError = ""
 	a.swSetRenameBusy = false
-	a.swSetArgs = sw.LaunchArgs
+	a.swSetArgs.Set(sw.LaunchArgs)
 	a.swSetArgsExe = ""
 	a.swSetAltArgs = cloneAltLaunchArgs(sw.AltLaunchArgs)
-	a.swSetEnvText = winutil.FormatEnvText(sw.LaunchEnv)
+	a.swSetEnvText.Set(winutil.FormatEnvText(sw.LaunchEnv))
 	a.swSetEnvError = ""
 	a.swSetPresets = slices.Clone(sw.LaunchPresets)
 	a.swSetPresetEditID = ""
-	a.swSetPresetName = ""
-	a.swSetPresetArgs = ""
+	a.swSetPresetName.Set("")
+	a.swSetPresetArgs.Set("")
 	a.swSetPresetExe = ""
 	a.swSetPresetError = ""
 	a.swSetPathCandidates = candidates
 	a.swSetPathChecked = checked
 	a.swSetPathInSystem = make(map[string]bool)
 	a.swSetPathBusy = false
-	a.swSettingsModalOpen = true
+	a.swSettingsModalOpen.Set(true)
+	a.bumpModal()
 	a.refreshSoftwareUserPathPresence()
 }
 
@@ -1845,9 +1994,9 @@ func (a *App) openProgramHelpModal(sw model.Software, exePath string, returnToSw
 	a.helpTarget = sw
 	a.helpExecChoices = choices
 	a.helpSelectedExe = targetExe
-	a.helpArgs = winutil.DefaultHelpArgs
+	a.helpArgs.Set(winutil.DefaultHelpArgs)
 	a.helpReturnToSwSettings = returnToSwSettings
-	a.helpModalOpen = true
+	a.helpModalOpen.Set(true)
 	a.runProgramHelp()
 }
 
@@ -1863,7 +2012,7 @@ func (a *App) runProgramHelp() {
 	if exePath == "" {
 		exePath = strings.TrimSpace(a.helpTarget.ExecutablePath)
 	}
-	args := strings.TrimSpace(a.helpArgs)
+	args := strings.TrimSpace(a.helpArgs.Peek())
 	target := a.helpTarget
 
 	a.helpOutput = ""
@@ -1873,9 +2022,10 @@ func (a *App) runProgramHelp() {
 	a.helpCanceled = false
 	a.helpTruncated = false
 	a.helpDuration = 0
-	a.helpScrollState = ui.ScrollState{}
+	a.helpScrollState.ScrollTo(0, 0)
 	a.helpLoading = true
 	a.helpCmdDisplay = winutil.FormatHelpCommandLine(exePath, args)
+	a.bumpModal()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	a.helpCancel = cancel
@@ -1894,7 +2044,7 @@ func (a *App) runProgramHelp() {
 		cancel()
 
 		a.update(func() {
-			if a.helpRunSeq != seq || !a.helpModalOpen {
+			if a.helpRunSeq != seq || !a.helpModalOpen.Peek() {
 				return
 			}
 			a.helpCancel = nil
@@ -1911,6 +2061,7 @@ func (a *App) runProgramHelp() {
 			if res.Err != nil {
 				a.helpErr = res.Err.Error()
 			}
+			a.bumpModal()
 		})
 	})
 }
@@ -1928,11 +2079,12 @@ func (a *App) closeProgramHelpModal() {
 	}
 	a.helpRunSeq++
 	a.helpLoading = false
-	a.helpModalOpen = false
+	a.helpModalOpen.Set(false)
 	if a.helpReturnToSwSettings {
 		a.helpReturnToSwSettings = false
-		a.swSettingsModalOpen = true
+		a.swSettingsModalOpen.Set(true)
 	}
+	a.bumpModal()
 }
 
 func formatHelpDuration(d time.Duration) string {
@@ -1949,9 +2101,11 @@ func (a *App) refreshSoftwareUserPathPresence() {
 	dirs := slices.Clone(a.swSetPathCandidates)
 	if len(dirs) == 0 {
 		a.swSetPathLoading = false
+		a.bumpModal()
 		return
 	}
 	a.swSetPathLoading = true
+	a.bumpModal()
 	targetID := a.swSetTarget.ID
 	a.runAsync(func() {
 		presence, err := a.softwareSvc.QuerySoftwareUserPathPresence(dirs)
@@ -1963,6 +2117,7 @@ func (a *App) refreshSoftwareUserPathPresence() {
 			if err == nil && presence != nil {
 				a.swSetPathInSystem = presence
 			}
+			a.bumpModal()
 		})
 	})
 }
@@ -2006,9 +2161,10 @@ func (a *App) openDeleteSoftwareModal(sw model.Software) {
 	a.deleteTarget = sw
 	a.deleteIsArchiveMgr = false
 	a.deleteIsBackup = false
-	a.deleteInstallDir = !sw.IsExternal && sw.Status == model.StatusUnknownInstall
-	a.deleteArchive = !sw.IsExternal && sw.Status == model.StatusUnknownArchive
-	a.deleteModalOpen = true
+	a.deleteInstallDir.Set(!sw.IsExternal && sw.Status == model.StatusUnknownInstall)
+	a.deleteArchive.Set(!sw.IsExternal && sw.Status == model.StatusUnknownArchive)
+	a.deleteModalOpen.Set(true)
+	a.bumpModal()
 }
 
 func isExternalPathMissing(sw model.Software) bool {
@@ -2031,13 +2187,14 @@ func externalTooltip(sw model.Software, tr i18n.Strings) string {
 
 func (a *App) runCreateBackupForSoftware(sw model.Software) {
 	tr := a.tr()
-	a.busyOpen = true
 	a.busyMsg = tr.TileCreatingBackup
+	a.busyOpen.Set(true)
+	a.bumpModal()
 
 	a.runAsync(func() {
 		created, err := a.softwareSvc.CreateBackupForSoftware(sw)
 		a.update(func() {
-			a.busyOpen = false
+			a.busyOpen.Set(false)
 			if err != nil {
 				a.showInfo(tr.Error, err.Error())
 				return
@@ -2086,8 +2243,8 @@ func (a *App) runAddToStartMenu(sw model.Software) {
 
 func (a *App) saveCurrentOrder() {
 	ids := make([]string, len(a.managed))
-	for i, s := range a.managed {
-		ids[i] = s.ID
+	for i, sw := range a.managed {
+		ids[i] = sw.ID
 	}
 	a.runAsync(func() {
 		err := a.softwareSvc.UpdateManagedSoftwareOrder(ids)
@@ -2095,6 +2252,7 @@ func (a *App) saveCurrentOrder() {
 			a.reorderMode = false
 			if err != nil {
 				a.logAndToastError(a.tr().Error, err)
+				a.bumpHome()
 				return
 			}
 			a.toast(a.tr().Success, a.tr().HomeReorderSave)
@@ -2110,17 +2268,19 @@ func (a *App) openScanConfirmModal() {
 	}
 	backupDir, _ := a.softwareSvc.ResolveBackupDirectoryPath()
 	a.scanBackupDirText = backupDir
-	a.scanCreateBackup = true
-	a.scanConfirmOpen = true
+	a.scanCreateBackup.Set(true)
+	a.scanConfirmOpen.Set(true)
+	a.bumpModal()
 }
 
 func (a *App) startBatchScan() {
-	createBackup := a.scanCreateBackup
-	a.scanConfirmOpen = false
-	a.scanProgressOpen = true
+	createBackup := a.scanCreateBackup.Peek()
+	a.scanConfirmOpen.Set(false)
 	a.scanDone = 0
 	a.scanTotal = 0
 	a.scanCurrent = ""
+	a.scanProgressOpen.Set(true)
+	a.bumpModal()
 
 	a.runAsync(func() {
 		summary, err := a.softwareSvc.ArchiveInstallSubdirectories(createBackup, func(done, total int, current string) {
@@ -2128,10 +2288,11 @@ func (a *App) startBatchScan() {
 				a.scanDone = done
 				a.scanTotal = total
 				a.scanCurrent = current
+				a.bumpModal()
 			})
 		})
 		a.update(func() {
-			a.scanProgressOpen = false
+			a.scanProgressOpen.Set(false)
 			if err != nil {
 				a.showInfo(a.tr().Error, err.Error())
 				return
@@ -2160,15 +2321,16 @@ func (a *App) startBatchScan() {
 				a.assocSuggestions = summary.Suggestions
 				a.assocEnabled = make(map[string]bool, len(summary.Suggestions))
 				a.assocSelected = make(map[string]string, len(summary.Suggestions))
-				for _, s := range summary.Suggestions {
-					a.assocEnabled[s.InstallPath] = true
-					if len(s.Candidates) > 0 {
-						a.assocSelected[s.InstallPath] = s.Candidates[0]
+				for _, sg := range summary.Suggestions {
+					a.assocEnabled[sg.InstallPath] = true
+					if len(sg.Candidates) > 0 {
+						a.assocSelected[sg.InstallPath] = sg.Candidates[0]
 					}
 				}
-				a.assocCreateBackup = createBackup
+				a.assocCreateBackup.Set(createBackup)
 				a.assocSummaryText = sb.String()
-				a.assocModalOpen = true
+				a.assocModalOpen.Set(true)
+				a.bumpModal()
 			} else {
 				a.showInfo(tr.ScanSummaryTitle, sb.String())
 				a.reloadHome()
@@ -2177,7 +2339,7 @@ func (a *App) startBatchScan() {
 	})
 }
 
-// reorderSlice 将 rows 中的元素按原相对顺序移动到位置 to 之前（兼容 MyGo ListState.Reorder 语义）。
+// reorderSlice 将 rows 中的元素按原相对顺序移动到位置 to 之前（兼容 MyGo List.Reorder 语义）。
 func reorderSlice[T any](items []T, rows []int, to int) []T {
 	if len(rows) == 0 || len(items) == 0 {
 		return items
