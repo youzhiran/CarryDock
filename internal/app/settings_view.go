@@ -1907,17 +1907,29 @@ func (a *App) launcherSettingsCardView() {
 
 		ui.Divider().Style(style.Background(p.cardBorder))
 
-		// 关闭主窗口时最小化到系统托盘
+		// 关闭主窗口时的行为（最小化到系统托盘 / 直接退出程序）
 		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 				ui.Text(tr.SettingsCloseToTray).Style(style.FontSize(13), style.FontWeight(style.Bold))
 				ui.Text(tr.SettingsCloseToTrayDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
-			ui.Switch(a.setCloseToTray, "").Key("set-close-to-tray").
-				Label(tr.SettingsCloseToTray).
-				OnChange(func() {
-					_ = a.settingsSvc.SaveCloseToTray(a.setCloseToTray.Peek())
+			ui.Dynamic(func() {
+				closeToTray := a.setCloseToTray.Get()
+				ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
+					filterChip("set-close-to-tray-minimize", tr.SettingsCloseToTrayMinimize, -1, closeToTray).OnClick(func() {
+						if !a.setCloseToTray.Peek() {
+							a.setCloseToTray.Set(true)
+							_ = a.settingsSvc.SaveCloseToTray(true)
+						}
+					})
+					filterChip("set-close-to-tray-quit", tr.SettingsCloseToTrayQuit, -1, !closeToTray).OnClick(func() {
+						if a.setCloseToTray.Peek() {
+							a.setCloseToTray.Set(false)
+							_ = a.settingsSvc.SaveCloseToTray(false)
+						}
+					})
 				})
+			})
 		})
 
 		ui.Divider().Style(style.Background(p.cardBorder))

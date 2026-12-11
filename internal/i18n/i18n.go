@@ -608,6 +608,8 @@ type Strings struct {
 	SettingsLauncherHideOnBlurDesc     string
 	SettingsCloseToTray                string
 	SettingsCloseToTrayDesc            string
+	SettingsCloseToTrayMinimize        string
+	SettingsCloseToTrayQuit            string
 	SettingsLauncherGridCols           string
 	SettingsLauncherGridColsDesc       string
 	SettingsLauncherTestOpen           string
@@ -1309,8 +1311,10 @@ var zhStrings = Strings{
 	SettingsLauncherHideOnLaunchDesc:   "在悬浮启动器中启动应用后自动收起窗口",
 	SettingsLauncherHideOnBlur:         "失去焦点时自动隐藏悬浮面板",
 	SettingsLauncherHideOnBlurDesc:     "点击桌面或其他应用窗口时自动隐藏悬浮启动器",
-	SettingsCloseToTray:                "关闭主窗口时最小化到系统托盘",
-	SettingsCloseToTrayDesc:            "保持后台运行以便通过快捷键和托盘图标快速呼出启动器",
+	SettingsCloseToTray:                "关闭主窗口时",
+	SettingsCloseToTrayDesc:            "点击主窗口关闭按钮时，选择隐藏到系统托盘后台运行，或直接退出程序",
+	SettingsCloseToTrayMinimize:        "最小化到系统托盘",
+	SettingsCloseToTrayQuit:            "直接退出程序",
 	SettingsLauncherGridCols:           "默认分组网格列数",
 	SettingsLauncherGridColsDesc:       "每个磁贴分组的水平网格列数（6 列或 8 列）",
 	SettingsLauncherTestOpen:           "立即呼出悬浮启动器",
@@ -2009,8 +2013,10 @@ var enStrings = Strings{
 	SettingsLauncherHideOnLaunchDesc:   "Hide the floating launcher immediately after starting an app",
 	SettingsLauncherHideOnBlur:         "Auto-hide when losing focus",
 	SettingsLauncherHideOnBlurDesc:     "Hide the floating launcher when clicking outside it",
-	SettingsCloseToTray:                "Minimize to tray on close",
-	SettingsCloseToTrayDesc:            "Keep CarryDock running in the system tray for quick hotkey access",
+	SettingsCloseToTray:                "When closing the main window",
+	SettingsCloseToTrayDesc:            "Choose whether closing the main window hides CarryDock to the system tray or quits completely",
+	SettingsCloseToTrayMinimize:        "Minimize to tray",
+	SettingsCloseToTrayQuit:            "Quit app",
 	SettingsLauncherGridCols:           "Default Group Grid Columns",
 	SettingsLauncherGridColsDesc:       "Horizontal grid columns per group (6 or 8 columns)",
 	SettingsLauncherTestOpen:           "Open Floating Launcher",

@@ -34,17 +34,23 @@ func (a *App) setupSystemIntegration() {
 		}
 	}
 
-	// 拦截主窗口关闭事件：开启「最小化到托盘」时隐藏主窗口而不是退出应用
-	a.win.OnClose(func(e *mygo.CloseEvent) {
-		if !a.quitting && a.tray != nil && a.setCloseToTray.Peek() {
-			e.PreventDefault()
-			a.win.Hide()
-			return
-		}
+	// 同步应用退出状态，避免外部退出或系统关机时被 OnClose 拦截取消
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		a.quitting = true
+	})
+	mygo.App.OnQuitCanceled(func() {
+		a.quitting = false
+	})
+	mygo.App.OnQuit(func() {
 		a.cleanupBeforeQuit()
 	})
 
-	// 注册 OnWindowAllClosed 防止窗口隐藏时退出应用
+	// 拦截主窗口关闭事件：选择「最小化到系统托盘」时隐藏主窗口，否则标记退出并完整结束程序
+	a.win.OnClose(func(e *mygo.CloseEvent) {
+		a.handleMainWindowClose(e.PreventDefault, a.win.Hide, mygo.App.Quit)
+	})
+
+	// 注册 OnWindowAllClosed 防止最小化到托盘时提前退出，非托盘模式或退出流程则结束事件循环
 	mygo.App.OnWindowAllClosed(func() {
 		if a.quitting || a.tray == nil || !a.setCloseToTray.Peek() {
 			mygo.App.Quit()
@@ -141,10 +147,7 @@ func (a *App) ensureLauncherWindow() {
 		Content:      ui.View(a.LauncherOverlayView),
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if !a.quitting {
-			e.PreventDefault()
-			a.HideFloatingLauncher()
-		}
+		a.handleLauncherWindowClose(e.PreventDefault)
 	})
 	win.OnBlur(func() {
 		if a.launcherVisible && a.setLauncherHideOnBlur.Peek() && !a.launcherOverlayPinned && !a.hasOverlayModalOpen() {
@@ -218,7 +221,7 @@ func (a *App) ToggleFloatingLauncher(fromTray bool) {
 
 // ShowMainWindow 显示并聚焦 CarryDock 主窗口；若窗口已最小化则先恢复。
 func (a *App) ShowMainWindow() {
-	if a.win == nil {
+	if a.win == nil || a.win.IsDestroyed() {
 		a.pendingShowMain = true
 		return
 	}
@@ -238,6 +241,40 @@ func (a *App) HandleSecondInstance() {
 	a.ShowMainWindow()
 }
 
+// shouldMinimizeMainWindowOnClose 判断关闭主窗口时是否应隐藏到系统托盘而非退出应用。
+func (a *App) shouldMinimizeMainWindowOnClose() bool {
+	return !a.quitting && a.tray != nil && a.setCloseToTray.Peek()
+}
+
+// handleMainWindowClose 处理主窗口关闭事件：选择最小化到托盘时仅隐藏主窗口，否则标记退出、清理资源并结束应用。
+func (a *App) handleMainWindowClose(preventDefault func(), hideMain func(), quitApp func()) {
+	if a.shouldMinimizeMainWindowOnClose() {
+		if preventDefault != nil {
+			preventDefault()
+		}
+		if hideMain != nil {
+			hideMain()
+		}
+		return
+	}
+	alreadyQuitting := a.quitting
+	a.quitting = true
+	a.cleanupBeforeQuit()
+	if !alreadyQuitting && quitApp != nil {
+		quitApp()
+	}
+}
+
+// handleLauncherWindowClose 处理悬浮启动器窗口关闭事件：非退出阶段仅隐藏面板，退出阶段放行关闭。
+func (a *App) handleLauncherWindowClose(preventDefault func()) {
+	if !a.quitting {
+		if preventDefault != nil {
+			preventDefault()
+		}
+		a.HideFloatingLauncher()
+	}
+}
+
 func (a *App) cleanupBeforeQuit() {
 	if a.registeredHotkey != "" {
 		mygo.GlobalShortcut.Unregister(a.registeredHotkey)
@@ -250,7 +287,12 @@ func (a *App) cleanupBeforeQuit() {
 	if a.launcherWin != nil {
 		w := a.launcherWin
 		a.launcherWin = nil
-		w.Close()
+		a.launcherVisible = false
+		if a.launcherVisibleSig != nil {
+			a.launcherVisibleSig.Set(false)
+		}
+		// 直接销毁隐藏的悬浮面板窗口，避免被 OnClose 拦截导致残留进程锁死单实例。
+		w.Destroy()
 	}
 }
 

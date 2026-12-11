@@ -10,6 +10,7 @@ import (
 	"carrydock/internal/launcher"
 	"carrydock/internal/model"
 	"carrydock/internal/winutil"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -314,14 +315,93 @@ func TestLauncherSettingsCard(t *testing.T) {
 		t.Fatalf("expected custom chip to display active custom hotkey, texts=%q", tt.Texts())
 	}
 
-	sw, ok := tt.AccessByRole(ui.RoleSwitch, "关闭主窗口时最小化到系统托盘")
-	if !ok {
-		t.Fatalf("expected RoleSwitch for close-to-tray setting")
+	// 切换「关闭主窗口时」行为：直接退出程序 <-> 最小化到系统托盘
+	if !tt.HasText("关闭主窗口时") {
+		t.Fatalf("expected close-behavior setting heading, texts=%q", tt.Texts())
 	}
-	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	quitBtn, ok := tt.AccessNamed("直接退出程序")
+	if !ok {
+		t.Fatalf("expected chip '直接退出程序' for close-behavior setting")
+	}
+	tt.ClickAt(ui.Point{X: quitBtn.Bounds.X + quitBtn.Bounds.W/2, Y: quitBtn.Bounds.Y + quitBtn.Bounds.H/2})
 	tt.Frame()
 	if a.setCloseToTray.Peek() || a.settingsSvc.GetCloseToTray() {
-		t.Fatalf("expected close-to-tray toggled off")
+		t.Fatalf("expected close-to-tray switched to direct quit (false)")
+	}
+
+	minBtn, ok := tt.AccessNamed("最小化到系统托盘")
+	if !ok {
+		t.Fatalf("expected chip '最小化到系统托盘' for close-behavior setting")
+	}
+	tt.ClickAt(ui.Point{X: minBtn.Bounds.X + minBtn.Bounds.W/2, Y: minBtn.Bounds.Y + minBtn.Bounds.H/2})
+	tt.Frame()
+	if !a.setCloseToTray.Peek() || !a.settingsSvc.GetCloseToTray() {
+		t.Fatalf("expected close-to-tray switched back to minimize to tray (true)")
+	}
+}
+
+func TestMainWindowCloseBehaviorAndQuitting(t *testing.T) {
+	// 1. 选择「直接退出程序」(close_to_tray=false) 时，关闭主窗口应标记 quitting、调用退出且不再阻止悬浮启动器关闭
+	a := newTestApp(t)
+	a.setCloseToTray.Set(false)
+	a.launcherVisible = true
+
+	var prevented, hidden, quitCalls int
+	a.handleMainWindowClose(
+		func() { prevented++ },
+		func() { hidden++ },
+		func() { quitCalls++ },
+	)
+	if prevented != 0 || hidden != 0 {
+		t.Fatalf("expected direct quit not to prevent close or hide main window, prevented=%d hidden=%d", prevented, hidden)
+	}
+	if !a.quitting || quitCalls != 1 {
+		t.Fatalf("expected quitting=true and quit called once, quitting=%v quitCalls=%d", a.quitting, quitCalls)
+	}
+
+	var launcherPrevented int
+	a.handleLauncherWindowClose(func() { launcherPrevented++ })
+	if launcherPrevented != 0 {
+		t.Fatalf("expected launcher window close allowed while quitting, prevented=%d", launcherPrevented)
+	}
+
+	// 2. 非退出状态下关闭悬浮启动器窗口，应拦截关闭并改为隐藏
+	a2 := newTestApp(t)
+	a2.launcherVisible = true
+	launcherPrevented = 0
+	a2.handleLauncherWindowClose(func() { launcherPrevented++ })
+	if launcherPrevented != 1 || a2.launcherVisible {
+		t.Fatalf("expected launcher window close prevented and hidden when not quitting, prevented=%d visible=%v",
+			launcherPrevented, a2.launcherVisible)
+	}
+
+	// 3. 选择「最小化到系统托盘」且托盘已就绪时，关闭主窗口应拦截并隐藏而不是退出
+	a3 := newTestApp(t)
+	a3.setCloseToTray.Set(true)
+	a3.tray = &mygo.Tray{}
+	prevented, hidden, quitCalls = 0, 0, 0
+	a3.handleMainWindowClose(
+		func() { prevented++ },
+		func() { hidden++ },
+		func() { quitCalls++ },
+	)
+	if prevented != 1 || hidden != 1 || quitCalls != 0 || a3.quitting {
+		t.Fatalf("expected minimize-to-tray to prevent close and hide without quitting, prevented=%d hidden=%d quitCalls=%d quitting=%v",
+			prevented, hidden, quitCalls, a3.quitting)
+	}
+
+	// 4. 退出阶段（如 OnBeforeQuit / QuitApp 触发）即使勾选了最小化到托盘，也应直接放行关闭且不重复调用 quit
+	a3.quitting = true
+	a3.tray = nil
+	prevented, hidden, quitCalls = 0, 0, 0
+	a3.handleMainWindowClose(
+		func() { prevented++ },
+		func() { hidden++ },
+		func() { quitCalls++ },
+	)
+	if prevented != 0 || hidden != 0 || quitCalls != 0 {
+		t.Fatalf("expected already-quitting close to pass through without re-calling quit, prevented=%d hidden=%d quitCalls=%d",
+			prevented, hidden, quitCalls)
 	}
 }
 
