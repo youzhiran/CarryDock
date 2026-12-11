@@ -393,7 +393,7 @@ func (a *App) archiveCollectionView(isBackup bool) {
 						ui.Text(tr.HomeConfigureInstallFirst).Style(s.FontSize(17), s.FontWeight(s.Bold), s.TextAlign(s.Center))
 						ui.Row().Style(s.Padding(4, 0, 0, 0)).Children(func() {
 							ui.PrimaryButton(tr.HomeGoToSettings).OnClick(func() {
-								a.requestNavigate(pageSettings)
+								a.openSettingsSection(settingsSecStorage)
 							})
 						})
 					})

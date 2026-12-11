@@ -217,7 +217,7 @@ func (a *App) homeView() {
 							ui.Text(tr.HomeInstallDirNotConfigMsg).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
 							ui.Row().Style(style.Padding(4, 0, 0, 0)).Children(func() {
 								ui.PrimaryButton(tr.HomeGoToSettings).OnClick(func() {
-									a.requestNavigate(pageSettings)
+									a.openSettingsSection(settingsSecStorage)
 								})
 							})
 						})

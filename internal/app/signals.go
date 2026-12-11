@@ -101,6 +101,7 @@ func (a *App) initSignals() {
 	a.setRemoveNested = ui.NewSignal(false)
 	a.setFileLogging = ui.NewSignal(false)
 	a.setCheckUpdateOnStartup = ui.NewSignal(false)
+	a.settingsSection = ui.NewSignal(settingsSecStorage)
 	a.setScrollState = ui.NewScrollState()
 
 	a.setLauncherEnabled = ui.NewSignal(false)

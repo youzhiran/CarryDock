@@ -254,8 +254,7 @@ func TestLauncherSettingsCard(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 1250)
-	tt.Frame()
+	clickLabel(t, tt, "磁贴启动器")
 
 	if !tt.HasText("磁贴启动器") || !tt.HasText("Alt+Space") {
 		t.Fatalf("expected launcher settings card and default hotkey, texts: %q", tt.Texts())

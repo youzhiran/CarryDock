@@ -60,7 +60,7 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 		t.Fatalf("expected settings view content, got texts: %q", tt.Texts())
 	}
 
-	// 3. 配置安装路径并切换到归档管理页
+	// 3. 配置安装路径，返回主导航后切换到归档管理页
 	installDir := filepath.Join(tmp, "Portable")
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -68,6 +68,13 @@ func TestAppNativeUIViewsAndNavigation(t *testing.T) {
 	a.setInstallPath.Set(installDir)
 	a.saveInstallPath()
 	tt.Frame()
+
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("click Back from settings sidebar failed: %v", err)
+	}
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected Back to return to pageHome, got %v", a.page.Peek())
+	}
 
 	if err := tt.Click("归档管理"); err != nil {
 		t.Fatalf("click Archive Manager nav failed: %v", err)
@@ -242,14 +249,11 @@ func TestFontPickerDefaultPriorityUnavailableGrayedAndSystemFonts(t *testing.T) 
 
 	a.page.Set(pageSettings)
 	tt := ui.NewTester(a.View, 1020, 760)
+	clickLabel(t, tt, "外观与语言")
 
 	if !tt.HasText("优先顺序：PingFang → 鸿蒙 → 微软雅黑（当前：HarmonyOS Sans SC）") {
 		t.Fatalf("expected default font priority description, got texts: %q", tt.Texts())
 	}
-
-	// 向下滚动设置页直到「应用字体」下拉触发器进入可视区域（正向 DY 表示向下滚动）
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 450)
-	tt.Frame()
 
 	trigInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "应用字体")
 	if !ok {
@@ -521,8 +525,9 @@ func TestSettingsAboutLinks(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	// 向下滚动到底部的「关于」卡片区域（正向 DY 表示向下滚动）
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
+	clickLabel(t, tt, "日志与关于")
+	// 向下滚动右侧「日志与关于」详情区使关于卡片进入可视区域
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
 	tt.Frame()
 
 	if !tt.HasText("carrydock.devyi.com") || !tt.HasText("github.com/youzhiran/CarryDock") {
@@ -824,9 +829,8 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 		})
 	}, 1020, 760)
 
-	// 向下滚动设置页使「外观」卡片中的主题模式与主题颜色进入可视区域
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 560)
-	tt.Frame()
+	// 切换到「外观与语言」二级页面
+	clickLabel(t, tt, "外观与语言")
 
 	if !tt.HasText("主题模式") || !tt.HasText("主题颜色") {
 		t.Fatalf("expected theme mode and theme color settings, got texts: %q", tt.Texts())
@@ -935,9 +939,8 @@ func TestSettingsLogLevelStrategySwitch(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	// 向下滚动到「日志设置」卡片区域
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 1950)
-	tt.Frame()
+	// 切换到「日志与关于」二级页面
+	clickLabel(t, tt, "日志与关于")
 
 	if !tt.HasText("日志输出级别") || !tt.HasText("常规 (INFO)") {
 		t.Fatalf("expected log level setting in Settings view, got texts: %q", tt.Texts())
@@ -1297,8 +1300,9 @@ func TestSettingsCheckUpdateOnStartupToggle(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	// 向下滚动设置页直到「关于」卡片中的开关进入可视区域
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
+	clickLabel(t, tt, "日志与关于")
+	// 向下滚动右侧「日志与关于」详情区使启动检查更新开关进入可视区域
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 620)
 	tt.Frame()
 
 	if !tt.HasText("启动时检查更新") {
@@ -1387,6 +1391,87 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	}
 	if !tt.HasText("实际路径：" + installDir) {
 		t.Fatalf("expected resolved install path preview, texts: %q", tt.Texts())
+	}
+}
+
+func TestSettingsTwoPaneNavigation(t *testing.T) {
+	a := newTestApp(t)
+	a.page.Set(pageSettings)
+
+	tt := ui.NewTester(a.View, 1020, 760)
+	// 默认进入「存储与路径」二级页
+	if a.settingsSection.Peek() != settingsSecStorage {
+		t.Fatalf("expected default settings section storage, got %q", a.settingsSection.Peek())
+	}
+	for _, nav := range []string{"存储与路径", "归档与识别", "外观与语言", "磁贴启动器", "日志与关于"} {
+		if _, ok := tt.AccessNamed(nav); !ok {
+			t.Fatalf("expected secondary settings nav item %q, texts=%q", nav, tt.Texts())
+		}
+	}
+	if !tt.HasText("绿色软件安装目录") || tt.HasText("主题模式") || tt.HasText("目前为开发版本，如遇异常请反馈。") {
+		t.Fatalf("expected only storage section content initially, texts=%q", tt.Texts())
+	}
+
+	// 切换到「归档与识别」
+	clickLabel(t, tt, "归档与识别")
+	if a.settingsSection.Peek() != settingsSecArchive || !tt.HasText("归档处理") || !tt.HasText("可执行文件识别") {
+		t.Fatalf("expected archive & detection cards, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// 切换到「外观与语言」
+	clickLabel(t, tt, "外观与语言")
+	if a.settingsSection.Peek() != settingsSecAppearance || !tt.HasText("主题模式") || !tt.HasText("界面语言") {
+		t.Fatalf("expected appearance card, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// 切换到「磁贴启动器」，开启快捷键录制后切走应自动取消录制
+	clickLabel(t, tt, "磁贴启动器")
+	if a.settingsSection.Peek() != settingsSecLauncher || !tt.HasText("全局呼出快捷键") {
+		t.Fatalf("expected launcher settings card, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+	a.startHotkeyRecording()
+	if !a.recordingHotkey {
+		t.Fatalf("expected recordingHotkey active")
+	}
+
+	// 切换到「日志与关于」应自动停止录制并展示日志与关于卡片
+	clickLabel(t, tt, "日志与关于")
+	if a.recordingHotkey {
+		t.Fatalf("expected switching settings section to cancel hotkey recording")
+	}
+	if a.settingsSection.Peek() != settingsSecAbout || !tt.HasText("目前为开发版本，如遇异常请反馈。") || !tt.HasText("日志输出级别") || !tt.HasText("关于") {
+		t.Fatalf("expected dev hint, logs & about cards, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// openSettingsSection 应能从任意页面定位到指定设置二级分类，点击「返回」回到来源页
+	a.navigateNow(pageLauncher)
+	tt.Frame()
+	a.openSettingsSection(settingsSecStorage)
+	tt.Frame()
+	if a.page.Peek() != pageSettings || a.settingsSection.Peek() != settingsSecStorage || !tt.HasText("绿色软件安装目录") {
+		t.Fatalf("expected openSettingsSection to navigate to storage sub-page, page=%q sec=%q", a.page.Peek(), a.settingsSection.Peek())
+	}
+	// 设置页接管主侧边栏，不再显示主页导航项，而是显示「返回」按钮
+	if tt.HasText("归档管理") {
+		t.Fatalf("expected main sidebar items replaced by settings nav while in settings")
+	}
+	clickLabel(t, tt, "返回")
+	if a.page.Peek() != pageLauncher {
+		t.Fatalf("expected Back button to return to previous pageLauncher, got %q", a.page.Peek())
+	}
+
+	// 验证折叠侧边栏模式下设置导航按钮依然保留完整无障碍标签并可切换
+	a.openSettingsSection(settingsSecStorage)
+	a.sidebarOpen.Set(false)
+	tt.Frame()
+	for _, nav := range []string{"返回", "存储与路径", "归档与识别", "外观与语言", "磁贴启动器", "日志与关于"} {
+		if _, ok := tt.AccessNamed(nav); !ok {
+			t.Fatalf("expected collapsed settings sidebar item %q accessible", nav)
+		}
+	}
+	clickLabel(t, tt, "外观与语言")
+	if a.settingsSection.Peek() != settingsSecAppearance {
+		t.Fatalf("expected collapsed settings sidebar click to switch to appearance, got %q", a.settingsSection.Peek())
 	}
 }
 
@@ -2180,7 +2265,8 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	tt.Scroll(ui.Point{X: 500, Y: 300}, 0, 2600)
+	clickLabel(t, tt, "日志与关于")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, "当前版本更新日志"); !ok {

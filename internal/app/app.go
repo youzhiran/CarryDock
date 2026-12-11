@@ -61,6 +61,16 @@ const (
 	swSetTabEnv     swSetTabID = "env"
 )
 
+type settingsSectionID string
+
+const (
+	settingsSecStorage    settingsSectionID = "storage"
+	settingsSecArchive    settingsSectionID = "archive"
+	settingsSecAppearance settingsSectionID = "appearance"
+	settingsSecLauncher   settingsSectionID = "launcher"
+	settingsSecAbout      settingsSectionID = "about"
+)
+
 type exeMeta struct {
 	loading bool
 	desc    string
@@ -270,6 +280,8 @@ type App struct {
 	setLogFilePath          string
 	setLogLevel             string
 	setCheckUpdateOnStartup *ui.Signal[bool]
+	settingsSection         *ui.Signal[settingsSectionID]
+	settingsPrevPage        pageID
 	setScrollState          *ui.ScrollState
 
 	// 5 连击版本解锁开发者选项
@@ -790,7 +802,42 @@ func (a *App) requestNavigate(target pageID) {
 	a.navigateNow(target)
 }
 
+// selectSettingsSection 切换设置页的二级分类，并清理当前分组的临时交互状态。
+func (a *App) selectSettingsSection(sec settingsSectionID) {
+	if sec == "" {
+		sec = settingsSecStorage
+	}
+	a.stopHotkeyRecording(true)
+	a.customColorOpen.Set(false)
+	if a.settingsSection.Peek() != sec {
+		a.setScrollState = ui.NewScrollState()
+		a.settingsSection.Set(sec)
+	}
+	if a.page.Peek() == pageDev {
+		a.navigateNow(pageSettings)
+	}
+}
+
+// openSettingsSection 导航到设置页并定位到指定的二级分类。
+func (a *App) openSettingsSection(sec settingsSectionID) {
+	a.selectSettingsSection(sec)
+	a.requestNavigate(pageSettings)
+}
+
+// exitSettings 退出设置模式并返回进入设置前的页面（默认主页）。
+func (a *App) exitSettings() {
+	target := a.settingsPrevPage
+	if target == "" || target == pageSettings || target == pageDev {
+		target = pageHome
+	}
+	a.requestNavigate(target)
+}
+
 func (a *App) navigateNow(target pageID) {
+	prev := a.page.Peek()
+	if (target == pageSettings || target == pageDev) && prev != pageSettings && prev != pageDev && prev != "" {
+		a.settingsPrevPage = prev
+	}
 	a.stopHotkeyRecording(true)
 	a.page.Set(target)
 	if a.reorderMode {
@@ -1132,7 +1179,7 @@ func (a *App) sidebarView(c *ui.Context) {
 		s.Padding(8, 8),
 		s.Gap(4),
 		s.Dynamic(func() s.Attr {
-			w := float32(204)
+			w := float32(220)
 			if !a.sidebarOpen.Get() {
 				w = 56
 			}
@@ -1144,35 +1191,49 @@ func (a *App) sidebarView(c *ui.Context) {
 		}),
 	)
 	side.Children(func() {
-		a.navButton(pageHome, iconHome, tr.NavHome, func() int {
-			_ = a.homeRev.Get()
-			return len(a.managed) + len(a.unmanaged)
-		}, nil)
-		a.navButton(pageLauncher, iconTiles, tr.NavLauncher, func() int {
-			_ = a.homeRev.Get()
-			_ = a.launcherRev.Get()
-			return a.launcherVisibleTileCount()
-		}, nil)
-		a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
-			_ = a.archiveRev.Get()
-			return len(a.archives)
-		}, nil)
-		a.navButton(pageBackup, iconRestore, tr.NavBackup, func() int {
-			_ = a.archiveRev.Get()
-			return len(a.backups)
-		}, nil)
+		ui.DynamicOn(func() bool {
+			pg := a.page.Get()
+			return pg == pageSettings || pg == pageDev
+		}, func(inSettings bool) {
+			if inSettings {
+				a.settingsSidebarItemsView()
+				return
+			}
+			a.navButton(pageHome, iconHome, tr.NavHome, func() int {
+				_ = a.homeRev.Get()
+				return len(a.managed) + len(a.unmanaged)
+			}, nil)
+			a.navButton(pageLauncher, iconTiles, tr.NavLauncher, func() int {
+				_ = a.homeRev.Get()
+				_ = a.launcherRev.Get()
+				return a.launcherVisibleTileCount()
+			}, nil)
+			a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
+				_ = a.archiveRev.Get()
+				return len(a.archives)
+			}, nil)
+			a.navButton(pageBackup, iconRestore, tr.NavBackup, func() int {
+				_ = a.archiveRev.Get()
+				return len(a.backups)
+			}, nil)
+		})
 
 		ui.Spacer()
 
 		ui.Show(a.devEnabled, func() {
 			a.navButton(pageDev, iconCode, tr.NavDeveloperOptions, nil, nil)
 		})
-		a.navButton(pageSettings, iconSettings, tr.NavSettings, nil, func() bool {
-			_ = a.settingsRev.Get()
-			_ = a.setInstallPath.Get()
-			_ = a.setArchivePath.Get()
-			_ = a.setRemoveNested.Get()
-			return a.hasUnsavedSettings()
+		ui.Show(func() bool {
+			pg := a.page.Get()
+			return pg != pageSettings && pg != pageDev
+		}, func() {
+			a.navButton(pageSettings, iconSettings, tr.NavSettings, nil, func() bool {
+				_ = a.settingsRev.Get()
+				_ = a.setInstallPath.Get()
+				_ = a.setArchivePath.Get()
+				_ = a.setRemoveNested.Get()
+				return a.hasUnsavedSettings()
+			})
 		})
 
 		ui.Dynamic(func() {

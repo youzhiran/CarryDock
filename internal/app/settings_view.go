@@ -292,488 +292,729 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 	})
 }
 
+type settingsNavMeta struct {
+	id       settingsSectionID
+	icon     *ui.SVG
+	label    string
+	subtitle string
+}
+
+func (a *App) settingsNavList() []settingsNavMeta {
+	tr := a.tr()
+	return []settingsNavMeta{
+		{
+			id:       settingsSecStorage,
+			icon:     iconHardDrive,
+			label:    tr.SettingsNavStorage,
+			subtitle: tr.SettingsNavStorageDesc,
+		},
+		{
+			id:       settingsSecArchive,
+			icon:     iconArchive,
+			label:    tr.SettingsNavArchive,
+			subtitle: tr.SettingsNavArchiveDesc,
+		},
+		{
+			id:       settingsSecAppearance,
+			icon:     iconPalette,
+			label:    tr.SettingsNavAppearance,
+			subtitle: tr.SettingsNavAppearanceDesc,
+		},
+		{
+			id:       settingsSecLauncher,
+			icon:     iconTiles,
+			label:    tr.SettingsNavLauncher,
+			subtitle: tr.SettingsNavLauncherDesc,
+		},
+		{
+			id:       settingsSecAbout,
+			icon:     iconInfo,
+			label:    tr.SettingsNavAbout,
+			subtitle: tr.SettingsNavAboutDesc,
+		},
+	}
+}
+
+func (a *App) settingsNavMetaFor(sec settingsSectionID) settingsNavMeta {
+	items := a.settingsNavList()
+	for _, it := range items {
+		if it.id == sec {
+			return it
+		}
+	}
+	return items[0]
+}
+
 func (a *App) settingsView() {
 	c := ui.Current()
-	p := palette()
-	tr := a.tr()
 	if !a.systemFontsLoaded && !a.systemFontsLoading && a.win != nil {
 		a.loadSystemFontsAsync()
 	}
 
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20, 24), style.Gap(14)).Children(func() {
-		// 顶部标题
-		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-			ui.Text(tr.SettingsTitle).Style(style.FontSize(22), style.FontWeight(style.Bold), style.SingleLine(true))
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+		ui.DynamicOn(a.settingsSection.Get, func(sec settingsSectionID) {
+			meta := a.settingsNavMetaFor(sec)
+
+			// 当前分类页头
+			ui.Column().Style(style.Padding(20, 28, 12, 28), style.Gap(3)).Children(func() {
+				ui.Text(meta.label).Style(style.FontSize(22), style.FontWeight(style.Bold), style.SingleLine(true))
+				if meta.subtitle != "" {
+					ui.Text(meta.subtitle).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				}
+			})
+
+			ui.ScrollView().Key("settings-scroll-" + string(meta.id)).TrackScroll(a.setScrollState).Style(style.Grow(1)).Children(func() {
+				ui.Column().Style(style.Gap(16), style.Padding(4, 28, 28, 28), style.MaxWidth(760)).Children(func() {
+					switch meta.id {
+					case settingsSecStorage:
+						a.settingsStorageCardView()
+					case settingsSecArchive:
+						a.settingsArchiveCardView()
+						a.settingsExecRecognitionCardView()
+					case settingsSecAppearance:
+						a.settingsAppearanceCardView()
+					case settingsSecLauncher:
+						a.launcherSettingsCardView()
+					case settingsSecAbout:
+						a.settingsDevHintBannerView()
+						a.settingsLogCardView()
+						a.settingsAboutCardView(c)
+					}
+				})
+			})
+		})
+	})
+}
+
+// settingsSidebarItemsView 在进入设置/开发者选项时接管主侧边栏，展示返回入口与 5 个设置分类导航。
+func (a *App) settingsSidebarItemsView() {
+	p := palette()
+	tr := a.tr()
+
+	// 顶部返回按钮
+	backBtn := ui.ButtonBase().Key("nav-settings-back").
+		Style(
+			style.Height(36), style.Radius(8), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Dynamic(func() style.Attr {
+				if a.sidebarOpen.Get() {
+					return style.Of(style.Justify(style.Start), style.Padding(0, 12))
+				}
+				return style.Of(style.Align(style.Center), style.Justify(style.Center))
+			}),
+		).
+		Label(tr.SettingsBack).
+		Tooltip(func() string {
+			if a.sidebarOpen.Get() {
+				return ""
+			}
+			return tr.SettingsBack
+		}).
+		OnClick(func() {
+			a.exitSettings()
+		})
+	backBtn.Children(func() {
+		ui.Icon(iconArrowLeft).Style(style.FontSize(16), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Show(a.sidebarOpen, func() {
+			ui.Text(tr.SettingsBack).Style(style.FontSize(13), style.FontWeight(style.Medium), style.TextColor(style.Palette.Text), style.SingleLine(true))
+		})
+	})
+
+	ui.Divider().Style(style.Background(p.cardBorder), style.Margin(4, 8))
+
+	ui.Show(a.sidebarOpen, func() {
+		ui.Row().Style(style.Padding(2, 12, 4, 12), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsTitle).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		})
+	})
+
+	for _, item := range a.settingsNavList() {
+		itemCopy := item
+		var dotFn func() bool
+		if itemCopy.id == settingsSecAbout {
+			dotFn = func() bool {
+				_ = a.updateRev.Get()
+				return a.availableUpdate != nil
+			}
+		}
+		a.settingsNavButton(itemCopy.id, itemCopy.icon, itemCopy.label, dotFn)
+	}
+}
+
+func (a *App) settingsNavButton(id settingsSectionID, ico *ui.SVG, label string, showDotFn func() bool) {
+	p := palette()
+	isActive := func() bool {
+		return a.page.Get() == pageSettings && a.settingsSection.Get() == id
+	}
+	isActivePeek := func() bool {
+		return a.page.Peek() == pageSettings && a.settingsSection.Peek() == id
+	}
+
+	btn := ui.ButtonBase().Key("set-nav-"+string(id)).
+		Style(
+			style.Height(38), style.Radius(8), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer),
+			style.Dynamic(func() style.Attr {
+				open := a.sidebarOpen.Get()
+				active := isActive()
+				layoutAttr := style.Of(style.Align(style.Center), style.Justify(style.Center))
+				if open {
+					layoutAttr = style.Of(style.Justify(style.Start), style.Padding(0, 12))
+				}
+				if active {
+					return style.Of(layoutAttr, style.Background(p.accentTint))
+				}
+				return style.Of(layoutAttr, style.Hover(style.Background(style.Palette.SurfaceHover)))
+			}),
+		).
+		Label(label).
+		Tooltip(func() string {
+			if a.sidebarOpen.Get() {
+				return ""
+			}
+			return label
+		}).
+		OnClick(func() {
+			a.selectSettingsSection(id)
 		})
 
-		ui.ScrollView().Key("settings-scroll").TrackScroll(a.setScrollState).Style(style.Grow(1)).Children(func() {
-			ui.Column().Style(style.Gap(16), style.Padding(2, 4, 24, 0), style.MaxWidth(760)).Children(func() {
-				// 提示条
-				ui.Row().Style(
-					style.Padding(12, 16), style.Radius(11), style.Background(p.accentTint),
-					style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.28)),
-					style.Gap(12), style.Align(style.Center),
-				).Children(func() {
-					ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(style.Palette.Accent.Alpha(0.14)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
-						ui.Icon(iconInfo).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
-					})
-					ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
-						ui.Text(tr.SettingsDevHint).Style(style.FontSize(13), style.FontWeight(style.Bold))
-						ui.Text(tr.SettingsDevHintContent).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-					})
-				})
+	btn.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		if !isActivePeek() {
+			return
+		}
+		barH := float32(16)
+		painter.Fill(ui.Rect{
+			X: r.X + 2,
+			Y: r.Y + (r.H-barH)/2,
+			W: 3,
+			H: barH,
+		}, style.Palette.Accent, 1.5)
+	})
+	ui.Effect(func() {
+		_ = a.page.Get()
+		_ = a.settingsSection.Get()
+		btn.Repaint()
+	})
 
-				// 1. 存储设置
-				settingsCard(iconHardDrive, tr.SettingsStorage, func() {
-					// 相对路径（U 盘 / 移动硬盘模式）
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsUseRelativePaths).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(tr.SettingsUseRelativePathsDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Switch(a.setUseRelativePaths, "").Key("set-relative-paths").
-							Label(tr.SettingsUseRelativePaths).
-							OnChange(func() {
-								a.applyRelativePathsMode(a.setUseRelativePaths.Peek())
-							})
-					})
-					ui.Show(a.setUseRelativePaths, func() {
-						ui.Row().Style(style.Padding(8, 12), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Align(style.Center)).Children(func() {
-							ui.Text(i18n.Fmt(tr.SettingsRelativeBaseDirFmt, a.settingsSvc.BaseDir())).
-								Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0)).Selectable()
-							ui.Button(tr.SettingsRelativeConvertNow).Key("set-relative-sync").OnClick(func() {
-								a.applyRelativePathsMode(true)
-							})
-						})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					// 安装路径
-					ui.Column().Style(style.Gap(6)).Children(func() {
-						ui.Text(tr.SettingsInstallPath).Style(style.FontSize(13), style.FontWeight(style.Bold))
-						ui.Row().Style(style.Gap(8)).Children(func() {
-							ui.TextInput(a.setInstallPath).
-								Placeholder(func() string {
-									if a.setUseRelativePaths.Get() {
-										return tr.SettingsRelativeInstallHolder
-									}
-									return tr.SettingsInstallPathHolder
-								}).
-								OnChange(func() {
-									val := strings.TrimSpace(a.setInstallPath.Peek())
-									if err := a.settingsSvc.SaveInstallPath(val); err == nil {
-										a.setSavedInstallPath = a.settingsSvc.GetRawInstallPath()
-										a.bumpSettings()
-									}
-								}).
-								OnSubmit(func() {
-									a.saveInstallPath()
-								}).
-								Key("set-install").
-								Style(style.Grow(1), style.MinWidth(0))
-							ui.Button(tr.Browse).Key("set-install-browse").OnClick(func() {
-								a.pickDirectoryInto(a.setInstallPath, a.saveInstallPath)
-							})
-						})
-						ui.Dynamic(func() {
-							trimmedInstall := strings.TrimSpace(a.setInstallPath.Get())
-							useRel := a.setUseRelativePaths.Get()
-							if trimmedInstall == "" {
-								return
-							}
-							if !settings.IsAbsOrHasVolume(trimmedInstall) {
-								ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedInstall))).
-									Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
-							} else if useRel && !a.settingsSvc.CanRelativize(trimmedInstall) {
-								ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
-							}
-						})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					// 归档路径
-					ui.Column().Style(style.Gap(6)).Children(func() {
-						ui.Text(tr.SettingsArchivePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
-						ui.Row().Style(style.Gap(8)).Children(func() {
-							ui.TextInput(a.setArchivePath).
-								Placeholder(func() string {
-									if a.setUseRelativePaths.Get() {
-										return tr.SettingsRelativeArchiveHolder
-									}
-									return tr.SettingsArchivePathHolder
-								}).
-								OnChange(func() {
-									val := strings.TrimSpace(a.setArchivePath.Peek())
-									if err := a.settingsSvc.SaveArchivePath(val); err == nil {
-										a.setSavedArchivePath = a.settingsSvc.GetRawArchivePath()
-										a.bumpSettings()
-									}
-								}).
-								OnSubmit(func() {
-									a.saveArchivePath()
-								}).
-								Key("set-archive").
-								Style(style.Grow(1), style.MinWidth(0))
-							ui.Button(tr.Browse).Key("set-archive-browse").OnClick(func() {
-								a.pickDirectoryInto(a.setArchivePath, a.saveArchivePath)
-							})
-						})
-						ui.Dynamic(func() {
-							trimmedArchive := strings.TrimSpace(a.setArchivePath.Get())
-							useRel := a.setUseRelativePaths.Get()
-							if trimmedArchive == "" {
-								return
-							}
-							if !settings.IsAbsOrHasVolume(trimmedArchive) {
-								ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedArchive))).
-									Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
-							} else if useRel && !a.settingsSvc.CanRelativize(trimmedArchive) {
-								ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
-							}
-						})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					// 配置文件路径
-					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsConfigFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(func() string {
-								_ = a.settingsRev.Get()
-								return a.setConfigFilePath
-							}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
-						})
-						ui.Button(tr.SettingsOpenFileLocation).Key("set-open-cfg").OnClick(func() {
-							a.revealInExplorerAsync(a.setConfigFilePath, true)
-						})
-					})
-				})
-
-				// 2. 归档处理
-				settingsCard(iconArchive, tr.SettingsArchiveHandling, func() {
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsRemoveNested).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(tr.SettingsRemoveNestedDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Switch(a.setRemoveNested, "").Key("set-nested").
-							Label(tr.SettingsRemoveNested).
-							OnChange(func() {
-								a.saveArchiveHandling()
-							})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsTest7Zip).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(tr.SettingsTest7ZipDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Button(tr.SettingsTest7Zip).Key("set-test-7z").OnClick(func() {
-							a.runAsync(func() {
-								_, report := archive.Diagnose7Zip()
-								a.update(func() {
-									a.showInfo(tr.SettingsTest7ZipTitle, report)
-								})
-							})
-						})
-					})
-				})
-
-				// 3. 可执行文件识别
-				settingsCard(iconTerminal, tr.SettingsExecRecognition, func() {
-					// 最大搜索深度
-					depthOpts := make([]string, settings.MaxSearchDepth)
-					for i := range depthOpts {
-						depthOpts[i] = strconv.Itoa(i + 1)
+	btn.Children(func() {
+		ui.Icon(ico).Style(
+			style.FontSize(17), style.NoShrink(true),
+			style.TextColor(func() style.Color {
+				if isActive() {
+					return style.Palette.Accent
+				}
+				return style.Palette.TextMuted
+			}),
+		)
+		ui.Show(a.sidebarOpen, func() {
+			ui.Text(label).Style(
+				style.FontSize(13), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+				style.Dynamic(func() style.Attr {
+					if isActive() {
+						return style.Of(style.TextColor(style.Palette.Accent), style.FontWeight(style.Bold))
 					}
-					depthSig := ui.NewSignal(strconv.Itoa(a.setMaxDepth))
-					ui.Watch(a.settingsRev.Get, func(_, _ uint64) {
-						depthSig.Set(strconv.Itoa(a.setMaxDepth))
-					})
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Text(tr.SettingsMaxSearchDepth).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-						ui.Select(depthSig, depthOpts).Key("set-depth").Style(style.Width(100)).OnChange(func() {
-							if d, err := strconv.Atoi(depthSig.Peek()); err == nil {
-								a.setMaxDepth = settings.NormalizeDepth(d)
-								a.saveExecutableSettings()
-							}
-						})
-					})
+					return style.TextColor(style.Palette.Text)
+				}),
+			)
+			if showDotFn != nil {
+				ui.Show(showDotFn, func() {
+					ui.Box().Style(style.Width(7), style.Height(7), style.Radius(99), style.Background(style.Palette.Warning), style.NoShrink(true))
+				})
+			}
+		})
+	})
+}
 
-					ui.Divider().Style(style.Background(p.cardBorder))
+func (a *App) settingsDevHintBannerView() {
+	p := palette()
+	tr := a.tr()
+	// 提示条
+	ui.Row().Style(
+		style.Padding(12, 16), style.Radius(11), style.Background(p.accentTint),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.28)),
+		style.Gap(12), style.Align(style.Center),
+	).Children(func() {
+		ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(style.Palette.Accent.Alpha(0.14)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(iconInfo).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
+		})
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Text(tr.SettingsDevHint).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.SettingsDevHintContent).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
+	})
+}
 
-					// 扩展名标签列表
-					ui.Column().Style(style.Gap(8)).Children(func() {
-						ui.Row().Style(style.Align(style.Center)).Children(func() {
-							ui.Text(tr.SettingsExecExtensions).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-							ui.Button(tr.SettingsSelectExtensions).Key("set-edit-exts").OnClick(func() {
-								a.extDraft = make(map[string]bool, len(a.setExts))
-								for _, e := range a.setExts {
-									a.extDraft[e] = true
-								}
-								a.extCustom.Set("")
-								a.extError = ""
-								a.extModalOpen.Set(true)
-								a.bumpModal()
-							})
-						})
-						ui.Dynamic(func() {
-							_ = a.settingsRev.Get()
-							if len(a.setExts) == 0 {
-								ui.Text(tr.SettingsNoExtensions).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-								return
-							}
-							btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
-							ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
-								for _, ext := range a.setExts {
-									extCopy := ext
-									ui.Row().Key("ext-chip-"+extCopy).Style(style.Padding(4, 10), style.Radius(999), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(6), style.Align(style.Center)).Children(func() {
-										ui.Text("." + extCopy).Style(style.FontSize(12))
-										ui.ButtonBase().Key("ext-rm-"+extCopy).Group().
-											Style(style.Width(16), style.Height(16), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), btnAttr).
-											Label(tr.Remove).
-											OnClick(func() {
-												if len(a.setExts) <= 1 {
-													a.toast(tr.Warning, tr.SettingsExtSelectAtLeastOne)
-													return
-												}
-												var updated []string
-												for _, e := range a.setExts {
-													if e != extCopy {
-														updated = append(updated, e)
-													}
-												}
-												a.setExts = updated
-												a.saveExecutableSettings()
-											}).Children(func() {
-											ui.Icon(iconX).Style(style.FontSize(11), iconAttr)
-										})
-									})
-								}
-							})
-						})
+func (a *App) settingsStorageCardView() {
+	p := palette()
+	tr := a.tr()
+	// 1. 存储设置
+	settingsCard(iconHardDrive, tr.SettingsStorage, func() {
+		// 相对路径（U 盘 / 移动硬盘模式）
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsUseRelativePaths).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsUseRelativePathsDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setUseRelativePaths, "").Key("set-relative-paths").
+				Label(tr.SettingsUseRelativePaths).
+				OnChange(func() {
+					a.applyRelativePathsMode(a.setUseRelativePaths.Peek())
+				})
+		})
+		ui.Show(a.setUseRelativePaths, func() {
+			ui.Row().Style(style.Padding(8, 12), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.Fmt(tr.SettingsRelativeBaseDirFmt, a.settingsSvc.BaseDir())).
+					Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0)).Selectable()
+				ui.Button(tr.SettingsRelativeConvertNow).Key("set-relative-sync").OnClick(func() {
+					a.applyRelativePathsMode(true)
+				})
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 安装路径
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(tr.SettingsInstallPath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.TextInput(a.setInstallPath).
+					Placeholder(func() string {
+						if a.setUseRelativePaths.Get() {
+							return tr.SettingsRelativeInstallHolder
+						}
+						return tr.SettingsInstallPathHolder
+					}).
+					OnChange(func() {
+						val := strings.TrimSpace(a.setInstallPath.Peek())
+						if err := a.settingsSvc.SaveInstallPath(val); err == nil {
+							a.setSavedInstallPath = a.settingsSvc.GetRawInstallPath()
+							a.bumpSettings()
+						}
+					}).
+					OnSubmit(func() {
+						a.saveInstallPath()
+					}).
+					Key("set-install").
+					Style(style.Grow(1), style.MinWidth(0))
+				ui.Button(tr.Browse).Key("set-install-browse").OnClick(func() {
+					a.pickDirectoryInto(a.setInstallPath, a.saveInstallPath)
+				})
+			})
+			ui.Dynamic(func() {
+				trimmedInstall := strings.TrimSpace(a.setInstallPath.Get())
+				useRel := a.setUseRelativePaths.Get()
+				if trimmedInstall == "" {
+					return
+				}
+				if !settings.IsAbsOrHasVolume(trimmedInstall) {
+					ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedInstall))).
+						Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+				} else if useRel && !a.settingsSvc.CanRelativize(trimmedInstall) {
+					ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
+				}
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 归档路径
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(tr.SettingsArchivePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.TextInput(a.setArchivePath).
+					Placeholder(func() string {
+						if a.setUseRelativePaths.Get() {
+							return tr.SettingsRelativeArchiveHolder
+						}
+						return tr.SettingsArchivePathHolder
+					}).
+					OnChange(func() {
+						val := strings.TrimSpace(a.setArchivePath.Peek())
+						if err := a.settingsSvc.SaveArchivePath(val); err == nil {
+							a.setSavedArchivePath = a.settingsSvc.GetRawArchivePath()
+							a.bumpSettings()
+						}
+					}).
+					OnSubmit(func() {
+						a.saveArchivePath()
+					}).
+					Key("set-archive").
+					Style(style.Grow(1), style.MinWidth(0))
+				ui.Button(tr.Browse).Key("set-archive-browse").OnClick(func() {
+					a.pickDirectoryInto(a.setArchivePath, a.saveArchivePath)
+				})
+			})
+			ui.Dynamic(func() {
+				trimmedArchive := strings.TrimSpace(a.setArchivePath.Get())
+				useRel := a.setUseRelativePaths.Get()
+				if trimmedArchive == "" {
+					return
+				}
+				if !settings.IsAbsOrHasVolume(trimmedArchive) {
+					ui.Text(i18n.Fmt(tr.SettingsRelativeResolvedPathFmt, a.settingsSvc.ResolvePath(trimmedArchive))).
+						Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+				} else if useRel && !a.settingsSvc.CanRelativize(trimmedArchive) {
+					ui.Text(tr.SettingsRelativeCrossDriveHint).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
+				}
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 配置文件路径
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsConfigFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(func() string {
+					_ = a.settingsRev.Get()
+					return a.setConfigFilePath
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
+			})
+			ui.Button(tr.SettingsOpenFileLocation).Key("set-open-cfg").OnClick(func() {
+				a.revealInExplorerAsync(a.setConfigFilePath, true)
+			})
+		})
+	})
+}
+
+func (a *App) settingsArchiveCardView() {
+	p := palette()
+	tr := a.tr()
+	// 2. 归档处理
+	settingsCard(iconArchive, tr.SettingsArchiveHandling, func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsRemoveNested).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsRemoveNestedDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setRemoveNested, "").Key("set-nested").
+				Label(tr.SettingsRemoveNested).
+				OnChange(func() {
+					a.saveArchiveHandling()
+				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsTest7Zip).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsTest7ZipDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Button(tr.SettingsTest7Zip).Key("set-test-7z").OnClick(func() {
+				a.runAsync(func() {
+					_, report := archive.Diagnose7Zip()
+					a.update(func() {
+						a.showInfo(tr.SettingsTest7ZipTitle, report)
 					})
 				})
+			})
+		})
+	})
+}
 
-				// 4. 外观与语言
-				settingsCard(iconPalette, tr.SettingsAppearance, func() {
-					// 字体选择
-					a.fontPickerView()
+func (a *App) settingsExecRecognitionCardView() {
+	p := palette()
+	tr := a.tr()
+	// 3. 可执行文件识别
+	settingsCard(iconTerminal, tr.SettingsExecRecognition, func() {
+		// 最大搜索深度
+		depthOpts := make([]string, settings.MaxSearchDepth)
+		for i := range depthOpts {
+			depthOpts[i] = strconv.Itoa(i + 1)
+		}
+		depthSig := ui.NewSignal(strconv.Itoa(a.setMaxDepth))
+		ui.Watch(a.settingsRev.Get, func(_, _ uint64) {
+			depthSig.Set(strconv.Itoa(a.setMaxDepth))
+		})
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsMaxSearchDepth).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+			ui.Select(depthSig, depthOpts).Key("set-depth").Style(style.Width(100)).OnChange(func() {
+				if d, err := strconv.Atoi(depthSig.Peek()); err == nil {
+					a.setMaxDepth = settings.NormalizeDepth(d)
+					a.saveExecutableSettings()
+				}
+			})
+		})
 
-					ui.Divider().Style(style.Background(p.cardBorder))
+		ui.Divider().Style(style.Background(p.cardBorder))
 
-					// 主题模式
-					a.themeModePickerView()
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					// 主题颜色
-					a.themeColorPickerView()
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					// 界面语言
-					zhLabel := tr.LanguageChinese
-					enLabel := tr.LanguageEnglish
-					if tr.TranslationByAI != "" {
-						enLabel = enLabel + " " + tr.TranslationByAI
+		// 扩展名标签列表
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Align(style.Center)).Children(func() {
+				ui.Text(tr.SettingsExecExtensions).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+				ui.Button(tr.SettingsSelectExtensions).Key("set-edit-exts").OnClick(func() {
+					a.extDraft = make(map[string]bool, len(a.setExts))
+					for _, e := range a.setExts {
+						a.extDraft[e] = true
 					}
-					initLang := zhLabel
-					if i18n.Normalize(a.setLanguage) == i18n.LangEnUS {
-						initLang = enLabel
-					}
-					langChoiceSig := ui.NewSignal(initLang)
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Text(tr.SettingsLanguage).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-						ui.Select(langChoiceSig, []string{zhLabel, enLabel}).Key("set-lang").Style(style.Width(240)).OnChange(func() {
-							if langChoiceSig.Peek() == enLabel {
-								a.setLanguage = string(i18n.LangEnUS)
-							} else {
-								a.setLanguage = string(i18n.LangZhCN)
-							}
-							a.saveLanguageSetting()
-						})
-					})
+					a.extCustom.Set("")
+					a.extError = ""
+					a.extModalOpen.Set(true)
+					a.bumpModal()
 				})
-
-				// 5. 磁贴启动器
-				a.launcherSettingsCardView()
-
-				// 6. 日志设置
-				settingsCard(iconFileText, tr.SettingsLogSettings, func() {
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsEnableFileLogging).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(tr.SettingsEnableFileLoggingMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Switch(a.setFileLogging, "").Key("set-logging").
-							Label(tr.SettingsEnableFileLogging).
-							OnChange(func() {
-								enabled := a.setFileLogging.Peek()
-								logPath := a.setLogFilePath
-								lvl := a.setLogLevel
-								a.runAsync(func() {
-									_ = a.settingsSvc.SaveEnableFileLogging(enabled)
-									_ = logger.ConfigureWithLevel(enabled, logPath, lvl)
-									logger.Info("文件日志开关变更: enabled=%v, path=%s", enabled, logPath)
-									a.update(func() {
-										a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
-									})
-								})
-							})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					a.logLevelPickerView()
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsLogFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(func() string {
-								_ = a.settingsRev.Get()
-								return a.setLogFilePath
-							}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
-						})
-						ui.Button(tr.SettingsOpenFileLocation).Key("set-open-log").OnClick(func() {
-							ensureDir := winutil.SamePath(filepath.Dir(a.setLogFilePath), filepath.Dir(a.setConfigFilePath))
-							a.revealInExplorerAsync(a.setLogFilePath, ensureDir)
-						})
-					})
-				})
-
-				// 7. 关于与更新
-				settingsCard(iconInfo, tr.SettingsAbout, func() {
-					// 版本（3 秒内连续点击 5 次解锁开发者选项）
-					ui.ButtonBase().Key("set-version-tap").
-						Style(style.Padding(6, 8), style.Radius(8), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
-						Label(tr.SettingsVersion).
-						OnClick(func() {
-							a.handleVersionTap()
-						}).
-						Children(func() {
-							if a.appIcon != nil {
-								ui.Image(a.appIcon).Fit(ui.Contain).Style(style.Width(24), style.Height(24), style.Radius(6), style.NoShrink(true))
-							}
-							ui.Text(tr.SettingsVersion).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-							pillBadge(version.FullVersion(), p.subtleBg, style.Palette.Text)
-						})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					ui.Row().Style(style.Padding(4, 8), style.Align(style.Center)).Children(func() {
-						ui.Text(tr.SettingsBuildTime).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-						ui.Text(version.DisplayBuildTime()).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
-					})
-
-					aboutLinkRow := func(key string, ico *ui.SVG, title, displayURL, targetURL string) {
-						ui.Divider().Style(style.Background(p.cardBorder))
-
-						ui.ButtonBase().Key(key).
-							Style(style.Padding(6, 8), style.Radius(8), style.Justify(style.Start), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
-							Label(title).Tooltip(targetURL).
-							OnClick(func() {
-								c.OpenURLThen(targetURL, func(err error) {
-									if err != nil {
-										a.logAndToastError(a.tr().Error, err)
-									}
-								})
-							}).
-							Children(func() {
-								ui.Icon(ico).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-								ui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
-								ui.Text(displayURL).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.NoShrink(true))
-								ui.Icon(iconExternalLink).Style(style.FontSize(13), style.TextColor(style.Palette.Accent), style.NoShrink(true))
-							})
-					}
-
-					aboutLinkRow("set-about-website", iconGlobe, tr.SettingsWebsite, "carrydock.devyi.com", version.WebsiteURL)
-					aboutLinkRow("set-about-github", iconGitHub, tr.SettingsGitHub, "github.com/youzhiran/CarryDock", version.GitHubURL)
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					ui.Row().Style(style.Padding(4, 8), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
-						ui.Icon(iconFileText).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-						ui.Text(tr.SettingsChangelog).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-						ui.Button("").Key("set-changelog-current").Label(tr.SettingsCurrentChangelog).Children(func() {
-							ui.Icon(iconFileText).Style(style.FontSize(14), style.NoShrink(true))
-							ui.Text(tr.SettingsCurrentChangelog).Style(style.SingleLine(true))
-						}).OnClick(func() {
-							a.openChangelogModal(changelogModeCurrent)
-						})
-						ui.Button("").Key("set-changelog-latest").Label(tr.SettingsLatestChangelog).Children(func() {
-							ui.Icon(iconGlobe).Style(style.FontSize(14), style.NoShrink(true))
-							ui.Text(tr.SettingsLatestChangelog).Style(style.SingleLine(true))
-						}).OnClick(func() {
-							a.openChangelogModal(changelogModeLatest)
-						})
-					})
-
-					ui.Divider().Style(style.Background(p.cardBorder))
-
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-							ui.Text(tr.SettingsCheckUpdateOnStartup).Style(style.FontSize(13), style.FontWeight(style.Bold))
-							ui.Text(tr.SettingsCheckUpdateOnStartupMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Switch(a.setCheckUpdateOnStartup, "").Key("set-check-update-startup").
-							Label(tr.SettingsCheckUpdateOnStartup).
-							OnChange(func() {
-								enabled := a.setCheckUpdateOnStartup.Peek()
-								a.runAsync(func() {
-									if err := a.settingsSvc.SaveCheckUpdateOnStartup(enabled); err != nil {
-										a.update(func() {
-											a.logAndToastError(a.tr().Error, err)
-										})
+			})
+			ui.Dynamic(func() {
+				_ = a.settingsRev.Get()
+				if len(a.setExts) == 0 {
+					ui.Text(tr.SettingsNoExtensions).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					return
+				}
+				btnAttr, iconAttr := hoverIconAttrs(false, false, nil)
+				ui.Row().Style(style.Wrap(true), style.Gap(6)).Children(func() {
+					for _, ext := range a.setExts {
+						extCopy := ext
+						ui.Row().Key("ext-chip-"+extCopy).Style(style.Padding(4, 10), style.Radius(999), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Text("." + extCopy).Style(style.FontSize(12))
+							ui.ButtonBase().Key("ext-rm-"+extCopy).Group().
+								Style(style.Width(16), style.Height(16), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), btnAttr).
+								Label(tr.Remove).
+								OnClick(func() {
+									if len(a.setExts) <= 1 {
+										a.toast(tr.Warning, tr.SettingsExtSelectAtLeastOne)
 										return
 									}
-									logger.Info("启动检查更新开关变更: enabled=%v", enabled)
-									a.update(func() {
-										a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
-									})
-								})
+									var updated []string
+									for _, e := range a.setExts {
+										if e != extCopy {
+											updated = append(updated, e)
+										}
+									}
+									a.setExts = updated
+									a.saveExecutableSettings()
+								}).Children(func() {
+								ui.Icon(iconX).Style(style.FontSize(11), iconAttr)
 							})
-					})
+						})
+					}
+				})
+			})
+		})
+	})
+}
 
-					ui.Divider().Style(style.Background(p.cardBorder))
+func (a *App) settingsAppearanceCardView() {
+	p := palette()
+	tr := a.tr()
+	// 4. 外观与语言
+	settingsCard(iconPalette, tr.SettingsAppearance, func() {
+		// 字体选择
+		a.fontPickerView()
 
-					ui.Dynamic(func() {
-						_ = a.updateRev.Get()
-						ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
-							ui.Button("").Key("set-check-update").Disabled(a.updateChecking).Children(func() {
-								if a.updateChecking {
-									ui.Spinner().Style(style.Width(14), style.Height(14))
-								} else {
-									ui.Icon(iconRefresh).Style(style.FontSize(14))
-								}
-								ui.Text(tr.SettingsCheckUpdate).Style(style.SingleLine(true))
-							}).OnClick(func() {
-								a.startCheckForUpdate(false, false)
-							})
+		ui.Divider().Style(style.Background(p.cardBorder))
 
-							ui.Button("").Key("set-reinstall").Disabled(a.updateChecking).Children(func() {
-								ui.Icon(iconDownload).Style(style.FontSize(14))
-								ui.Text(tr.SettingsReinstallLatest).Style(style.SingleLine(true))
-							}).OnClick(func() {
-								a.reinstallConfirmOpen.Set(true)
-								a.bumpModal()
-							})
+		// 主题模式
+		a.themeModePickerView()
 
-							if a.availableUpdate != nil {
-								ui.PrimaryButton(i18n.Fmt(tr.UpdateAvailableBtnFmt, a.availableUpdate.Version)).Key("set-open-update").OnClick(func() {
-									a.openAvailableUpdateModal()
-								})
-							}
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 主题颜色
+		a.themeColorPickerView()
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 界面语言
+		zhLabel := tr.LanguageChinese
+		enLabel := tr.LanguageEnglish
+		if tr.TranslationByAI != "" {
+			if strings.HasPrefix(tr.TranslationByAI, "（") {
+				enLabel = enLabel + tr.TranslationByAI
+			} else {
+				enLabel = enLabel + " " + tr.TranslationByAI
+			}
+		}
+		initLang := zhLabel
+		if i18n.Normalize(a.setLanguage) == i18n.LangEnUS {
+			initLang = enLabel
+		}
+		langChoiceSig := ui.NewSignal(initLang)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsLanguage).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+			ui.Select(langChoiceSig, []string{zhLabel, enLabel}).Key("set-lang").Style(style.Width(240)).OnChange(func() {
+				if langChoiceSig.Peek() == enLabel {
+					a.setLanguage = string(i18n.LangEnUS)
+				} else {
+					a.setLanguage = string(i18n.LangZhCN)
+				}
+				a.saveLanguageSetting()
+			})
+		})
+	})
+}
+
+func (a *App) settingsLogCardView() {
+	p := palette()
+	tr := a.tr()
+	// 6. 日志设置
+	settingsCard(iconFileText, tr.SettingsLogSettings, func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsEnableFileLogging).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsEnableFileLoggingMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setFileLogging, "").Key("set-logging").
+				Label(tr.SettingsEnableFileLogging).
+				OnChange(func() {
+					enabled := a.setFileLogging.Peek()
+					logPath := a.setLogFilePath
+					lvl := a.setLogLevel
+					a.runAsync(func() {
+						_ = a.settingsSvc.SaveEnableFileLogging(enabled)
+						_ = logger.ConfigureWithLevel(enabled, logPath, lvl)
+						logger.Info("文件日志开关变更: enabled=%v, path=%s", enabled, logPath)
+						a.update(func() {
+							a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
 						})
 					})
 				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		a.logLevelPickerView()
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsLogFilePath).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(func() string {
+					_ = a.settingsRev.Get()
+					return a.setLogFilePath
+				}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)).Selectable()
+			})
+			ui.Button(tr.SettingsOpenFileLocation).Key("set-open-log").OnClick(func() {
+				ensureDir := winutil.SamePath(filepath.Dir(a.setLogFilePath), filepath.Dir(a.setConfigFilePath))
+				a.revealInExplorerAsync(a.setLogFilePath, ensureDir)
+			})
+		})
+	})
+}
+
+func (a *App) settingsAboutCardView(c *ui.Context) {
+	p := palette()
+	tr := a.tr()
+	// 7. 关于与更新
+	settingsCard(iconInfo, tr.SettingsAbout, func() {
+		// 版本（3 秒内连续点击 5 次解锁开发者选项）
+		ui.ButtonBase().Key("set-version-tap").
+			Style(style.Padding(6, 8), style.Radius(8), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
+			Label(tr.SettingsVersion).
+			OnClick(func() {
+				a.handleVersionTap()
+			}).
+			Children(func() {
+				if a.appIcon != nil {
+					ui.Image(a.appIcon).Fit(ui.Contain).Style(style.Width(24), style.Height(24), style.Radius(6), style.NoShrink(true))
+				}
+				ui.Text(tr.SettingsVersion).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+				pillBadge(version.FullVersion(), p.subtleBg, style.Palette.Text)
+			})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Padding(4, 8), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsBuildTime).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+			ui.Text(version.DisplayBuildTime()).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+		})
+
+		aboutLinkRow := func(key string, ico *ui.SVG, title, displayURL, targetURL string) {
+			ui.Divider().Style(style.Background(p.cardBorder))
+
+			ui.ButtonBase().Key(key).
+				Style(style.Padding(6, 8), style.Radius(8), style.Justify(style.Start), style.Align(style.Center), style.Gap(10), style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.SurfaceHover))).
+				Label(title).Tooltip(targetURL).
+				OnClick(func() {
+					c.OpenURLThen(targetURL, func(err error) {
+						if err != nil {
+							a.logAndToastError(a.tr().Error, err)
+						}
+					})
+				}).
+				Children(func() {
+					ui.Icon(ico).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+					ui.Text(displayURL).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.NoShrink(true))
+					ui.Icon(iconExternalLink).Style(style.FontSize(13), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+				})
+		}
+
+		aboutLinkRow("set-about-website", iconGlobe, tr.SettingsWebsite, "carrydock.devyi.com", version.WebsiteURL)
+		aboutLinkRow("set-about-github", iconGitHub, tr.SettingsGitHub, "github.com/youzhiran/CarryDock", version.GitHubURL)
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Padding(4, 8), style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Icon(iconFileText).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			ui.Text(tr.SettingsChangelog).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+			ui.Button("").Key("set-changelog-current").Label(tr.SettingsCurrentChangelog).Children(func() {
+				ui.Icon(iconFileText).Style(style.FontSize(14), style.NoShrink(true))
+				ui.Text(tr.SettingsCurrentChangelog).Style(style.SingleLine(true))
+			}).OnClick(func() {
+				a.openChangelogModal(changelogModeCurrent)
+			})
+			ui.Button("").Key("set-changelog-latest").Label(tr.SettingsLatestChangelog).Children(func() {
+				ui.Icon(iconGlobe).Style(style.FontSize(14), style.NoShrink(true))
+				ui.Text(tr.SettingsLatestChangelog).Style(style.SingleLine(true))
+			}).OnClick(func() {
+				a.openChangelogModal(changelogModeLatest)
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsCheckUpdateOnStartup).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsCheckUpdateOnStartupMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setCheckUpdateOnStartup, "").Key("set-check-update-startup").
+				Label(tr.SettingsCheckUpdateOnStartup).
+				OnChange(func() {
+					enabled := a.setCheckUpdateOnStartup.Peek()
+					a.runAsync(func() {
+						if err := a.settingsSvc.SaveCheckUpdateOnStartup(enabled); err != nil {
+							a.update(func() {
+								a.logAndToastError(a.tr().Error, err)
+							})
+							return
+						}
+						logger.Info("启动检查更新开关变更: enabled=%v", enabled)
+						a.update(func() {
+							a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
+						})
+					})
+				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Dynamic(func() {
+			_ = a.updateRev.Get()
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				ui.Button("").Key("set-check-update").Disabled(a.updateChecking).Children(func() {
+					if a.updateChecking {
+						ui.Spinner().Style(style.Width(14), style.Height(14))
+					} else {
+						ui.Icon(iconRefresh).Style(style.FontSize(14))
+					}
+					ui.Text(tr.SettingsCheckUpdate).Style(style.SingleLine(true))
+				}).OnClick(func() {
+					a.startCheckForUpdate(false, false)
+				})
+
+				ui.Button("").Key("set-reinstall").Disabled(a.updateChecking).Children(func() {
+					ui.Icon(iconDownload).Style(style.FontSize(14))
+					ui.Text(tr.SettingsReinstallLatest).Style(style.SingleLine(true))
+				}).OnClick(func() {
+					a.reinstallConfirmOpen.Set(true)
+					a.bumpModal()
+				})
+
+				if a.availableUpdate != nil {
+					ui.PrimaryButton(i18n.Fmt(tr.UpdateAvailableBtnFmt, a.availableUpdate.Version)).Key("set-open-update").OnClick(func() {
+						a.openAvailableUpdateModal()
+					})
+				}
 			})
 		})
 	})

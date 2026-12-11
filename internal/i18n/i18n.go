@@ -350,6 +350,17 @@ type Strings struct {
 
 	// Settings
 	SettingsTitle                    string
+	SettingsBack                     string
+	SettingsNavStorage               string
+	SettingsNavStorageDesc           string
+	SettingsNavArchive               string
+	SettingsNavArchiveDesc           string
+	SettingsNavAppearance            string
+	SettingsNavAppearanceDesc        string
+	SettingsNavLauncher              string
+	SettingsNavLauncherDesc          string
+	SettingsNavAbout                 string
+	SettingsNavAboutDesc             string
 	SettingsDevHint                  string
 	SettingsDevHintContent           string
 	SettingsStorage                  string
@@ -1058,6 +1069,17 @@ var zhStrings = Strings{
 	DialogNoExecutable:     "未找到可执行文件",
 
 	SettingsTitle:                    "设置",
+	SettingsBack:                     "返回",
+	SettingsNavStorage:               "存储与路径",
+	SettingsNavStorageDesc:           "管理软件安装目录、归档目录与便携相对路径模式",
+	SettingsNavArchive:               "归档与识别",
+	SettingsNavArchiveDesc:           "配置压缩包解压策略、7-Zip 环境与可执行文件扫描规则",
+	SettingsNavAppearance:            "外观与语言",
+	SettingsNavAppearanceDesc:        "自定义界面字体、浅色/深色主题、主题色与显示语言",
+	SettingsNavLauncher:              "磁贴启动器",
+	SettingsNavLauncherDesc:          "配置全局呼出快捷键、悬浮面板行为、窗口关闭方式与网格列数",
+	SettingsNavAbout:                 "日志与关于",
+	SettingsNavAboutDesc:             "管理运行日志文件、输出级别、版本信息与应用更新",
 	SettingsDevHint:                  "提示",
 	SettingsDevHintContent:           "目前为开发版本，如遇异常请反馈。",
 	SettingsStorage:                  "存储",
@@ -1484,7 +1506,7 @@ var enStrings = Strings{
 
 	LanguageChinese: "简体中文",
 	LanguageEnglish: "English",
-	TranslationByAI: "",
+	TranslationByAI: "(AI Translated)",
 
 	HomeManagedSoftware:        "Managed Software",
 	HomeUnmanagedFolders:       "Unmanaged Folders",
@@ -1760,6 +1782,17 @@ var enStrings = Strings{
 	DialogNoExecutable:     "No executables found",
 
 	SettingsTitle:                    "Settings",
+	SettingsBack:                     "Back",
+	SettingsNavStorage:               "Storage & Paths",
+	SettingsNavStorageDesc:           "Configure install directory, archive folder, and portable relative paths",
+	SettingsNavArchive:               "Archives & Detection",
+	SettingsNavArchiveDesc:           "Configure archive extraction, 7-Zip diagnostics, and executable scanning",
+	SettingsNavAppearance:            "Appearance & Language",
+	SettingsNavAppearanceDesc:        "Customize app font, light/dark theme, accent color, and display language",
+	SettingsNavLauncher:              "Tile Launcher",
+	SettingsNavLauncherDesc:          "Configure global hotkey, floating panel behavior, close action, and grid columns",
+	SettingsNavAbout:                 "Logs & About",
+	SettingsNavAboutDesc:             "Manage file logging, log verbosity, version info, and app updates",
 	SettingsDevHint:                  "Notice",
 	SettingsDevHintContent:           "This is currently a development version. Please report any issues you encounter.",
 	SettingsStorage:                  "Storage",
