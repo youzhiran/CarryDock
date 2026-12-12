@@ -5,7 +5,7 @@ go 1.27.4
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.11
+	github.com/egoist/mygo v1.0.0-beta.12
 	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
