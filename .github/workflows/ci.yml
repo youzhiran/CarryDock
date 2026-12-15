@@ -15,6 +15,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -46,9 +48,12 @@ jobs:
             $buildNum = $defaultBuild
           }
 
-          # 同步版本号到 mygo.json（用于 Windows PE 版本信息）
+          $isPrerelease = if ($ver.Contains("-") -or $buildNum.Contains("-")) { "true" } else { "false" }
+          $peVer = $ver.Split("-")[0]
+
+          # 同步版本号到 mygo.json（用于 Windows PE 版本信息，仅保留 x.y.z 纯数字核心版本）
           $cfg = Get-Content mygo.json -Raw | ConvertFrom-Json
-          $cfg.version = $ver
+          $cfg.version = $peVer
           $cfg | ConvertTo-Json -Depth 10 | Set-Content mygo.json -Encoding UTF8
 
           # 通过 MYGO_LDFLAGS 向 internal/version 注入版本号、构建号与构建时间
@@ -71,6 +76,7 @@ jobs:
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "build_num=$buildNum" >> $env:GITHUB_OUTPUT
           echo "build_time=$now" >> $env:GITHUB_OUTPUT
+          echo "is_prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
 
       - name: Generate Release Notes
         id: notes
@@ -81,6 +87,8 @@ jobs:
             -Version "${{ steps.build.outputs.version }}" `
             -BuildNum "${{ steps.build.outputs.build_num }}" `
             -BuildTime "${{ steps.build.outputs.build_time }}" `
+            -IsPrerelease "${{ steps.build.outputs.is_prerelease }}" `
+            -Repository "${{ github.repository }}" `
             -OutputPath "dist/release-notes.md"
           echo "notes_file=dist/release-notes.md" >> $env:GITHUB_OUTPUT
 
@@ -98,3 +106,50 @@ jobs:
         with:
           files: ${{ steps.build.outputs.zip_file }}
           body_path: ${{ steps.notes.outputs.notes_file }}
+          prerelease: ${{ steps.build.outputs.is_prerelease == 'true' }}
+
+      - name: Prune Old Prereleases
+        if: startsWith(github.ref, 'refs/tags/v') && steps.build.outputs.is_prerelease == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $repo = "${{ github.repository }}"
+          $currentTag = "${{ github.ref_name }}"
+          $headers = @{
+            Authorization          = "Bearer $env:GITHUB_TOKEN"
+            Accept                 = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+
+          $toDelete = @()
+          $page = 1
+          while ($true) {
+            $releases = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100&page=$page" -Headers $headers -Method Get)
+            if ($releases.Count -eq 0) {
+              break
+            }
+            foreach ($rel in $releases) {
+              if ($rel.prerelease -and $rel.tag_name -ne $currentTag) {
+                $toDelete += $rel
+              }
+            }
+            if ($releases.Count -lt 100) {
+              break
+            }
+            $page++
+          }
+
+          foreach ($rel in $toDelete) {
+            Write-Host "Deleting old prerelease: $($rel.tag_name) (id=$($rel.id))"
+            Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)" -Headers $headers -Method Delete | Out-Null
+
+            if (-not [string]::IsNullOrWhiteSpace($rel.tag_name)) {
+              $encodedTag = [System.Uri]::EscapeDataString($rel.tag_name)
+              try {
+                Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/git/refs/tags/$encodedTag" -Headers $headers -Method Delete | Out-Null
+                Write-Host "Deleted old prerelease tag: $($rel.tag_name)"
+              } catch {
+                Write-Warning "Failed to delete tag $($rel.tag_name): $_"
+              }
+            }
+          }

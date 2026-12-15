@@ -4,6 +4,8 @@ param(
     [string]$Version = "",
     [string]$BuildNum = "",
     [string]$BuildTime = "",
+    [string]$IsPrerelease = "false",
+    [string]$Repository = "",
     [string]$OutputPath = "dist/release-notes.md"
 )
 
@@ -12,6 +14,150 @@ $ErrorActionPreference = "Stop"
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $unreleasedZh = -join [char[]]@(0x672A, 0x53D1, 0x5E03)
+$prereleaseSinceHeadingPrefix = -join [char[]]@(0x9884, 0x53D1, 0x5E03, 0x66F4, 0x65B0, 0x65E5, 0x5FD7, 0xFF08, 0x81EA, 0x0020)
+$prereleaseSinceHeadingSuffix = -join [char[]]@(0x0020, 0x4EE5, 0x6765, 0xFF09)
+$prereleaseRecentHeading = -join [char[]]@(0x9884, 0x53D1, 0x5E03, 0x66F4, 0x65B0, 0x65E5, 0x5FD7, 0xFF08, 0x6700, 0x8FD1, 0x63D0, 0x4EA4, 0xFF09)
+$noNewCommitsPrefix = -join [char[]]@(0x6682, 0x65E0, 0x65B0, 0x589E, 0x4EE3, 0x7801, 0x63D0, 0x4EA4)
+$sameAsPrefix = -join [char[]]@(0xFF08, 0x4E0E, 0x0020)
+$sameAsSuffix = -join [char[]]@(0x0020, 0x4E00, 0x81F4, 0xFF09)
+$fullCompareLabel = -join [char[]]@(0x5B8C, 0x6574, 0x53D8, 0x66F4, 0x5BF9, 0x6BD4)
+
+function Invoke-GitUtf8 {
+    param([string[]]$GitArgs)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $escaped = foreach ($a in $GitArgs) {
+        if ($a -match '[\s"]') {
+            '"' + ($a -replace '"', '\"') + '"'
+        } else {
+            $a
+        }
+    }
+    $psi.Arguments = [string]::Join(" ", $escaped)
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $utf8NoBom
+    $psi.StandardErrorEncoding = $utf8NoBom
+    $psi.WorkingDirectory = (Get-Location).Path
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    return [PSCustomObject]@{
+        ExitCode = $proc.ExitCode
+        StdOut   = $stdout
+        StdErr   = $stderr
+    }
+}
+
+function Build-PrereleaseNotesFromGit {
+    param(
+        [string]$CurrentTag,
+        [string]$Repo
+    )
+
+    # 1. Prefer the nearest ancestor stable tag (v* without '-') excluding CurrentTag
+    $baseTag = ""
+    $describeStableArgs = @("describe", "--tags", "--abbrev=0", "--match", "v*", "--exclude", "*-*")
+    if (-not [string]::IsNullOrWhiteSpace($CurrentTag)) {
+        $describeStableArgs += @("--exclude", $CurrentTag)
+    }
+    $describeStableArgs += "HEAD"
+    $res = Invoke-GitUtf8 -GitArgs $describeStableArgs
+    if ($res.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($res.StdOut)) {
+        $baseTag = $res.StdOut.Trim()
+    }
+
+    # 2. Fallback to any nearest ancestor v* tag excluding CurrentTag
+    if ([string]::IsNullOrWhiteSpace($baseTag)) {
+        $describeAnyArgs = @("describe", "--tags", "--abbrev=0", "--match", "v*")
+        if (-not [string]::IsNullOrWhiteSpace($CurrentTag)) {
+            $describeAnyArgs += @("--exclude", $CurrentTag)
+        }
+        $describeAnyArgs += "HEAD"
+        $res = Invoke-GitUtf8 -GitArgs $describeAnyArgs
+        if ($res.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($res.StdOut)) {
+            $baseTag = $res.StdOut.Trim()
+        }
+    }
+
+    # 3. Collect commit entries (prefer --no-merges, fallback to including merges if empty)
+    $rawLog = ""
+    if (-not [string]::IsNullOrWhiteSpace($baseTag)) {
+        $range = "$baseTag..HEAD"
+        $logRes = Invoke-GitUtf8 -GitArgs @("-c", "i18n.logOutputEncoding=utf-8", "log", "--no-merges", "--pretty=format:%h%x09%s", $range)
+        if ($logRes.ExitCode -eq 0) {
+            $rawLog = $logRes.StdOut
+        }
+        if ([string]::IsNullOrWhiteSpace($rawLog)) {
+            $logRes = Invoke-GitUtf8 -GitArgs @("-c", "i18n.logOutputEncoding=utf-8", "log", "--pretty=format:%h%x09%s", $range)
+            if ($logRes.ExitCode -eq 0) {
+                $rawLog = $logRes.StdOut
+            }
+        }
+    } else {
+        $logRes = Invoke-GitUtf8 -GitArgs @("-c", "i18n.logOutputEncoding=utf-8", "log", "-n", "30", "--no-merges", "--pretty=format:%h%x09%s", "HEAD")
+        if ($logRes.ExitCode -eq 0) {
+            $rawLog = $logRes.StdOut
+        }
+    }
+
+    $commitLines = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($rawLog)) {
+        foreach ($line in ($rawLog -split "`r?`n")) {
+            if ([string]::IsNullOrWhiteSpace($line)) {
+                continue
+            }
+            $parts = $line -split "`t", 2
+            if ($parts.Count -eq 2) {
+                $hash = $parts[0].Trim()
+                $subject = $parts[1].Trim()
+                if (-not [string]::IsNullOrWhiteSpace($subject)) {
+                    $commitLines.Add("- $subject (``$hash``)")
+                }
+            } else {
+                $commitLines.Add("- $($line.Trim())")
+            }
+        }
+    }
+
+    $bodyLines = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($baseTag)) {
+        $bodyLines.Add("### $prereleaseSinceHeadingPrefix``$baseTag``$prereleaseSinceHeadingSuffix")
+    } else {
+        $bodyLines.Add("### $prereleaseRecentHeading")
+    }
+    $bodyLines.Add("")
+
+    if ($commitLines.Count -gt 0) {
+        foreach ($cl in $commitLines) {
+            $bodyLines.Add($cl)
+        }
+    } else {
+        if (-not [string]::IsNullOrWhiteSpace($baseTag)) {
+            $bodyLines.Add("- $noNewCommitsPrefix$sameAsPrefix``$baseTag``$sameAsSuffix")
+        } else {
+            $bodyLines.Add("- $noNewCommitsPrefix")
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($Repo) -and -not [string]::IsNullOrWhiteSpace($baseTag) -and -not [string]::IsNullOrWhiteSpace($CurrentTag) -and $CurrentTag.StartsWith("v")) {
+        $escapedBase = [System.Uri]::EscapeDataString($baseTag)
+        $escapedCur = [System.Uri]::EscapeDataString($CurrentTag)
+        $bodyLines.Add("")
+        $bodyLines.Add("**$fullCompareLabel**: https://github.com/$Repo/compare/$escapedBase...$escapedCur")
+    }
+
+    return [PSCustomObject]@{
+        BaseTag = $baseTag
+        Count   = $commitLines.Count
+        Body    = ([string]::Join("`n", $bodyLines)).Trim()
+    }
+}
 
 function Normalize-VersionKey {
     param([string]$Raw)
@@ -93,40 +239,58 @@ $fullVer = if (-not [string]::IsNullOrWhiteSpace($cleanVer) -and -not [string]::
     $cleanVer
 }
 
-$matchedSection = $null
+$isPre = $false
+if (-not [string]::IsNullOrWhiteSpace($IsPrerelease)) {
+    $isPre = $IsPrerelease.Trim().Equals("true", [System.StringComparison]::OrdinalIgnoreCase)
+} elseif ($Version.Contains("-") -or $BuildNum.Contains("-") -or $Tag.Contains("-")) {
+    $isPre = $true
+}
 
-# 1. Exact match against full tag or Version+BuildNum
-$exactCandidates = @()
-if (-not [string]::IsNullOrWhiteSpace($cleanTag)) { $exactCandidates += $cleanTag }
-if (-not [string]::IsNullOrWhiteSpace($fullVer)) { $exactCandidates += $fullVer }
-foreach ($cand in $exactCandidates) {
-    $hit = $sections | Where-Object { $_.Key -ieq $cand -and -not [string]::IsNullOrWhiteSpace($_.Body) } | Select-Object -First 1
-    if ($hit) {
-        $matchedSection = $hit
-        break
+$matchedSection = $null
+$matchedLabel = "fallback"
+
+if ($isPre) {
+    $gitNotes = Build-PrereleaseNotesFromGit -CurrentTag $Tag -Repo $Repository
+    $matchedSection = [PSCustomObject]@{
+        Key  = if (-not [string]::IsNullOrWhiteSpace($gitNotes.BaseTag)) { "git-log:$($gitNotes.BaseTag)..HEAD($($gitNotes.Count))" } else { "git-log:recent($($gitNotes.Count))" }
+        Body = $gitNotes.Body
     }
 }
 
-# 2. Match short version (exact Version or unique Version+* entry)
-if (-not $matchedSection -and -not [string]::IsNullOrWhiteSpace($cleanVer)) {
-    $hit = $sections | Where-Object { $_.Key -ieq $cleanVer -and -not [string]::IsNullOrWhiteSpace($_.Body) } | Select-Object -First 1
-    if (-not $hit) {
-        $prefix = "$cleanVer+"
-        $prefixHits = @($sections | Where-Object { $_.Key.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not [string]::IsNullOrWhiteSpace($_.Body) })
-        if ($prefixHits.Count -eq 1) {
-            $hit = $prefixHits[0]
+if (-not $matchedSection) {
+    # 1. Exact match against full tag or Version+BuildNum
+    $exactCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($cleanTag)) { $exactCandidates += $cleanTag }
+    if (-not [string]::IsNullOrWhiteSpace($fullVer)) { $exactCandidates += $fullVer }
+    foreach ($cand in $exactCandidates) {
+        $hit = $sections | Where-Object { $_.Key -ieq $cand -and -not [string]::IsNullOrWhiteSpace($_.Body) } | Select-Object -First 1
+        if ($hit) {
+            $matchedSection = $hit
+            break
         }
     }
-    if ($hit) {
-        $matchedSection = $hit
-    }
-}
 
-# 3. Fallback to non-empty Unreleased section
-if (-not $matchedSection) {
-    $matchedSection = $sections | Where-Object {
-        ($_.Key -ieq "unreleased" -or $_.Key -eq $unreleasedZh) -and -not [string]::IsNullOrWhiteSpace($_.Body)
-    } | Select-Object -First 1
+    # 2. Match short version (exact Version or unique Version+* entry)
+    if (-not $matchedSection -and -not [string]::IsNullOrWhiteSpace($cleanVer)) {
+        $hit = $sections | Where-Object { $_.Key -ieq $cleanVer -and -not [string]::IsNullOrWhiteSpace($_.Body) } | Select-Object -First 1
+        if (-not $hit) {
+            $prefix = "$cleanVer+"
+            $prefixHits = @($sections | Where-Object { $_.Key.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and -not [string]::IsNullOrWhiteSpace($_.Body) })
+            if ($prefixHits.Count -eq 1) {
+                $hit = $prefixHits[0]
+            }
+        }
+        if ($hit) {
+            $matchedSection = $hit
+        }
+    }
+
+    # 3. Fallback to non-empty Unreleased section
+    if (-not $matchedSection) {
+        $matchedSection = $sections | Where-Object {
+            ($_.Key -ieq "unreleased" -or $_.Key -eq $unreleasedZh) -and -not [string]::IsNullOrWhiteSpace($_.Body)
+        } | Select-Object -First 1
+    }
 }
 
 $displayVersion = if (-not [string]::IsNullOrWhiteSpace($fullVer)) {
