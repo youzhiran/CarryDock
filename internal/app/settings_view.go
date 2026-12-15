@@ -36,6 +36,8 @@ func (a *App) loadSettingsSnapshot() {
 
 	a.setSavedRemoveNested = a.settingsSvc.GetRemoveNestedFoldersEnabled()
 	a.setRemoveNested.Set(a.setSavedRemoveNested)
+	a.setRetainCatalogArchives.Set(a.settingsSvc.GetRetainCatalogArchives())
+	a.setCatalogGitHubMirror.Set(a.settingsSvc.GetCatalogGitHubMirror())
 
 	a.setSavedMaxDepth = a.settingsSvc.GetExecutableSearchMaxDepth()
 	a.setMaxDepth = a.setSavedMaxDepth
@@ -693,6 +695,48 @@ func (a *App) settingsArchiveCardView() {
 				OnChange(func() {
 					a.saveArchiveHandling()
 				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsRetainCatalogArchives).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsRetainCatalogArchivesDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setRetainCatalogArchives, "").Key("set-retain-catalog-archives").
+				Label(tr.SettingsRetainCatalogArchives).
+				OnChange(func() {
+					val := a.setRetainCatalogArchives.Peek()
+					if err := a.settingsSvc.SaveRetainCatalogArchives(val); err != nil {
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					a.toast(tr.Success, tr.SettingsArchiveHandlingSaved)
+				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(tr.CatalogMirrorLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.CatalogMirrorDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.setCatalogGitHubMirror).
+					Placeholder(tr.CatalogMirrorPlaceholder).
+					Key("set-catalog-mirror").
+					Style(style.Grow(1))
+				ui.Button(tr.Save).Key("set-catalog-mirror-save").OnClick(func() {
+					raw := a.setCatalogGitHubMirror.Peek()
+					if err := a.settingsSvc.SaveCatalogGitHubMirror(raw); err != nil {
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					norm := a.settingsSvc.GetCatalogGitHubMirror()
+					a.setCatalogGitHubMirror.Set(norm)
+					a.toast(tr.Success, tr.CatalogMirrorSaved)
+				})
+			})
 		})
 
 		ui.Divider().Style(style.Background(p.cardBorder))

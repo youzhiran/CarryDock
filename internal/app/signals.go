@@ -77,6 +77,7 @@ func (a *App) initSignals() {
 	a.toastSeq = ui.NewSignal(uint64(0))
 	a.homeRev = ui.NewSignal(uint64(0))
 	a.archiveRev = ui.NewSignal(uint64(0))
+	a.catalogRev = ui.NewSignal(uint64(0))
 	a.settingsRev = ui.NewSignal(uint64(0))
 	a.launcherRev = ui.NewSignal(uint64(0))
 	a.metaRev = ui.NewSignal(uint64(0))
@@ -99,6 +100,8 @@ func (a *App) initSignals() {
 	a.setInstallPath = ui.NewSignal("")
 	a.setArchivePath = ui.NewSignal("")
 	a.setRemoveNested = ui.NewSignal(false)
+	a.setRetainCatalogArchives = ui.NewSignal(true)
+	a.setCatalogGitHubMirror = ui.NewSignal("")
 	a.setFileLogging = ui.NewSignal(false)
 	a.setCheckUpdateOnStartup = ui.NewSignal(false)
 	a.setCheckPrerelease = ui.NewSignal(false)
@@ -187,6 +190,19 @@ func (a *App) initSignals() {
 	a.maintModalOpen = ui.NewSignal(false)
 	a.maintIgnoreUnchecked = ui.NewSignal(false)
 	a.maintScroll = ui.NewScrollState()
+
+	a.catalogSearch = ui.NewSignal("")
+	a.catalogFocusSearchSeq = ui.NewSignal(uint64(0))
+	a.catalogScrollState = ui.NewScrollState()
+	a.catalogFilter = catalogFilterAll
+	a.catalogDetailModalOpen = ui.NewSignal(false)
+	a.catalogInstallProgress = ui.NewSignal(0.0)
+	a.catalogSourcesModalOpen = ui.NewSignal(false)
+	a.catalogNewSourceKind = ui.NewSignal("native")
+	a.catalogNewSourceName = ui.NewSignal("")
+	a.catalogNewSourceLoc = ui.NewSignal("")
+	a.catalogNewSourceBranch = ui.NewSignal("")
+	a.catalogDropSourceModalOpen = ui.NewSignal(false)
 }
 
 func (a *App) bumpHome() {
@@ -194,6 +210,7 @@ func (a *App) bumpHome() {
 	bumpSig(a.homeRev)
 }
 func (a *App) bumpArchive()  { bumpSig(a.archiveRev) }
+func (a *App) bumpCatalog()  { bumpSig(a.catalogRev) }
 func (a *App) bumpSettings() { bumpSig(a.settingsRev) }
 func (a *App) bumpLauncher() {
 	a.reconcileCacheValid = false
@@ -206,6 +223,7 @@ func (a *App) bumpModal()  { bumpSig(a.modalRev) }
 func (a *App) bumpAll() {
 	a.bumpHome()
 	a.bumpArchive()
+	a.bumpCatalog()
 	a.bumpSettings()
 	a.bumpLauncher()
 	a.bumpMeta()

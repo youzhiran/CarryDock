@@ -461,7 +461,7 @@ func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, req
 }
 
 type parsedVersion struct {
-	core       [3]int
+	core       []int
 	prerelease string
 	buildNum   int
 	hasBuild   bool
@@ -479,7 +479,7 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// parseVersion 解析版本号，兼容标准 SemVer（v0.9.8-beta.1+113）及构建号前置写法（v0.9.8+113-beta.1）。
+// parseVersion 解析版本号，兼容标准 SemVer（v0.9.8-beta.1+113）、构建号前置写法（v0.9.8+113-beta.1）以及四段及以上的数字版本号（如 1.4.1.1026）。
 func parseVersion(raw string) parsedVersion {
 	v := strings.TrimSpace(raw)
 	if len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
@@ -518,15 +518,16 @@ func parseVersion(raw string) parsedVersion {
 	}
 
 	parts := strings.Split(coreStr, ".")
-	for i := 0; i < 3 && i < len(parts); i++ {
-		pv.core[i], _ = strconv.Atoi(parts[i])
+	pv.core = make([]int, len(parts))
+	for i, part := range parts {
+		pv.core[i], _ = strconv.Atoi(strings.TrimSpace(part))
 	}
 	return pv
 }
 
 // CompareVersions 比较两个版本号大小；返回 >0 表示 a > b，<0 表示 a < b，0 表示相等。
 // 当双方均携带 +buildNumber 且构建号不同时优先比较构建号；
-// 否则按 SemVer (x.y.z) 与预发布标识（正式版 > 预发布版，如 1.0.0 > 1.0.0-rc.1 > 1.0.0-beta.2 > 1.0.0-beta.1）比较。
+// 否则按多段数字主版本（支持 SemVer x.y.z、Windows 四段版本 x.y.z.w 等，缺失低位按 0 补齐）与预发布标识（正式版 > 预发布版，如 1.0.0 > 1.0.0-rc.1 > 1.0.0-beta.2 > 1.0.0-beta.1）比较。
 func CompareVersions(a, b string) int {
 	pa, pb := parseVersion(a), parseVersion(b)
 	if pa.hasBuild && pb.hasBuild && pa.buildNum != pb.buildNum {
@@ -535,9 +536,17 @@ func CompareVersions(a, b string) int {
 		}
 		return -1
 	}
-	for i := range 3 {
-		if pa.core[i] != pb.core[i] {
-			if pa.core[i] > pb.core[i] {
+	limit := max(len(pa.core), len(pb.core))
+	for i := range limit {
+		va, vb := 0, 0
+		if i < len(pa.core) {
+			va = pa.core[i]
+		}
+		if i < len(pb.core) {
+			vb = pb.core[i]
+		}
+		if va != vb {
+			if va > vb {
 				return 1
 			}
 			return -1

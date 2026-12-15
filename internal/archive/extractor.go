@@ -35,6 +35,7 @@ const (
 	FormatXz
 	FormatRar
 	FormatSevenZip
+	FormatSFX
 )
 
 // String 返回格式简称。
@@ -60,6 +61,8 @@ func (f Format) String() string {
 		return "rar"
 	case FormatSevenZip:
 		return "7z"
+	case FormatSFX:
+		return "sfx"
 	default:
 		return "unknown"
 	}
@@ -145,6 +148,8 @@ func Extract(archivePath, destination string, format Format) error {
 		return extractWith7z(archivePath, destination, "RAR")
 	case FormatSevenZip:
 		return extractWith7z(archivePath, destination, "7Z")
+	case FormatSFX:
+		return extractWith7z(archivePath, destination, "SFX")
 	default:
 		return fmt.Errorf("不支持的归档格式: %s", format)
 	}

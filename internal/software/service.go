@@ -74,6 +74,10 @@ type PendingAddition struct {
 	PreservedLaunchPresets   []model.LaunchPreset
 	PreservedPathEntries     []string
 	PreservedInstallPath     string
+	CatalogSourceID          string
+	CatalogPackageID         string
+	CatalogVersion           string
+	PersistPaths             []string
 }
 
 // DuplicateInfo 描述添加或还原时检测到的重复冲突或版本更新信息。
@@ -1095,9 +1099,13 @@ func (s *Service) addFromDirectory(
 		if createdArchive {
 			_ = os.Remove(targetArchivePath)
 		}
+		carryover.rollbackPersist()
 		return AddResult{Type: AddError, Err: fmt.Errorf("移动安装目录失败: %w", err)}
 	}
 	cleanupStaging = false
+	if err := carryover.restorePersist(destDir); err != nil {
+		logger.Warn("恢复软件升级保留数据出现错误 (%s): %v", softwareName, err)
+	}
 
 	// 将找到的可执行路径重映射到最终 destDir。
 	mappedExecs := make([]string, 0, len(executables))
@@ -1141,6 +1149,10 @@ func (s *Service) addFromDirectory(
 			PreservedLaunchPresets:   carryover.launchPresets,
 			PreservedPathEntries:     carryover.pathEntries,
 			PreservedInstallPath:     carryover.oldInstallPath,
+			CatalogSourceID:          carryover.catalogSourceID,
+			CatalogPackageID:         carryover.catalogPackageID,
+			CatalogVersion:           carryover.catalogVersion,
+			PersistPaths:             carryover.persistPaths,
 		}, selectedExe); err != nil {
 			return AddResult{Type: AddError, Err: err}
 		}
@@ -1165,6 +1177,10 @@ func (s *Service) addFromDirectory(
 			PreservedLaunchPresets:   carryover.launchPresets,
 			PreservedPathEntries:     carryover.pathEntries,
 			PreservedInstallPath:     carryover.oldInstallPath,
+			CatalogSourceID:          carryover.catalogSourceID,
+			CatalogPackageID:         carryover.catalogPackageID,
+			CatalogVersion:           carryover.catalogVersion,
+			PersistPaths:             carryover.persistPaths,
 		},
 	}
 }
@@ -1430,9 +1446,13 @@ func (s *Service) addFromArchiveFile(
 		if createdArchive {
 			_ = os.Remove(targetArchivePath)
 		}
+		carryover.rollbackPersist()
 		return AddResult{Type: AddError, Err: fmt.Errorf("移动解压目录失败: %w", err)}
 	}
 	cleanupStaging = false
+	if err := carryover.restorePersist(destDir); err != nil {
+		logger.Warn("恢复软件升级保留数据出现错误 (%s): %v", softwareName, err)
+	}
 
 	// 将找到的可执行路径重映射到最终 destDir。
 	mappedExecs := make([]string, 0, len(executables))
@@ -1480,6 +1500,10 @@ func (s *Service) addFromArchiveFile(
 			PreservedLaunchPresets:   carryover.launchPresets,
 			PreservedPathEntries:     carryover.pathEntries,
 			PreservedInstallPath:     carryover.oldInstallPath,
+			CatalogSourceID:          carryover.catalogSourceID,
+			CatalogPackageID:         carryover.catalogPackageID,
+			CatalogVersion:           carryover.catalogVersion,
+			PersistPaths:             carryover.persistPaths,
 		}, selectedExe); err != nil {
 			return AddResult{Type: AddError, Err: err}
 		}
@@ -1504,6 +1528,10 @@ func (s *Service) addFromArchiveFile(
 			PreservedLaunchPresets:   carryover.launchPresets,
 			PreservedPathEntries:     carryover.pathEntries,
 			PreservedInstallPath:     carryover.oldInstallPath,
+			CatalogSourceID:          carryover.catalogSourceID,
+			CatalogPackageID:         carryover.catalogPackageID,
+			CatalogVersion:           carryover.catalogVersion,
+			PersistPaths:             carryover.persistPaths,
 		},
 	}
 }
@@ -1625,6 +1653,7 @@ func (s *Service) addFromExecutableFile(
 		if createdArchive {
 			_ = os.Remove(targetArchivePath)
 		}
+		carryover.rollbackPersist()
 		return AddResult{Type: AddError, Err: err}
 	}
 	destExe := filepath.Join(destDir, base)
@@ -1633,7 +1662,11 @@ func (s *Service) addFromExecutableFile(
 		if createdArchive {
 			_ = os.Remove(targetArchivePath)
 		}
+		carryover.rollbackPersist()
 		return AddResult{Type: AddError, Err: err}
+	}
+	if err := carryover.restorePersist(destDir); err != nil {
+		logger.Warn("恢复软件升级保留数据出现错误 (%s): %v", softwareName, err)
 	}
 
 	backupPath := ""
@@ -1658,6 +1691,10 @@ func (s *Service) addFromExecutableFile(
 		PreservedLaunchPresets:   carryover.launchPresets,
 		PreservedPathEntries:     carryover.pathEntries,
 		PreservedInstallPath:     carryover.oldInstallPath,
+		CatalogSourceID:          carryover.catalogSourceID,
+		CatalogPackageID:         carryover.catalogPackageID,
+		CatalogVersion:           carryover.catalogVersion,
+		PersistPaths:             carryover.persistPaths,
 	}, destExe); err != nil {
 		return AddResult{Type: AddError, Err: err}
 	}
@@ -1679,6 +1716,8 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	var prevLaunchPresets []model.LaunchPreset
 	var prevPathEntries []string
 	var prevInstallPath string
+	var prevCatalogSourceID, prevCatalogPackageID, prevCatalogVersion string
+	var prevPersistPaths []string
 	filtered := make([]model.Software, 0, len(list))
 	for _, item := range list {
 		if winutil.SamePath(item.InstallPath, pending.InstallPath) {
@@ -1692,6 +1731,10 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 			prevLaunchPresets = cloneLaunchPresets(item.LaunchPresets)
 			prevPathEntries = slices.Clone(item.PathEntries)
 			prevInstallPath = item.InstallPath
+			prevCatalogSourceID = item.CatalogSourceID
+			prevCatalogPackageID = item.CatalogPackageID
+			prevCatalogVersion = item.CatalogVersion
+			prevPersistPaths = slices.Clone(item.PersistPaths)
 			continue
 		}
 		filtered = append(filtered, item)
@@ -1772,22 +1815,40 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 		}
 	}
 
+	catalogSourceID := strings.TrimSpace(pending.CatalogSourceID)
+	if catalogSourceID == "" {
+		catalogSourceID = strings.TrimSpace(prevCatalogSourceID)
+	}
+	catalogPackageID := strings.TrimSpace(pending.CatalogPackageID)
+	if catalogPackageID == "" {
+		catalogPackageID = strings.TrimSpace(prevCatalogPackageID)
+	}
+	catalogVersion := strings.TrimSpace(pending.CatalogVersion)
+	if catalogVersion == "" {
+		catalogVersion = strings.TrimSpace(prevCatalogVersion)
+	}
+	persistPaths := MergePersistPaths(prevPersistPaths, pending.PersistPaths)
+
 	list = append(list, model.Software{
-		ID:              newUUID(),
-		Name:            name,
-		InstallPath:     pending.InstallPath,
-		ExecutablePath:  selectedExe,
-		ArchivePath:     archivePath,
-		BackupPath:      backupPath,
-		LaunchArgs:      launchArgs,
-		LaunchEnv:       launchEnv,
-		PortableData:    portableData,
-		PortableDataDir: portableDataDir,
-		AltLaunchArgs:   altLaunchArgs,
-		LaunchPresets:   launchPresets,
-		PathEntries:     finalPathEntries,
-		Status:          model.StatusManaged,
-		SortOrder:       order,
+		ID:               newUUID(),
+		Name:             name,
+		InstallPath:      pending.InstallPath,
+		ExecutablePath:   selectedExe,
+		ArchivePath:      archivePath,
+		BackupPath:       backupPath,
+		LaunchArgs:       launchArgs,
+		LaunchEnv:        launchEnv,
+		PortableData:     portableData,
+		PortableDataDir:  portableDataDir,
+		AltLaunchArgs:    altLaunchArgs,
+		LaunchPresets:    launchPresets,
+		PathEntries:      finalPathEntries,
+		CatalogSourceID:  catalogSourceID,
+		CatalogPackageID: catalogPackageID,
+		CatalogVersion:   catalogVersion,
+		PersistPaths:     persistPaths,
+		Status:           model.StatusManaged,
+		SortOrder:        order,
 	})
 	s.syncManagedBackups(list, true)
 	logger.Info("完成软件添加纳管: 名称=%s, 安装目录=%s, 主程序=%s, 归档=%s, 备份=%s", name, pending.InstallPath, selectedExe, archivePath, list[len(list)-1].BackupPath)
@@ -3168,18 +3229,46 @@ func (s *Service) findManagedByPaths(installPath, archivePath string) (*model.So
 }
 
 type overrideCarryover struct {
-	preferredOrder  *int
-	launchArgs      string
-	launchEnv       map[string]string
-	portableData    bool
-	portableDataDir string
-	altLaunchArgs   map[string]string
-	launchPresets   []model.LaunchPreset
-	pathEntries     []string
-	oldInstallPath  string
+	preferredOrder   *int
+	launchArgs       string
+	launchEnv        map[string]string
+	portableData     bool
+	portableDataDir  string
+	altLaunchArgs    map[string]string
+	launchPresets    []model.LaunchPreset
+	pathEntries      []string
+	oldInstallPath   string
+	catalogSourceID  string
+	catalogPackageID string
+	catalogVersion   string
+	persistPaths     []string
+	persistStash     *PersistStash
+}
+
+func (c *overrideCarryover) restorePersist(destDir string) error {
+	if c == nil || c.persistStash == nil {
+		return nil
+	}
+	err := c.persistStash.RestoreTo(destDir)
+	if err == nil {
+		c.persistStash = nil
+	}
+	return err
+}
+
+func (c *overrideCarryover) rollbackPersist() {
+	if c == nil || c.persistStash == nil {
+		return
+	}
+	c.persistStash.Rollback()
+	c.persistStash = nil
 }
 
 func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string, replaceTarget *model.Software) (overrideCarryover, error) {
+	return s.prepareForOverrideWithPersist(installPath, archivePath, sourcePath, replaceTarget, nil)
+}
+
+func (s *Service) prepareForOverrideWithPersist(installPath, archivePath, sourcePath string, replaceTarget *model.Software, extraPersistPaths []string) (overrideCarryover, error) {
 	list, err := s.LoadManagedSoftware()
 	if err != nil {
 		return overrideCarryover{}, err
@@ -3212,8 +3301,15 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 				carryover.launchPresets = cloneLaunchPresets(item.LaunchPresets)
 				carryover.pathEntries = slices.Clone(item.PathEntries)
 				carryover.oldInstallPath = item.InstallPath
-			} else if removedOrder == nil {
-				removedOrder = &order
+				carryover.catalogSourceID = item.CatalogSourceID
+				carryover.catalogPackageID = item.CatalogPackageID
+				carryover.catalogVersion = item.CatalogVersion
+				carryover.persistPaths = MergePersistPaths(carryover.persistPaths, item.PersistPaths)
+			} else {
+				if removedOrder == nil {
+					removedOrder = &order
+				}
+				carryover.persistPaths = MergePersistPaths(carryover.persistPaths, item.PersistPaths)
 			}
 			removedItems = append(removedItems, item)
 			removed = true
@@ -3239,8 +3335,36 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 		carryover.launchPresets = cloneLaunchPresets(first.LaunchPresets)
 		carryover.pathEntries = slices.Clone(first.PathEntries)
 		carryover.oldInstallPath = first.InstallPath
+		carryover.catalogSourceID = first.CatalogSourceID
+		carryover.catalogPackageID = first.CatalogPackageID
+		carryover.catalogVersion = first.CatalogVersion
+	}
+	if replaceTarget != nil {
+		carryover.persistPaths = MergePersistPaths(carryover.persistPaths, replaceTarget.PersistPaths)
 	}
 	carryover.preferredOrder = removedOrder
+
+	// 在删除旧安装目录和更新托管列表前，先将白名单内的用户配置/数据目录同盘原子迁出。
+	allPersistToStash := MergePersistPaths(carryover.persistPaths, extraPersistPaths)
+	if len(allPersistToStash) > 0 {
+		stashSrc := ""
+		if replaceTarget != nil && replaceTarget.InstallPath != "" && dirExists(replaceTarget.InstallPath) {
+			stashSrc = replaceTarget.InstallPath
+		} else if installPath != "" && dirExists(installPath) {
+			stashSrc = installPath
+		}
+		if stashSrc != "" {
+			stashRootParent := filepath.Dir(filepath.Clean(stashSrc))
+			if installPath != "" {
+				stashRootParent = filepath.Dir(filepath.Clean(installPath))
+			}
+			stash, stashErr := StashPersistItems(stashRootParent, stashSrc, allPersistToStash)
+			if stashErr != nil {
+				return overrideCarryover{}, stashErr
+			}
+			carryover.persistStash = stash
+		}
+	}
 
 	if removed {
 		var oldPathDirs []string
@@ -3255,18 +3379,21 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 		s.removeUserPathDirsQuiet(oldPathDirs, "")
 
 		if err := s.saveManagedSoftware(retained); err != nil {
+			carryover.rollbackPersist()
 			return overrideCarryover{}, err
 		}
 	}
 
 	if installPath != "" && dirExists(installPath) {
 		if err := os.RemoveAll(installPath); err != nil {
+			carryover.rollbackPersist()
 			return overrideCarryover{}, fmt.Errorf("清理旧安装目录失败: %w", err)
 		}
 	}
 	if replaceTarget != nil && replaceTarget.InstallPath != "" &&
 		!winutil.SamePath(replaceTarget.InstallPath, installPath) && dirExists(replaceTarget.InstallPath) {
 		if err := os.RemoveAll(replaceTarget.InstallPath); err != nil {
+			carryover.rollbackPersist()
 			return overrideCarryover{}, fmt.Errorf("清理旧版本安装目录失败: %w", err)
 		}
 	}
@@ -3286,10 +3413,12 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 		return nil
 	}
 	if err := removeOldArchive(archivePath); err != nil {
+		carryover.rollbackPersist()
 		return overrideCarryover{}, err
 	}
 	if replaceTarget != nil && replaceTarget.ArchivePath != "" && !winutil.SamePath(replaceTarget.ArchivePath, archivePath) {
 		if err := removeOldArchive(replaceTarget.ArchivePath); err != nil {
+			carryover.rollbackPersist()
 			return overrideCarryover{}, err
 		}
 	}

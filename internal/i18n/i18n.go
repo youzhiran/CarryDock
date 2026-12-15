@@ -54,6 +54,7 @@ type Strings struct {
 
 	// Navigation
 	NavHome             string
+	NavCatalog          string
 	NavArchive          string
 	NavBackup           string
 	NavSettings         string
@@ -383,54 +384,122 @@ type Strings struct {
 	DialogNoExecutable     string
 
 	// Settings
-	SettingsTitle                     string
-	SettingsBack                      string
-	SettingsNavStorage                string
-	SettingsNavStorageDesc            string
-	SettingsNavArchive                string
-	SettingsNavArchiveDesc            string
-	SettingsNavAppearance             string
-	SettingsNavAppearanceDesc         string
-	SettingsNavLauncher               string
-	SettingsNavLauncherDesc           string
-	SettingsNavAbout                  string
-	SettingsNavAboutDesc              string
-	SettingsDevHint                   string
-	SettingsDevHintContent            string
-	SettingsStorage                   string
-	SettingsUseRelativePaths          string
-	SettingsUseRelativePathsDesc      string
-	SettingsRelativeBaseDirFmt        string
-	SettingsRelativeResolvedPathFmt   string
-	SettingsRelativeCrossDriveHint    string
-	SettingsRelativeCrossDriveToast   string
-	SettingsRelativeConvertNow        string
-	SettingsRelativeEnabledToastFmt   string
-	SettingsRelativeEnabledSimple     string
-	SettingsRelativeDisabledToastFmt  string
-	SettingsRelativeDisabledSimple    string
-	SettingsRelativePartialTitle      string
-	SettingsRelativePartialBodyFmt    string
-	SettingsRelativeInstallHolder     string
-	SettingsRelativeArchiveHolder     string
-	SettingsInstallPath               string
-	SettingsInstallPathHolder         string
-	SettingsSaveInstallPath           string
-	SettingsInstallPathSaved          string
-	SettingsArchivePath               string
-	SettingsArchivePathHolder         string
-	SettingsSaveArchivePath           string
-	SettingsArchivePathSaved          string
-	SettingsConfigFilePath            string
-	SettingsOpenFileLocation          string
-	SettingsArchiveHandling           string
-	SettingsRemoveNested              string
-	SettingsRemoveNestedDesc          string
-	SettingsSaveArchiveHandling       string
-	SettingsArchiveHandlingSaved      string
-	SettingsTest7Zip                  string
-	SettingsTest7ZipDesc              string
-	SettingsTest7ZipTitle             string
+	SettingsTitle                    string
+	SettingsBack                     string
+	SettingsNavStorage               string
+	SettingsNavStorageDesc           string
+	SettingsNavArchive               string
+	SettingsNavArchiveDesc           string
+	SettingsNavAppearance            string
+	SettingsNavAppearanceDesc        string
+	SettingsNavLauncher              string
+	SettingsNavLauncherDesc          string
+	SettingsNavAbout                 string
+	SettingsNavAboutDesc             string
+	SettingsDevHint                  string
+	SettingsDevHintContent           string
+	SettingsStorage                  string
+	SettingsUseRelativePaths         string
+	SettingsUseRelativePathsDesc     string
+	SettingsRelativeBaseDirFmt       string
+	SettingsRelativeResolvedPathFmt  string
+	SettingsRelativeCrossDriveHint   string
+	SettingsRelativeCrossDriveToast  string
+	SettingsRelativeConvertNow       string
+	SettingsRelativeEnabledToastFmt  string
+	SettingsRelativeEnabledSimple    string
+	SettingsRelativeDisabledToastFmt string
+	SettingsRelativeDisabledSimple   string
+	SettingsRelativePartialTitle     string
+	SettingsRelativePartialBodyFmt   string
+	SettingsRelativeInstallHolder    string
+	SettingsRelativeArchiveHolder    string
+	SettingsInstallPath              string
+	SettingsInstallPathHolder        string
+	SettingsSaveInstallPath          string
+	SettingsInstallPathSaved         string
+	SettingsArchivePath              string
+	SettingsArchivePathHolder        string
+	SettingsSaveArchivePath          string
+	SettingsArchivePathSaved         string
+	SettingsConfigFilePath           string
+	SettingsOpenFileLocation         string
+	SettingsArchiveHandling          string
+	SettingsRemoveNested             string
+	SettingsRemoveNestedDesc         string
+	SettingsSaveArchiveHandling      string
+	SettingsArchiveHandlingSaved     string
+	SettingsTest7Zip                 string
+	SettingsTest7ZipDesc             string
+	SettingsTest7ZipTitle            string
+
+	// Catalog (软件库)
+	CatalogTitle                      string
+	CatalogSubtitle                   string
+	CatalogSearchPlaceholder          string
+	CatalogFilterAll                  string
+	CatalogFilterInstalled            string
+	CatalogFilterUpdates              string
+	CatalogFilterPortable             string
+	CatalogSourceAll                  string
+	CatalogSyncBtn                    string
+	CatalogSyncing                    string
+	CatalogManageSources              string
+	CatalogImportFile                 string
+	CatalogEmptyTitle                 string
+	CatalogEmptyDesc                  string
+	CatalogEnableScoopMain            string
+	CatalogNoMatch                    string
+	CatalogBadgeInstalled             string
+	CatalogBadgeInstalledNoVersion    string
+	CatalogVersionUntrackedHint       string
+	CatalogVersionUntrackedTitle      string
+	CatalogVersionUntrackedDesc       string
+	CatalogBadgeUpdateFmt             string
+	CatalogBadgePartial               string
+	CatalogBadgeUnsupported           string
+	CatalogBadgePortable              string
+	CatalogDetailTitle                string
+	CatalogInstallBtn                 string
+	CatalogUpgradeBtn                 string
+	CatalogExportBtn                  string
+	CatalogExportSaved                string
+	CatalogHashVerified               string
+	CatalogHashMissing                string
+	CatalogPlainHTTPWarn              string
+	CatalogScriptsWarnTitle           string
+	CatalogScriptsWarnDesc            string
+	CatalogPersistTitle               string
+	CatalogFirstInstallTitle          string
+	CatalogPortablePresetOn           string
+	CatalogArtifactsTitle             string
+	CatalogNotesTitle                 string
+	CatalogInstallingFmt              string
+	CatalogInstallDone                string
+	CatalogUpgradeDone                string
+	CatalogSourcesTitle               string
+	CatalogPresetsTitle               string
+	CatalogCustomSourcesTitle         string
+	CatalogAddSourceTitle             string
+	CatalogSourceKindNative           string
+	CatalogSourceKindScoop            string
+	CatalogSourceKindSPS              string
+	CatalogSourceNamePlaceholder      string
+	CatalogSourceLocationPlaceholder  string
+	CatalogSourceBranchPlaceholder    string
+	CatalogSourceAddBtn               string
+	CatalogSourceSyncDoneFmt          string
+	CatalogSourceSyncedCountFmt       string
+	CatalogSourceNotSynced            string
+	CatalogMirrorLabel                string
+	CatalogMirrorDesc                 string
+	CatalogMirrorPlaceholder          string
+	CatalogMirrorSaved                string
+	CatalogDropSourceTitle            string
+	CatalogDropSourceMsgFmt           string
+	CatalogDropSourceAddBtn           string
+	SettingsRetainCatalogArchives     string
+	SettingsRetainCatalogArchivesDesc string
 	SettingsExecRecognition           string
 	SettingsMaxSearchDepth            string
 	SettingsExecExtensions            string
@@ -857,6 +926,7 @@ var zhStrings = Strings{
 	Remove:       "移除",
 
 	NavHome:             "主页",
+	NavCatalog:          "软件库",
 	NavArchive:          "归档管理",
 	NavBackup:           "备份文件",
 	NavSettings:         "设置",
@@ -1175,54 +1245,121 @@ var zhStrings = Strings{
 	DialogSelectExecutable: "选择主程序可执行文件",
 	DialogNoExecutable:     "未找到可执行文件",
 
-	SettingsTitle:                     "设置",
-	SettingsBack:                      "返回",
-	SettingsNavStorage:                "存储与路径",
-	SettingsNavStorageDesc:            "管理软件安装目录、归档目录与便携相对路径模式",
-	SettingsNavArchive:                "归档与识别",
-	SettingsNavArchiveDesc:            "配置压缩包解压策略、7-Zip 环境与可执行文件扫描规则",
-	SettingsNavAppearance:             "外观与语言",
-	SettingsNavAppearanceDesc:         "自定义界面字体、浅色/深色主题、主题色与显示语言",
-	SettingsNavLauncher:               "磁贴启动器",
-	SettingsNavLauncherDesc:           "配置全局呼出快捷键、悬浮面板行为、窗口关闭方式与网格列数",
-	SettingsNavAbout:                  "日志与关于",
-	SettingsNavAboutDesc:              "管理运行日志文件、输出级别、版本信息与应用更新",
-	SettingsDevHint:                   "提示",
-	SettingsDevHintContent:            "目前为开发版本，如遇异常请反馈。",
-	SettingsStorage:                   "存储",
-	SettingsUseRelativePaths:          "相对路径模式（U 盘 / 移动硬盘）",
-	SettingsUseRelativePathsDesc:      "将安装目录、归档目录及所有软件启动项基于 CarryDock.exe 所在位置保存为相对路径，拷入 U 盘即可在任意电脑直接运行",
-	SettingsRelativeBaseDirFmt:        "基准目录：%s",
-	SettingsRelativeResolvedPathFmt:   "实际路径：%s",
-	SettingsRelativeCrossDriveHint:    "当前路径与程序不在同一盘符，将保留为绝对路径；移至同一盘符下可自动转为相对路径。",
-	SettingsRelativeCrossDriveToast:   "路径已保存，但与程序不在同一盘符，暂保留为绝对路径。",
-	SettingsRelativeConvertNow:        "立即同步转换",
-	SettingsRelativeEnabledToastFmt:   "已开启相对路径模式，共转换 %d 项配置与 %d 项软件路径。",
-	SettingsRelativeEnabledSimple:     "已开启相对路径模式，后续路径将基于程序所在目录保存。",
-	SettingsRelativeDisabledToastFmt:  "已关闭相对路径模式，共恢复 %d 项配置与 %d 项软件路径为绝对路径。",
-	SettingsRelativeDisabledSimple:    "已关闭相对路径模式，后续路径将保存为绝对路径。",
-	SettingsRelativePartialTitle:      "部分路径保留为绝对路径",
-	SettingsRelativePartialBodyFmt:    "已开启相对路径模式，但有 %d 项设置路径与 %d 项软件路径因与 CarryDock.exe 不在同一盘符，仍保留为绝对路径。",
-	SettingsRelativeInstallHolder:     "输入或选择安装目录（如 .\\Apps 或 .）",
-	SettingsRelativeArchiveHolder:     "留空默认使用安装目录下的 ~archives（可填如 .\\~archives）",
-	SettingsInstallPath:               "绿色软件安装目录",
-	SettingsInstallPathHolder:         "输入或选择绿色软件安装目录",
-	SettingsSaveInstallPath:           "保存安装路径",
-	SettingsInstallPathSaved:          "安装路径已保存。",
-	SettingsArchivePath:               "软件归档目录（可选，默认使用安装目录下的 ~archives）",
-	SettingsArchivePathHolder:         "留空则默认使用安装目录下的 ~archives",
-	SettingsSaveArchivePath:           "保存归档路径",
-	SettingsArchivePathSaved:          "归档路径已保存。",
-	SettingsConfigFilePath:            "配置文件位置",
-	SettingsOpenFileLocation:          "打开位置",
-	SettingsArchiveHandling:           "归档处理",
-	SettingsRemoveNested:              "解压后移除多余嵌套目录",
-	SettingsRemoveNestedDesc:          "如果压缩包内仅有一个顶层文件夹，自动将其内容上移",
-	SettingsSaveArchiveHandling:       "保存归档处理设置",
-	SettingsArchiveHandlingSaved:      "归档处理设置已保存。",
-	SettingsTest7Zip:                  "检测 7-Zip 路径",
-	SettingsTest7ZipDesc:              "检查系统中是否已安装 7-Zip（用于解压 RAR 与 7Z 文件）",
-	SettingsTest7ZipTitle:             "7-Zip 路径检测结果",
+	SettingsTitle:                    "设置",
+	SettingsBack:                     "返回",
+	SettingsNavStorage:               "存储与路径",
+	SettingsNavStorageDesc:           "管理软件安装目录、归档目录与便携相对路径模式",
+	SettingsNavArchive:               "归档与识别",
+	SettingsNavArchiveDesc:           "配置压缩包解压策略、7-Zip 环境与可执行文件扫描规则",
+	SettingsNavAppearance:            "外观与语言",
+	SettingsNavAppearanceDesc:        "自定义界面字体、浅色/深色主题、主题色与显示语言",
+	SettingsNavLauncher:              "磁贴启动器",
+	SettingsNavLauncherDesc:          "配置全局呼出快捷键、悬浮面板行为、窗口关闭方式与网格列数",
+	SettingsNavAbout:                 "日志与关于",
+	SettingsNavAboutDesc:             "管理运行日志文件、输出级别、版本信息与应用更新",
+	SettingsDevHint:                  "提示",
+	SettingsDevHintContent:           "目前为开发版本，如遇异常请反馈。",
+	SettingsStorage:                  "存储",
+	SettingsUseRelativePaths:         "相对路径模式（U 盘 / 移动硬盘）",
+	SettingsUseRelativePathsDesc:     "将安装目录、归档目录及所有软件启动项基于 CarryDock.exe 所在位置保存为相对路径，拷入 U 盘即可在任意电脑直接运行",
+	SettingsRelativeBaseDirFmt:       "基准目录：%s",
+	SettingsRelativeResolvedPathFmt:  "实际路径：%s",
+	SettingsRelativeCrossDriveHint:   "当前路径与程序不在同一盘符，将保留为绝对路径；移至同一盘符下可自动转为相对路径。",
+	SettingsRelativeCrossDriveToast:  "路径已保存，但与程序不在同一盘符，暂保留为绝对路径。",
+	SettingsRelativeConvertNow:       "立即同步转换",
+	SettingsRelativeEnabledToastFmt:  "已开启相对路径模式，共转换 %d 项配置与 %d 项软件路径。",
+	SettingsRelativeEnabledSimple:    "已开启相对路径模式，后续路径将基于程序所在目录保存。",
+	SettingsRelativeDisabledToastFmt: "已关闭相对路径模式，共恢复 %d 项配置与 %d 项软件路径为绝对路径。",
+	SettingsRelativeDisabledSimple:   "已关闭相对路径模式，后续路径将保存为绝对路径。",
+	SettingsRelativePartialTitle:     "部分路径保留为绝对路径",
+	SettingsRelativePartialBodyFmt:   "已开启相对路径模式，但有 %d 项设置路径与 %d 项软件路径因与 CarryDock.exe 不在同一盘符，仍保留为绝对路径。",
+	SettingsRelativeInstallHolder:    "输入或选择安装目录（如 .\\Apps 或 .）",
+	SettingsRelativeArchiveHolder:    "留空默认使用安装目录下的 ~archives（可填如 .\\~archives）",
+	SettingsInstallPath:              "绿色软件安装目录",
+	SettingsInstallPathHolder:        "输入或选择绿色软件安装目录",
+	SettingsSaveInstallPath:          "保存安装路径",
+	SettingsInstallPathSaved:         "安装路径已保存。",
+	SettingsArchivePath:              "软件归档目录（可选，默认使用安装目录下的 ~archives）",
+	SettingsArchivePathHolder:        "留空则默认使用安装目录下的 ~archives",
+	SettingsSaveArchivePath:          "保存归档路径",
+	SettingsArchivePathSaved:         "归档路径已保存。",
+	SettingsConfigFilePath:           "配置文件位置",
+	SettingsOpenFileLocation:         "打开位置",
+	SettingsArchiveHandling:          "归档处理",
+	SettingsRemoveNested:             "解压后移除多余嵌套目录",
+	SettingsRemoveNestedDesc:         "如果压缩包内仅有一个顶层文件夹，自动将其内容上移",
+	SettingsSaveArchiveHandling:      "保存归档处理设置",
+	SettingsArchiveHandlingSaved:     "归档处理设置已保存。",
+	SettingsTest7Zip:                 "检测 7-Zip 路径",
+	SettingsTest7ZipDesc:             "检查系统中是否已安装 7-Zip（用于解压 RAR 与 7Z 文件）",
+	SettingsTest7ZipTitle:            "7-Zip 路径检测结果",
+
+	CatalogTitle:                      "软件库",
+	CatalogSubtitle:                   "支持 CarryDock 原生源、Scoop Bucket 与本地 SPS 离线包",
+	CatalogSearchPlaceholder:          "搜索软件名称、ID、简介或标签...",
+	CatalogFilterAll:                  "全部",
+	CatalogFilterInstalled:            "已安装",
+	CatalogFilterUpdates:              "有更新",
+	CatalogFilterPortable:             "纯便携",
+	CatalogSourceAll:                  "全部已启用源",
+	CatalogSyncBtn:                    "刷新索引",
+	CatalogSyncing:                    "正在同步...",
+	CatalogManageSources:              "管理源",
+	CatalogImportFile:                 "导入清单",
+	CatalogEmptyTitle:                 "尚未启用任何软件库源",
+	CatalogEmptyDesc:                  "你可以一键启用 Scoop 预设源、添加 CarryDock 原生源，或直接将 .cdpkg.json / .sps / Scoop .json / 离线 .zip 拖入窗口。",
+	CatalogEnableScoopMain:            "一键启用 Scoop Main",
+	CatalogNoMatch:                    "未找到匹配的软件包",
+	CatalogBadgeInstalled:             "已安装",
+	CatalogBadgeInstalledNoVersion:    "已安装（未记录版本）",
+	CatalogVersionUntrackedHint:       "已通过名称匹配到本机已托管软件，但缺少版本元数据，需先从软件库执行一次安装/原地升级写入版本元数据后方可检测更新",
+	CatalogVersionUntrackedTitle:      "已安装但未记录软件库版本元数据",
+	CatalogVersionUntrackedDesc:       "该软件可能是手工拖入纳管的（按名称匹配到已安装），尚未保存软件库版本号，无法自动检测更新。请点击下方「原地升级（保护数据）」先从软件库执行一次安装/原地升级以写入版本元数据。",
+	CatalogBadgeUpdateFmt:             "可更新 %s → %s",
+	CatalogBadgePartial:               "含脚本提示",
+	CatalogBadgeUnsupported:           "暂不支持",
+	CatalogBadgePortable:              "纯便携",
+	CatalogDetailTitle:                "软件包详情",
+	CatalogInstallBtn:                 "下载并安装",
+	CatalogUpgradeBtn:                 "原地升级（保护数据）",
+	CatalogExportBtn:                  "导出 .cdpkg.json",
+	CatalogExportSaved:                "已导出 CarryDock 原生清单",
+	CatalogHashVerified:               "已配置完整性哈希校验",
+	CatalogHashMissing:                "未提供哈希校验（请确认下载来源可信）",
+	CatalogPlainHTTPWarn:              "包含明文 HTTP 下载链接，传输过程未加密",
+	CatalogScriptsWarnTitle:           "检测到 Scoop 脚本（已安全拦截，不会自动执行）",
+	CatalogScriptsWarnDesc:            "出于安全考虑 CarryDock 仅解压文件并保留数据，不会运行以下脚本，请按需参考：",
+	CatalogPersistTitle:               "升级保留数据（原子迁出/迁回）",
+	CatalogFirstInstallTitle:          "首次安装自动初始化",
+	CatalogPortablePresetOn:           "清单建议开启 CarryDock 环境变量数据隔离",
+	CatalogArtifactsTitle:             "下载构建物",
+	CatalogNotesTitle:                 "注意事项",
+	CatalogInstallingFmt:              "正在处理 (%d/%d): %s",
+	CatalogInstallDone:                "软件包安装完成并已纳管",
+	CatalogUpgradeDone:                "软件已原地升级完成，保留数据已恢复",
+	CatalogSourcesTitle:               "管理软件库源",
+	CatalogPresetsTitle:               "推荐预设源（按需启用）",
+	CatalogCustomSourcesTitle:         "自定义源",
+	CatalogAddSourceTitle:             "添加软件库源",
+	CatalogSourceKindNative:           "CarryDock 原生源",
+	CatalogSourceKindScoop:            "Scoop Bucket",
+	CatalogSourceKindSPS:              "本地 SPS 包",
+	CatalogSourceNamePlaceholder:      "源显示名称（如 My Tools）",
+	CatalogSourceLocationPlaceholder:  "HTTPS catalog.json / GitHub owner/repo / 本地目录或 .zip",
+	CatalogSourceBranchPlaceholder:    "分支（默认 master）",
+	CatalogSourceAddBtn:               "添加并同步",
+	CatalogSourceSyncDoneFmt:          "已同步 %s（共 %d 个软件包）",
+	CatalogSourceSyncedCountFmt:       "%d 个软件",
+	CatalogSourceNotSynced:            "尚未同步",
+	CatalogMirrorLabel:                "GitHub 下载镜像前缀",
+	CatalogMirrorDesc:                 "可选，同步 Scoop 仓库或下载 GitHub 资产时自动拼接前缀（留空直连）",
+	CatalogMirrorPlaceholder:          "例如 https://gh-proxy.com/",
+	CatalogMirrorSaved:                "已保存 GitHub 镜像配置",
+	CatalogDropSourceTitle:            "检测到软件库源",
+	CatalogDropSourceMsgFmt:           "文件「%s」识别为 %s 软件库包，是否添加为本地软件库源并立即同步浏览？",
+	CatalogDropSourceAddBtn:           "添加为软件库源",
+	SettingsRetainCatalogArchives:     "软件库在线安装后保留源压缩包",
+	SettingsRetainCatalogArchivesDesc: "开启后将在线下载的软件包归档到归档目录以支持离线重装；关闭可节省 U 盘空间",
 	SettingsExecRecognition:           "可执行文件识别",
 	SettingsMaxSearchDepth:            "最大搜索深度",
 	SettingsExecExtensions:            "可执行文件扩展名",
@@ -1643,6 +1780,7 @@ var enStrings = Strings{
 	Remove:       "Remove",
 
 	NavHome:             "Home",
+	NavCatalog:          "Catalog",
 	NavArchive:          "Archive Manager",
 	NavBackup:           "Backups",
 	NavSettings:         "Settings",
@@ -1961,54 +2099,121 @@ var enStrings = Strings{
 	DialogSelectExecutable: "Select Main Executable",
 	DialogNoExecutable:     "No executables found",
 
-	SettingsTitle:                     "Settings",
-	SettingsBack:                      "Back",
-	SettingsNavStorage:                "Storage & Paths",
-	SettingsNavStorageDesc:            "Configure install directory, archive folder, and portable relative paths",
-	SettingsNavArchive:                "Archives & Detection",
-	SettingsNavArchiveDesc:            "Configure archive extraction, 7-Zip diagnostics, and executable scanning",
-	SettingsNavAppearance:             "Appearance & Language",
-	SettingsNavAppearanceDesc:         "Customize app font, light/dark theme, accent color, and display language",
-	SettingsNavLauncher:               "Tile Launcher",
-	SettingsNavLauncherDesc:           "Configure global hotkey, floating panel behavior, close action, and grid columns",
-	SettingsNavAbout:                  "Logs & About",
-	SettingsNavAboutDesc:              "Manage file logging, log verbosity, version info, and app updates",
-	SettingsDevHint:                   "Notice",
-	SettingsDevHintContent:            "This is currently a development version. Please report any issues you encounter.",
-	SettingsStorage:                   "Storage",
-	SettingsUseRelativePaths:          "Relative Path Mode (USB / Portable)",
-	SettingsUseRelativePathsDesc:      "Store install, archive, and launch paths relative to CarryDock.exe so the entire folder works from any USB drive or PC with zero setup",
-	SettingsRelativeBaseDirFmt:        "Base directory: %s",
-	SettingsRelativeResolvedPathFmt:   "Resolved path: %s",
-	SettingsRelativeCrossDriveHint:    "Path is on a different drive from CarryDock.exe and will stay absolute until moved to the same drive.",
-	SettingsRelativeCrossDriveToast:   "Path saved as absolute because it is on a different drive from CarryDock.exe.",
-	SettingsRelativeConvertNow:        "Sync & Convert Now",
-	SettingsRelativeEnabledToastFmt:   "Relative path mode enabled (%d setting and %d software paths converted).",
-	SettingsRelativeEnabledSimple:     "Relative path mode enabled. Paths will be stored relative to CarryDock.exe.",
-	SettingsRelativeDisabledToastFmt:  "Relative path mode disabled (%d setting and %d software paths restored to absolute).",
-	SettingsRelativeDisabledSimple:    "Relative path mode disabled. Paths will be stored as absolute.",
-	SettingsRelativePartialTitle:      "Some Paths Kept Absolute",
-	SettingsRelativePartialBodyFmt:    "Relative path mode is enabled, but %d setting path(s) and %d software path(s) are on a different drive from CarryDock.exe and remain absolute.",
-	SettingsRelativeInstallHolder:     "Enter or browse install dir (e.g. .\\Apps or .)",
-	SettingsRelativeArchiveHolder:     "Leave blank for ~archives inside install dir (e.g. .\\~archives)",
-	SettingsInstallPath:               "Installation Directory",
-	SettingsInstallPathHolder:         "Enter or browse portable software root directory",
-	SettingsSaveInstallPath:           "Save Install Path",
-	SettingsInstallPathSaved:          "Installation path saved.",
-	SettingsArchivePath:               "Archive Directory (optional; defaults to ~archives inside install dir)",
-	SettingsArchivePathHolder:         "Leave blank to use ~archives inside install directory",
-	SettingsSaveArchivePath:           "Save Archive Path",
-	SettingsArchivePathSaved:          "Archive path saved.",
-	SettingsConfigFilePath:            "Configuration File",
-	SettingsOpenFileLocation:          "Open Location",
-	SettingsArchiveHandling:           "Archive Handling",
-	SettingsRemoveNested:              "Remove redundant nested directories",
-	SettingsRemoveNestedDesc:          "Flatten single top-level folder automatically after extraction",
-	SettingsSaveArchiveHandling:       "Save Archive Settings",
-	SettingsArchiveHandlingSaved:      "Archive handling settings saved.",
-	SettingsTest7Zip:                  "Test 7-Zip Detection",
-	SettingsTest7ZipDesc:              "Check if 7-Zip is installed for RAR and 7Z extraction",
-	SettingsTest7ZipTitle:             "7-Zip Path Detection",
+	SettingsTitle:                    "Settings",
+	SettingsBack:                     "Back",
+	SettingsNavStorage:               "Storage & Paths",
+	SettingsNavStorageDesc:           "Configure install directory, archive folder, and portable relative paths",
+	SettingsNavArchive:               "Archives & Detection",
+	SettingsNavArchiveDesc:           "Configure archive extraction, 7-Zip diagnostics, and executable scanning",
+	SettingsNavAppearance:            "Appearance & Language",
+	SettingsNavAppearanceDesc:        "Customize app font, light/dark theme, accent color, and display language",
+	SettingsNavLauncher:              "Tile Launcher",
+	SettingsNavLauncherDesc:          "Configure global hotkey, floating panel behavior, close action, and grid columns",
+	SettingsNavAbout:                 "Logs & About",
+	SettingsNavAboutDesc:             "Manage file logging, log verbosity, version info, and app updates",
+	SettingsDevHint:                  "Notice",
+	SettingsDevHintContent:           "This is currently a development version. Please report any issues you encounter.",
+	SettingsStorage:                  "Storage",
+	SettingsUseRelativePaths:         "Relative Path Mode (USB / Portable)",
+	SettingsUseRelativePathsDesc:     "Store install, archive, and launch paths relative to CarryDock.exe so the entire folder works from any USB drive or PC with zero setup",
+	SettingsRelativeBaseDirFmt:       "Base directory: %s",
+	SettingsRelativeResolvedPathFmt:  "Resolved path: %s",
+	SettingsRelativeCrossDriveHint:   "Path is on a different drive from CarryDock.exe and will stay absolute until moved to the same drive.",
+	SettingsRelativeCrossDriveToast:  "Path saved as absolute because it is on a different drive from CarryDock.exe.",
+	SettingsRelativeConvertNow:       "Sync & Convert Now",
+	SettingsRelativeEnabledToastFmt:  "Relative path mode enabled (%d setting and %d software paths converted).",
+	SettingsRelativeEnabledSimple:    "Relative path mode enabled. Paths will be stored relative to CarryDock.exe.",
+	SettingsRelativeDisabledToastFmt: "Relative path mode disabled (%d setting and %d software paths restored to absolute).",
+	SettingsRelativeDisabledSimple:   "Relative path mode disabled. Paths will be stored as absolute.",
+	SettingsRelativePartialTitle:     "Some Paths Kept Absolute",
+	SettingsRelativePartialBodyFmt:   "Relative path mode is enabled, but %d setting path(s) and %d software path(s) are on a different drive from CarryDock.exe and remain absolute.",
+	SettingsRelativeInstallHolder:    "Enter or browse install dir (e.g. .\\Apps or .)",
+	SettingsRelativeArchiveHolder:    "Leave blank for ~archives inside install dir (e.g. .\\~archives)",
+	SettingsInstallPath:              "Installation Directory",
+	SettingsInstallPathHolder:        "Enter or browse portable software root directory",
+	SettingsSaveInstallPath:          "Save Install Path",
+	SettingsInstallPathSaved:         "Installation path saved.",
+	SettingsArchivePath:              "Archive Directory (optional; defaults to ~archives inside install dir)",
+	SettingsArchivePathHolder:        "Leave blank to use ~archives inside install directory",
+	SettingsSaveArchivePath:          "Save Archive Path",
+	SettingsArchivePathSaved:         "Archive path saved.",
+	SettingsConfigFilePath:           "Configuration File",
+	SettingsOpenFileLocation:         "Open Location",
+	SettingsArchiveHandling:          "Archive Handling",
+	SettingsRemoveNested:             "Remove redundant nested directories",
+	SettingsRemoveNestedDesc:         "Flatten single top-level folder automatically after extraction",
+	SettingsSaveArchiveHandling:      "Save Archive Settings",
+	SettingsArchiveHandlingSaved:     "Archive handling settings saved.",
+	SettingsTest7Zip:                 "Test 7-Zip Detection",
+	SettingsTest7ZipDesc:             "Check if 7-Zip is installed for RAR and 7Z extraction",
+	SettingsTest7ZipTitle:            "7-Zip Path Detection",
+
+	CatalogTitle:                      "Catalog",
+	CatalogSubtitle:                   "Supports CarryDock native catalogs, Scoop buckets, and local SPS packs",
+	CatalogSearchPlaceholder:          "Search package name, ID, summary, or tags...",
+	CatalogFilterAll:                  "All",
+	CatalogFilterInstalled:            "Installed",
+	CatalogFilterUpdates:              "Updates",
+	CatalogFilterPortable:             "Pure Portable",
+	CatalogSourceAll:                  "All Enabled Sources",
+	CatalogSyncBtn:                    "Sync Index",
+	CatalogSyncing:                    "Syncing...",
+	CatalogManageSources:              "Sources",
+	CatalogImportFile:                 "Import Manifest",
+	CatalogEmptyTitle:                 "No catalog sources enabled yet",
+	CatalogEmptyDesc:                  "Enable a built-in Scoop preset, add a CarryDock native source, or drag a .cdpkg.json / .sps / Scoop .json / offline .zip onto the window.",
+	CatalogEnableScoopMain:            "Enable Scoop Main",
+	CatalogNoMatch:                    "No matching packages found",
+	CatalogBadgeInstalled:             "Installed",
+	CatalogBadgeInstalledNoVersion:    "Installed (Unversioned)",
+	CatalogVersionUntrackedHint:       "Matched a local managed app by name without version metadata; install or upgrade in-place from the catalog once to record its version for update checks",
+	CatalogVersionUntrackedTitle:      "Installed Without Catalog Version Metadata",
+	CatalogVersionUntrackedDesc:       "This app was matched by name (likely added manually) and has no catalog version recorded yet, so updates cannot be detected automatically. Click \"Upgrade In-Place (Preserve Data)\" below once to write version metadata.",
+	CatalogBadgeUpdateFmt:             "Update %s → %s",
+	CatalogBadgePartial:               "Script Notice",
+	CatalogBadgeUnsupported:           "Unsupported",
+	CatalogBadgePortable:              "Portable",
+	CatalogDetailTitle:                "Package Details",
+	CatalogInstallBtn:                 "Download & Install",
+	CatalogUpgradeBtn:                 "Upgrade In-Place (Preserve Data)",
+	CatalogExportBtn:                  "Export .cdpkg.json",
+	CatalogExportSaved:                "Exported CarryDock native manifest",
+	CatalogHashVerified:               "Integrity hash verification enabled",
+	CatalogHashMissing:                "No hash checksum provided (verify source trust)",
+	CatalogPlainHTTPWarn:              "Uses plaintext HTTP download URL",
+	CatalogScriptsWarnTitle:           "Scoop scripts detected (blocked for safety)",
+	CatalogScriptsWarnDesc:            "CarryDock never executes arbitrary PowerShell scripts automatically. Review the skipped script snippets below:",
+	CatalogPersistTitle:               "Upgrade Persistence (Atomic Move-Out/Back)",
+	CatalogFirstInstallTitle:          "First-Install Initialization",
+	CatalogPortablePresetOn:           "Manifest recommends CarryDock portable data isolation",
+	CatalogArtifactsTitle:             "Download Artifacts",
+	CatalogNotesTitle:                 "Notes",
+	CatalogInstallingFmt:              "Processing (%d/%d): %s",
+	CatalogInstallDone:                "Package installed and managed",
+	CatalogUpgradeDone:                "Package upgraded in-place with user data preserved",
+	CatalogSourcesTitle:               "Manage Catalog Sources",
+	CatalogPresetsTitle:               "Built-in Presets (Opt-in)",
+	CatalogCustomSourcesTitle:         "Custom Sources",
+	CatalogAddSourceTitle:             "Add Catalog Source",
+	CatalogSourceKindNative:           "CarryDock Native",
+	CatalogSourceKindScoop:            "Scoop Bucket",
+	CatalogSourceKindSPS:              "Local SPS Pack",
+	CatalogSourceNamePlaceholder:      "Display name (e.g. My Tools)",
+	CatalogSourceLocationPlaceholder:  "HTTPS catalog.json / GitHub owner/repo / local dir or .zip",
+	CatalogSourceBranchPlaceholder:    "Branch (default master)",
+	CatalogSourceAddBtn:               "Add & Sync",
+	CatalogSourceSyncDoneFmt:          "Synced %s (%d packages)",
+	CatalogSourceSyncedCountFmt:       "%d packages",
+	CatalogSourceNotSynced:            "Not synced",
+	CatalogMirrorLabel:                "GitHub Mirror Prefix",
+	CatalogMirrorDesc:                 "Optional prefix prepended to GitHub URLs when syncing Scoop buckets or downloading releases",
+	CatalogMirrorPlaceholder:          "e.g. https://gh-proxy.com/",
+	CatalogMirrorSaved:                "Saved GitHub mirror setting",
+	CatalogDropSourceTitle:            "Catalog Source Detected",
+	CatalogDropSourceMsgFmt:           "Detected \"%s\" as a %s catalog pack. Add it as a local source and sync now?",
+	CatalogDropSourceAddBtn:           "Add as Source",
+	SettingsRetainCatalogArchives:     "Retain downloaded catalog archives",
+	SettingsRetainCatalogArchivesDesc: "Save online catalog downloads to the archive directory for offline rehosting; disable to save USB drive space",
 	SettingsExecRecognition:           "Executable Recognition",
 	SettingsMaxSearchDepth:            "Max Search Depth",
 	SettingsExecExtensions:            "Executable Extensions",

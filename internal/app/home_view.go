@@ -1733,6 +1733,12 @@ func (a *App) startAddSoftwarePicker() {
 }
 
 func (a *App) handleDroppedPaths(paths []string) {
+	// 优先识别拖入的 CarryDock 清单（.cdpkg.json）、Scoop .json、SyMenu .sps 或离线软件库包
+	for _, p := range paths {
+		if a.handleCatalogFilePath(p) {
+			return
+		}
+	}
 	if a.settingsSvc.GetInstallPath() == "" {
 		a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
 		return

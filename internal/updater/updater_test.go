@@ -553,3 +553,33 @@ func TestCheckForUpdateWithPrereleaseOptions(t *testing.T) {
 		t.Fatalf("expected prerelease update detected when enabled, got %+v", withBeta)
 	}
 }
+
+func TestCompareVersionsMultiSegment(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.4.1.1028", "1.4.1.1026", 1},
+		{"1.4.1.1026", "1.4.1.1028", -1},
+		{"1.4.1.1026", "1.4.1.1026", 0},
+		{"v1.4.1.1028", "1.4.1.1026", 1},
+		{"1.4.1.1026", "1.4.1", 1},
+		{"1.4.1.0", "1.4.1", 0},
+		{"1.4.1.1026", "1.4.1.1026-rc.1", 1},
+		{"1.4.1.1026-beta.10", "1.4.1.1026-beta.2", 1},
+		{"10.0.19045.3803", "10.0.19045.3693", 1},
+		{"1.2.3.4.5", "1.2.3.4.4", 1},
+		{"1.2.3.4.0", "1.2.3.4", 0},
+	}
+	for _, tc := range cases {
+		if got := CompareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+	if !IsNewerVersion("1.4.1.1026", "1.4.1.1028") {
+		t.Fatalf("expected 1.4.1.1028 to be newer than 1.4.1.1026")
+	}
+	if !IsSameVersion("1.4.1.0", "v1.4.1") {
+		t.Fatalf("expected 1.4.1.0 and v1.4.1 to be equal")
+	}
+}

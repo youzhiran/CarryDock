@@ -1,0 +1,465 @@
+package catalog
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"carrydock/internal/model"
+	"carrydock/internal/settings"
+	"carrydock/internal/software"
+	"carrydock/internal/storage"
+	"golang.org/x/text/encoding/unicode"
+)
+
+func createZipBytes(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	tmp := filepath.Join(t.TempDir(), "bundle.zip")
+	createZipFile(t, tmp, files)
+	raw, err := os.ReadFile(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func createZipFile(t *testing.T, dst string, files map[string]string) {
+	t.Helper()
+	f, err := os.Create(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseNativePackageAndExportRoundTrip(t *testing.T) {
+	raw := `{
+		"schemaVersion": 1,
+		"id": "demo-tool",
+		"name": "Demo Tool",
+		"version": "1.2.3",
+		"summary": "A portable demo",
+		"artifacts": {
+			"amd64": {
+				"files": [{"url": "https://example.com/demo-1.2.3.zip", "hash": "sha256:abcd"}]
+			}
+		},
+		"executables": {"main": "bin/demo.exe"},
+		"persist": [{"path": "config.ini", "type": "file"}],
+		"firstInstall": [{"path": "Data", "kind": "dir"}]
+	}`
+
+	pkg, err := ParseNativePackage([]byte(raw), "test.cdpkg.json")
+	if err != nil {
+		t.Fatalf("ParseNativePackage failed: %v", err)
+	}
+	if pkg.ID != "demo-tool" || pkg.Executables.Main != "bin/demo.exe" {
+		t.Fatalf("unexpected parsed pkg: %+v", pkg)
+	}
+	exported, err := MarshalPackageJSON(pkg)
+	if err != nil {
+		t.Fatalf("MarshalPackageJSON failed: %v", err)
+	}
+	if strings.Contains(string(exported), `"compat"`) {
+		t.Fatalf("exported .cdpkg.json should omit runtime compat metadata: %s", string(exported))
+	}
+	if _, err := ParseNativePackage(exported, "roundtrip.cdpkg.json"); err != nil {
+		t.Fatalf("round-trip parse failed: %v", err)
+	}
+
+	// 拒绝高版本 schema 与路径穿越
+	badVer := `{"schemaVersion": 99, "id": "a", "name": "A", "artifacts": {"any": {"files": [{"url": "https://example.com/a.zip"}]}}}`
+	if _, err := ParseNativePackage([]byte(badVer), ""); err == nil {
+		t.Fatalf("expected error for unsupported schemaVersion")
+	}
+	badPersist := `{"schemaVersion": 1, "id": "a", "name": "A", "artifacts": {"any": {"files": [{"url": "https://example.com/a.zip"}]}}, "persist": [{"path": "../evil.ini"}]}`
+	if _, err := ParseNativePackage([]byte(badPersist), ""); err == nil {
+		t.Fatalf("expected error for traversal in persist path")
+	}
+}
+
+func TestParseScoopManifestSecurityAndMapping(t *testing.T) {
+	scoopJSON := `{
+		"version": "24.08",
+		"description": "Multi-format archiver",
+		"homepage": "https://7-zip.org/",
+		"license": {"identifier": "LGPL-2.1-or-later"},
+		"architecture": {
+			"64bit": {
+				"url": "https://7-zip.org/a/7z2408-x64.exe#/dl.7z",
+				"hash": "0123456789abcdef"
+			},
+			"32bit": {
+				"url": "https://7-zip.org/a/7z2408.exe#/dl.7z",
+				"hash": "sha256:fedcba9876543210"
+			}
+		},
+		"bin": ["7z.exe", ["7zG.exe", "7zg"]],
+		"shortcuts": [["7zFM.exe", "7-Zip File Manager"]],
+		"persist": ["config.ini", ["Data", "data-alias"]],
+		"env_add_path": ".",
+		"post_install": ["Write-Host 'hello'"]
+	}`
+
+	pkg, err := ParseScoopManifest([]byte(scoopJSON), "7zip.json", "bucket/7zip.json")
+	if err != nil {
+		t.Fatalf("ParseScoopManifest failed: %v", err)
+	}
+	if pkg.ID != "7zip" || pkg.Name != "7-Zip File Manager" || pkg.License != "LGPL-2.1-or-later" {
+		t.Fatalf("unexpected scoop metadata: %+v", pkg)
+	}
+	if pkg.Executables.Main != "7zFM.exe" {
+		t.Fatalf("expected main exe 7zFM.exe, got %q", pkg.Executables.Main)
+	}
+	if pkg.EffectiveCompatStatus() != CompatStatusPartial || len(pkg.Compat.SkippedScripts) != 1 {
+		t.Fatalf("expected partial compat with 1 skipped script, got %+v", pkg.Compat)
+	}
+	arch, grp, ok := pkg.ResolveArtifact("amd64")
+	if !ok || arch != "amd64" || len(grp.Files) != 1 {
+		t.Fatalf("unexpected amd64 artifact: arch=%s grp=%+v ok=%v", arch, grp, ok)
+	}
+	if grp.Files[0].Filename != "dl.7z" || grp.Files[0].Packer != "7z" || grp.Files[0].Hash != "sha256:0123456789abcdef" {
+		t.Fatalf("unexpected artifact file: %+v", grp.Files[0])
+	}
+	if len(pkg.Persist) != 2 || pkg.Persist[0].Path != "config.ini" || pkg.Persist[1].Path != "Data" {
+		t.Fatalf("unexpected persist rules: %+v", pkg.Persist)
+	}
+
+	// InnoSetup 标记为 unsupported
+	innoJSON := `{"version": "1.0", "url": "https://example.com/setup.exe", "innosetup": true}`
+	innoPkg, err := ParseScoopManifest([]byte(innoJSON), "inno-app.json", "")
+	if err != nil {
+		t.Fatalf("ParseScoopManifest inno failed: %v", err)
+	}
+	if innoPkg.EffectiveCompatStatus() != CompatStatusUnsupported {
+		t.Fatalf("expected unsupported status for innosetup, got %q", innoPkg.EffectiveCompatStatus())
+	}
+}
+
+func TestParseSPSManifestUTF16AndZip(t *testing.T) {
+	xmlText := `<?xml version="1.0" encoding="utf-16"?>
+<SPS>
+  <Name>Everything Portable</Name>
+  <Version>1.4.1.1026</Version>
+  <Description>Instant file search</Description>
+  <Web>https://www.voidtools.com/</Web>
+  <DownloadUrl>https://www.voidtools.com/Everything.zip</DownloadUrl>
+  <PackerFormat>ZIP</PackerFormat>
+  <MainExeNames>Everything|bin\Everything.exe</MainExeNames>
+  <UpdateNoCopyFiles>Everything.ini;Data\</UpdateNoCopyFiles>
+  <FirstInstallCreateFiles>Data\;portable.txt</FirstInstallCreateFiles>
+  <Icon>AAAAABBBBBCCCCCDDDDD</Icon>
+</SPS>`
+
+	utf16Bytes, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().Bytes([]byte(xmlText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParseSPSManifest(utf16Bytes, "everything.sps", "everything.sps")
+	if err != nil {
+		t.Fatalf("ParseSPSManifest UTF-16 failed: %v", err)
+	}
+	if pkg.Name != "Everything Portable" || pkg.Executables.Main != "bin/Everything.exe" {
+		t.Fatalf("unexpected SPS parsed pkg: %+v", pkg)
+	}
+	if len(pkg.Persist) != 2 || pkg.Persist[0].Path != "Everything.ini" || pkg.Persist[1].Path != "Data" {
+		t.Fatalf("unexpected SPS persist: %+v", pkg.Persist)
+	}
+	if len(pkg.FirstInstall) != 2 || pkg.FirstInstall[0].Kind != "dir" || pkg.FirstInstall[1].Kind != "file" {
+		t.Fatalf("unexpected SPS firstInstall: %+v", pkg.FirstInstall)
+	}
+
+	// 测试 SyMenuSuite .zip 流式加载与自动识别
+	zipPath := filepath.Join(t.TempDir(), "SyMenuSuite_Cache.zip")
+	createZipFile(t, zipPath, map[string]string{
+		"apps/everything.sps": xmlText,
+	})
+	det := DetectLocalFile(zipPath)
+	if det.Kind != DetectedSPSZip {
+		t.Fatalf("expected DetectedSPSZip, got %v", det.Kind)
+	}
+	idx, err := LoadSPSCatalogFromZip(zipPath, "Local SPS")
+	if err != nil || len(idx.Packages) != 1 {
+		t.Fatalf("LoadSPSCatalogFromZip failed: len=%d err=%v", len(idx.Packages), err)
+	}
+
+	// 普通软件 ZIP（包含 exe）不应误判为软件库
+	normalZip := filepath.Join(t.TempDir(), "normal_app.zip")
+	createZipFile(t, normalZip, map[string]string{
+		"MyApp/app.exe":  "binary",
+		"MyApp/cfg.json": `{"hello":"world"}`,
+	})
+	if got := DetectLocalFile(normalZip); got.Kind != DetectedNone {
+		t.Fatalf("expected normal software zip to return DetectedNone, got %v", got.Kind)
+	}
+}
+
+func TestCatalogServiceEndToEndSyncInstallAndUpgrade(t *testing.T) {
+	v1Bytes := createZipBytes(t, map[string]string{
+		"app-1.0/app.exe":    "v1-bin",
+		"app-1.0/config.ini": "v1-default",
+	})
+	v1Sum := sha256.Sum256(v1Bytes)
+	v1Hash := "sha256:" + hex.EncodeToString(v1Sum[:])
+
+	v2Bytes := createZipBytes(t, map[string]string{
+		"app-2.0/app.exe":    "v2-bin",
+		"app-2.0/config.ini": "v2-default",
+	})
+	v2Sum := sha256.Sum256(v2Bytes)
+	v2Hash := "sha256:" + hex.EncodeToString(v2Sum[:])
+
+	currentVer := "1.0.0"
+	var srvURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/catalog.json", func(w http.ResponseWriter, r *http.Request) {
+		idx := CatalogIndex{
+			SchemaVersion: 1,
+			ID:            "test-repo",
+			Name:          "Test Repo",
+			Packages: []CatalogEntry{{
+				ID:       "demoapp",
+				Name:     "DemoApp",
+				Version:  currentVer,
+				Summary:  "Demo",
+				Manifest: "packages/demoapp.cdpkg.json",
+			}},
+		}
+		_ = json.NewEncoder(w).Encode(idx)
+	})
+	mux.HandleFunc("/packages/demoapp.cdpkg.json", func(w http.ResponseWriter, r *http.Request) {
+		dl := srvURL + "/files/app-1.0.zip"
+		h := v1Hash
+		if currentVer == "2.0.0" {
+			dl = srvURL + "/files/app-2.0.zip"
+			h = v2Hash
+		}
+		pkg := PackageManifest{
+			SchemaVersion: 1,
+			ID:            "demoapp",
+			Name:          "DemoApp",
+			Version:       currentVer,
+			Artifacts: map[string]ArtifactGroup{
+				"any": {Files: []ArtifactFile{{URL: dl, Hash: h}}},
+			},
+			Executables: ExecutablesSpec{Main: "app.exe"},
+			Persist:     []PersistRule{{Path: "config.ini", Type: "file"}},
+		}
+		_ = json.NewEncoder(w).Encode(pkg)
+	})
+	mux.HandleFunc("/files/app-1.0.zip", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(v1Bytes)
+	})
+	mux.HandleFunc("/files/app-2.0.zip", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(v2Bytes)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	srvURL = srv.URL
+
+	base := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtBaseDir(base))
+	_ = setSvc.SaveInstallPath(filepath.Join(base, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(base, "archives"))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+
+	// 验证内置预设默认禁用
+	sources, err := catSvc.ListSources()
+	if err != nil || len(sources) < 2 {
+		t.Fatalf("expected built-in presets, got %+v err=%v", sources, err)
+	}
+	for _, s := range sources {
+		if s.Preset && s.Enabled {
+			t.Fatalf("preset %s should be disabled by default", s.ID)
+		}
+	}
+
+	// 添加原生远程源并同步
+	src, err := catSvc.SaveSource(SourceConfig{
+		Name:     "Test Remote",
+		Kind:     SourceKindNative,
+		Location: srv.URL + "/catalog.json",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatalf("SaveSource failed: %v", err)
+	}
+	cached, err := catSvc.SyncSource(context.Background(), src.ID)
+	if err != nil || len(cached.Packages) != 1 {
+		t.Fatalf("SyncSource failed: count=%d err=%v", len(cached.Packages), err)
+	}
+
+	// 按需解析引用型清单并安装 v1
+	pkgV1, err := catSvc.ResolvePackage(context.Background(), src.ID, cached.Packages[0])
+	if err != nil {
+		t.Fatalf("ResolvePackage v1 failed: %v", err)
+	}
+	res := catSvc.InstallPackage(context.Background(), pkgV1, InstallOptions{SourceID: src.ID}, nil)
+	if res.Type != software.AddSuccess {
+		t.Fatalf("install v1 failed: type=%v err=%v", res.Type, res.Err)
+	}
+
+	// 校验哈希不匹配时拦截安装
+	tampered := pkgV1
+	tampered.Artifacts = map[string]ArtifactGroup{
+		"any": {Files: []ArtifactFile{{URL: srv.URL + "/files/app-1.0.zip", Hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}}},
+	}
+	badRes := catSvc.InstallPackage(context.Background(), tampered, InstallOptions{SourceID: src.ID, CustomName: "Tampered"}, nil)
+	if badRes.Type != software.AddError || badRes.Err == nil || !strings.Contains(badRes.Err.Error(), "哈希校验失败") {
+		t.Fatalf("expected hash verification failure, got %+v", badRes)
+	}
+
+	// 用户修改配置文件
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 1 {
+		t.Fatalf("expected 1 managed software, got %d", len(managed))
+	}
+	if err := os.WriteFile(filepath.Join(managed[0].InstallPath, "config.ini"), []byte("user-custom-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 远程升级到 2.0.0，重新同步后检测出 UpdateAvailable
+	currentVer = "2.0.0"
+	if _, err := catSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatalf("SyncSource v2 failed: %v", err)
+	}
+	items, err := catSvc.ListCatalogItems(managed)
+	if err != nil || len(items) != 1 || !items[0].UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable=true, got %+v err=%v", items, err)
+	}
+
+	// 一键原地升级并验证用户 config.ini 完好保留
+	pkgV2, err := catSvc.ResolvePackage(context.Background(), src.ID, items[0].Entry)
+	if err != nil {
+		t.Fatalf("ResolvePackage v2 failed: %v", err)
+	}
+	upRes := catSvc.InstallPackage(context.Background(), pkgV2, InstallOptions{
+		SourceID:      src.ID,
+		AllowOverride: true,
+		ReplaceTarget: items[0].Installed,
+	}, nil)
+	if upRes.Type != software.AddSuccess {
+		t.Fatalf("upgrade v2 failed: type=%v err=%v", upRes.Type, upRes.Err)
+	}
+	managedAfter, _ := swSvc.LoadManagedSoftware()
+	if len(managedAfter) != 1 || managedAfter[0].CatalogVersion != "2.0.0" {
+		t.Fatalf("expected upgraded version 2.0.0, got %+v", managedAfter)
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(managedAfter[0].InstallPath, "config.ini")); string(cfg) != "user-custom-v1" {
+		t.Fatalf("expected user config.ini preserved after catalog upgrade, got %q", string(cfg))
+	}
+}
+
+func TestApplyGitHubMirror(t *testing.T) {
+	got := ApplyGitHubMirror("https://github.com/org/repo/releases/download/v1/app.zip", "https://gh-proxy.com")
+	want := "https://gh-proxy.com/https://github.com/org/repo/releases/download/v1/app.zip"
+	if got != want {
+		t.Fatalf("got=%q want=%q", got, want)
+	}
+	nonGH := ApplyGitHubMirror("https://www.voidtools.com/Everything.zip", "https://gh-proxy.com")
+	if nonGH != "https://www.voidtools.com/Everything.zip" {
+		t.Fatalf("non-github url should remain unchanged, got %q", nonGH)
+	}
+}
+
+func TestListCatalogItemsFourPartVersionAndManualNameMatch(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePkg := func(file, id, name, ver string) {
+		t.Helper()
+		raw := `{
+			"schemaVersion": 1,
+			"id": "` + id + `",
+			"name": "` + name + `",
+			"version": "` + ver + `",
+			"artifacts": {"any": {"files": [{"url": "https://example.com/` + id + `.zip"}]}}
+		}`
+		if err := os.WriteFile(filepath.Join(repoDir, file), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePkg("everything.cdpkg.json", "everything", "Everything", "1.4.1.1028")
+	writePkg("manual.cdpkg.json", "manual-tool", "ManualTool", "2.3.4")
+
+	src, err := catSvc.SaveSource(SourceConfig{
+		Name:     "Local Test",
+		Kind:     SourceKindNative,
+		Location: repoDir,
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	managed := []model.Software{
+		{
+			Name:             "Everything",
+			CatalogSourceID:  src.ID,
+			CatalogPackageID: "everything",
+			CatalogVersion:   "1.4.1.1026",
+		},
+		{
+			Name: "ManualTool", // 手工拖入纳管，没有 CatalogPackageID 与 CatalogVersion
+		},
+	}
+
+	items, err := catSvc.ListCatalogItems(managed)
+	if err != nil {
+		t.Fatalf("ListCatalogItems failed: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(items))
+	}
+
+	byID := make(map[string]CatalogListItem, len(items))
+	for _, it := range items {
+		byID[it.Entry.ID] = it
+	}
+
+	ev := byID["everything"]
+	if !ev.UpdateAvailable || ev.MissingVersionMeta || ev.MatchedByName {
+		t.Fatalf("expected Everything 1.4.1.1026 -> 1.4.1.1028 UpdateAvailable=true, got %+v", ev)
+	}
+
+	mt := byID["manual-tool"]
+	if mt.Installed == nil || !mt.MatchedByName || !mt.MissingVersionMeta || mt.UpdateAvailable {
+		t.Fatalf("expected ManualTool matched by name with MissingVersionMeta=true, got %+v", mt)
+	}
+}

@@ -46,6 +46,7 @@ func (a *App) modalsView() {
 	a.batchNewGroupModalView()
 	a.maintenanceModalView()
 	a.portableRunningModalView()
+	a.catalogModalsView()
 	a.launcherModalsView(false)
 }
 

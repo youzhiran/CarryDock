@@ -1,0 +1,355 @@
+package app
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"carrydock/internal/catalog"
+	"carrydock/internal/settings"
+	"carrydock/internal/software"
+	"carrydock/internal/storage"
+	"carrydock/internal/updater"
+	"github.com/egoist/mygo/ui"
+)
+
+func buildCatalogTestZip(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "pkg.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestCatalogViewNavigationAndDropImport(t *testing.T) {
+	zipBytes := buildCatalogTestZip(t, map[string]string{
+		"demo/demo.exe":   "bin-v1",
+		"demo/config.ini": "k=v",
+	})
+	sum := sha256.Sum256(zipBytes)
+	zipHash := "sha256:" + hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	installDir := filepath.Join(tmp, "apps")
+	archiveDir := filepath.Join(tmp, "archives")
+	_ = setSvc.SaveInstallPath(installDir)
+	_ = setSvc.SaveArchivePath(archiveDir)
+
+	swSvc := software.NewService(setSvc)
+	updSvc := updater.NewService()
+	a := New(setSvc, swSvc, updSvc, nil)
+	a.catalogSvc.SetHTTPClient(srv.Client())
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1080, 700)
+	tt.Frame()
+
+	// 1. 点击侧边栏「软件库」进入空态引导页
+	if err := tt.Click("软件库"); err != nil {
+		t.Fatalf("click Catalog nav failed: %v", err)
+	}
+	a.WaitBackground()
+	tt.Frame()
+	if a.page.Peek() != pageCatalog {
+		t.Fatalf("expected pageCatalog, got %v", a.page.Peek())
+	}
+	if !tt.HasText("尚未启用任何软件库源") {
+		t.Fatalf("expected catalog empty state prompt, got texts: %q", tt.Texts())
+	}
+
+	// 2. 拖入 CarryDock 原生 .cdpkg.json，自动拉起详情弹窗并点击下载安装
+	cdpkgPath := filepath.Join(tmp, "demo.cdpkg.json")
+	cdpkgRaw := `{
+		"schemaVersion": 1,
+		"id": "demo-app",
+		"name": "DemoApp",
+		"version": "1.0.0",
+		"summary": "Portable demo utility",
+		"artifacts": {
+			"any": {"files": [{"url": "` + srv.URL + `/demo.zip", "hash": "` + zipHash + `"}]}
+		},
+		"executables": {"main": "demo.exe"},
+		"persist": [{"path": "config.ini", "type": "file"}]
+	}`
+	if err := os.WriteFile(cdpkgPath, []byte(cdpkgRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a.handleDroppedPaths([]string{cdpkgPath})
+	tt.Frame()
+	if !a.catalogDetailModalOpen.Peek() {
+		t.Fatalf("expected catalog detail modal opened for .cdpkg.json")
+	}
+	if !tt.HasText("DemoApp") || !tt.HasText("已配置完整性哈希校验") {
+		t.Fatalf("expected DemoApp detail and hash badge, got texts: %q", tt.Texts())
+	}
+
+	// 点击下载并安装
+	a.startCatalogInstall(false)
+	a.WaitBackground()
+	tt.Frame()
+
+	managed, err := swSvc.LoadManagedSoftware()
+	if err != nil || len(managed) != 1 || managed[0].CatalogPackageID != "demo-app" {
+		t.Fatalf("expected DemoApp installed and managed, got %+v err=%v", managed, err)
+	}
+
+	// 3. 拖入含脚本的 Scoop .json，确认安全拦截提示展示
+	scoopPath := filepath.Join(tmp, "scripted.json")
+	scoopRaw := `{
+		"version": "2.0.0",
+		"description": "Scoop app with post_install",
+		"url": "` + srv.URL + `/demo.zip",
+		"bin": "demo.exe",
+		"post_install": ["Write-Host 'blocked'"]
+	}`
+	if err := os.WriteFile(scoopPath, []byte(scoopRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.handleDroppedPaths([]string{scoopPath})
+	tt.Frame()
+	if !a.catalogDetailModalOpen.Peek() || !tt.HasText("检测到 Scoop 脚本") {
+		t.Fatalf("expected Scoop script warning in detail modal, got texts: %q", tt.Texts())
+	}
+	a.catalogDetailModalOpen.Set(false)
+	tt.Frame()
+
+	// 4. 拖入 .sps 文件，确认解析 UpdateNoCopyFiles 并在弹窗展示
+	spsPath := filepath.Join(tmp, "sample.sps")
+	spsRaw := `<SPS>
+		<Name>SPS Utility</Name>
+		<Version>3.1</Version>
+		<DownloadUrl>` + srv.URL + `/demo.zip</DownloadUrl>
+		<PackerFormat>ZIP</PackerFormat>
+		<MainExeNames>demo.exe</MainExeNames>
+		<UpdateNoCopyFiles>settings.ini</UpdateNoCopyFiles>
+	</SPS>`
+	if err := os.WriteFile(spsPath, []byte(spsRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.handleDroppedPaths([]string{spsPath})
+	tt.Frame()
+	if !a.catalogDetailModalOpen.Peek() || !tt.HasText("SPS Utility") || !tt.HasText("settings.ini") {
+		t.Fatalf("expected SPS detail with persist settings.ini, got texts: %q", tt.Texts())
+	}
+	a.catalogDetailModalOpen.Set(false)
+	tt.Frame()
+
+	// 5. 添加本地原生源并同步，验证列表中出现已安装标记
+	localRepoDir := filepath.Join(tmp, "local-repo")
+	if err := os.MkdirAll(localRepoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localRepoDir, "demo.cdpkg.json"), []byte(cdpkgRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+		Name:     "Local Repo",
+		Kind:     catalog.SourceKindNative,
+		Location: localRepoDir,
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.catalogSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.reloadCatalog()
+	a.WaitBackground()
+	tt.Frame()
+	if !tt.HasText("DemoApp") || !tt.HasText("已安装") {
+		t.Fatalf("expected synced catalog item DemoApp with Installed badge, got texts: %q", tt.Texts())
+	}
+}
+
+func TestCatalogModalsStayWithinPanelBounds(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	swSvc := software.NewService(setSvc)
+	updSvc := updater.NewService()
+	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1020, 680)
+	tt.Frame()
+
+	findDialogRect := func() ui.Rect {
+		t.Helper()
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleDialog && info.Bounds.W > 0 {
+				return info.Bounds
+			}
+		}
+		t.Fatalf("no active dialog found in access tree")
+		return ui.Rect{}
+	}
+
+	assertContained := func(childLabels ...string) {
+		t.Helper()
+		pRect := findDialogRect()
+		if pRect.W > 710 || pRect.W < 360 {
+			t.Fatalf("unexpected dialog panel width: %.1f (rect=%+v)", pRect.W, pRect)
+		}
+		pRight := pRect.X + pRect.W
+		for _, label := range childLabels {
+			cRect, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("child %q not found inside dialog", label)
+			}
+			cRight := cRect.X + cRect.W
+			if cRect.X < pRect.X-1 || cRight > pRight+1 {
+				t.Fatalf("child %q overflows dialog horizontally: child=[%.1f, %.1f], dialog=[%.1f, %.1f]",
+					label, cRect.X, cRight, pRect.X, pRight)
+			}
+		}
+	}
+
+	// 1. 验证「管理软件库源」弹窗内全部控件严格位于面板白框内部
+	a.reloadCatalog()
+	a.WaitBackground()
+	a.catalogSourcesModalOpen.Set(true)
+	a.bumpModal()
+	tt.Frame()
+	assertContained(
+		"管理软件库源",
+		"浏览",
+		"添加并同步",
+		"关闭",
+	)
+	a.catalogSourcesModalOpen.Set(false)
+	tt.Frame()
+
+	// 2. 验证「软件包详情」弹窗（含超长 PowerShell 脚本和长 URL）所有子项不向右溢出
+	a.openCatalogPackageDetail("scoop-main", "Scoop Main", catalog.PackageManifest{
+		SchemaVersion: 1,
+		ID:            "everything-cli",
+		Name:          "everything-cli",
+		Version:       "1.1.1.40",
+		Description:   "Command line interface to Everything (also known as ES).",
+		Homepage:      "https://www.voidtools.com/support/everything/command_line_interface/",
+		Artifacts: map[string]catalog.ArtifactGroup{
+			"amd64": {Files: []catalog.ArtifactFile{{
+				URL:  "https://github.com/voidtools/ES/releases/download/1.1.1.40/ES-1.1.1.40.x64.zip",
+				Hash: "sha256:0123456789abcdef",
+			}}},
+		},
+		Persist: []catalog.PersistRule{{Path: "es.ini", Type: "file"}},
+		Compat: &catalog.CompatReport{
+			OriginFormat: catalog.SourceKindScoop,
+			Status:       catalog.CompatStatusPartial,
+			Warnings:     []string{"该 Scoop 清单包含 PowerShell 安装脚本；出于安全考虑 CarryDock 不会自动执行，请参考下方脚本摘要与说明。"},
+			SkippedScripts: []catalog.SkippedScript{{
+				Phase:  "pre_install",
+				Script: "$manifest.persist | ForEach-Object { if (-not (Test-Path \"$persist_dir\\$_\")) { New-Item \"$dir\\$_\" -ItemType file | Out-Null } }",
+			}},
+		},
+	}, nil)
+	tt.Frame()
+	assertContained(
+		"everything-cli",
+		"导出 .cdpkg.json",
+		"关闭",
+		"下载并安装",
+		"https://github.com/voidtools/ES/releases/download/1.1.1.40/ES-1.1.1.40.x64.zip",
+		"检测到 Scoop 脚本（已安全拦截，不会自动执行）",
+	)
+	a.catalogDetailModalOpen.Set(false)
+	tt.Frame()
+
+	// 3. 验证手工拖入纳管按名称匹配（无 CatalogVersion）时，列表行与详情弹窗均明确提示写入版本元数据且不溢出
+	manualRepoDir := filepath.Join(tmp, "manual-repo")
+	if err := os.MkdirAll(manualRepoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manualManifest := `{
+		"schemaVersion": 1,
+		"id": "manual-app",
+		"name": "ManualApp",
+		"version": "1.4.1.1028",
+		"summary": "Manually added app",
+		"artifacts": {"any": {"files": [{"url": "https://example.com/manual.zip", "hash": "sha256:0123456789abcdef"}]}}
+	}`
+	if err := os.WriteFile(filepath.Join(manualRepoDir, "manual.cdpkg.json"), []byte(manualManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 通过真正的手工压缩包纳管一个名为 ManualApp 的软件（不带软件库版本元数据）
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	manualZipPath := filepath.Join(tmp, "ManualApp.zip")
+	if err := os.WriteFile(manualZipPath, buildCatalogTestZip(t, map[string]string{
+		"ManualApp/manual.exe": "bin",
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if addRes := swSvc.AddSoftwareFromFile(manualZipPath); addRes.Type != software.AddSuccess {
+		t.Fatalf("AddSoftwareFromFile(ManualApp.zip) failed: type=%v err=%v", addRes.Type, addRes.Err)
+	}
+	src, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+		Name:     "Manual Repo",
+		Kind:     catalog.SourceKindNative,
+		Location: manualRepoDir,
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.catalogSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.page.Set(pageCatalog)
+	a.reloadCatalog()
+	a.WaitBackground()
+	tt.Frame()
+
+	if !tt.HasText("已安装（未记录版本）") {
+		t.Fatalf("expected untracked version badge in catalog list, got texts: %q", tt.Texts())
+	}
+
+	// 打开详情弹窗确认完整提示框与边界约束
+	a.openCatalogItemDetail(a.catalogItems[0])
+	a.WaitBackground()
+	tt.Frame()
+	assertContained(
+		"ManualApp",
+		"已安装（未记录版本）",
+		"已安装但未记录软件库版本元数据",
+		"原地升级（保护数据）",
+	)
+}

@@ -3,11 +3,17 @@ name: Windows CI/CD (MyGo)
 on:
   workflow_dispatch:
   push:
+    branches:
+      - master
     tags:
       - 'v*'
 
 permissions:
   contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-windows:
@@ -37,18 +43,22 @@ jobs:
           $defaultVer = if ($verFile -match 'Version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.9.0" }
           $defaultBuild = if ($verFile -match 'BuildNumber\s*=\s*"([^"]+)"') { $Matches[1] } else { "105" }
 
-          $tag = "${{ github.ref_name }}"
-          if ($tag.StartsWith("v")) {
+          $isTagPush = "${{ github.ref }}".StartsWith("refs/tags/v")
+          if ($isTagPush) {
+            $tag = "${{ github.ref_name }}"
             $cleanVer = $tag.TrimStart("v")
             $verParts = $cleanVer.Split("+")
             $ver = $verParts[0]
             $buildNum = if ($verParts.Length -gt 1 -and $verParts[1] -ne "") { $verParts[1] } else { $defaultBuild }
+            $releaseTag = $tag
           } else {
             $ver = $defaultVer
             $buildNum = $defaultBuild
+            $releaseTag = if (-not [string]::IsNullOrWhiteSpace($buildNum)) { "v${ver}+${buildNum}" } else { "v${ver}" }
           }
 
           $isPrerelease = if ($ver.Contains("-") -or $buildNum.Contains("-")) { "true" } else { "false" }
+          $shouldRelease = if ($isTagPush -or $isPrerelease -eq "true") { "true" } else { "false" }
           $peVer = $ver.Split("-")[0]
 
           # 同步版本号到 mygo.json（用于 Windows PE 版本信息，仅保留 x.y.z 纯数字核心版本）
@@ -77,13 +87,15 @@ jobs:
           echo "build_num=$buildNum" >> $env:GITHUB_OUTPUT
           echo "build_time=$now" >> $env:GITHUB_OUTPUT
           echo "is_prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          echo "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          echo "should_release=$shouldRelease" >> $env:GITHUB_OUTPUT
 
       - name: Generate Release Notes
         id: notes
         run: |
           & .github/scripts/extract-changelog.ps1 `
             -ChangelogPath "CHANGELOG.md" `
-            -Tag "${{ github.ref_name }}" `
+            -Tag "${{ steps.build.outputs.release_tag }}" `
             -Version "${{ steps.build.outputs.version }}" `
             -BuildNum "${{ steps.build.outputs.build_num }}" `
             -BuildTime "${{ steps.build.outputs.build_time }}" `
@@ -98,23 +110,33 @@ jobs:
           name: carrydock-windows
           path: ${{ steps.build.outputs.zip_file }}
 
+      - name: Sync Prerelease Tag
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && steps.build.outputs.should_release == 'true' }}
+        run: |
+          $releaseTag = "${{ steps.build.outputs.release_tag }}"
+          Write-Host "Syncing prerelease tag $releaseTag to $env:GITHUB_SHA"
+          git tag -f $releaseTag $env:GITHUB_SHA
+          git push -f origin "refs/tags/$releaseTag"
+
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ steps.build.outputs.should_release == 'true' }}
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tag_name: ${{ steps.build.outputs.release_tag }}
+          name: ${{ steps.build.outputs.release_tag }}
           files: ${{ steps.build.outputs.zip_file }}
           body_path: ${{ steps.notes.outputs.notes_file }}
           prerelease: ${{ steps.build.outputs.is_prerelease == 'true' }}
 
       - name: Prune Old Prereleases
-        if: startsWith(github.ref, 'refs/tags/v') && steps.build.outputs.is_prerelease == 'true'
+        if: ${{ steps.build.outputs.should_release == 'true' && steps.build.outputs.is_prerelease == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $repo = "${{ github.repository }}"
-          $currentTag = "${{ github.ref_name }}"
+          $currentTag = "${{ steps.build.outputs.release_tag }}"
           $headers = @{
             Authorization          = "Bearer $env:GITHUB_TOKEN"
             Accept                 = "application/vnd.github+json"

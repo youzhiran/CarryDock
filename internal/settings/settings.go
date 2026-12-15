@@ -35,6 +35,8 @@ const (
 	KeyCloseToTray             = "close_to_tray"
 	KeyLauncherGridCols        = "launcher_grid_cols"
 	KeyExternalFolderPrefs     = "external_folder_prefs"
+	KeyRetainCatalogArchives   = "retain_catalog_archives"
+	KeyCatalogGitHubMirror     = "catalog_github_mirror"
 
 	DefaultExecutableSearchMaxDepth = 3
 	MinSearchDepth                  = 1
@@ -53,6 +55,8 @@ const (
 	DefaultLauncherHideOnBlur       = true
 	DefaultCloseToTray              = true
 	DefaultLauncherGridCols         = 6
+	DefaultRetainCatalogArchives    = true
+	DefaultCatalogGitHubMirror      = ""
 
 	LogLevelDebug   = "debug"
 	LogLevelInfo    = "info"
@@ -1030,4 +1034,48 @@ func (s *Service) ClearExternalFolderIgnoredPaths(rootDir string) error {
 		return nil
 	}
 	return s.SaveExternalFolderPrefs(prefs)
+}
+
+// GetRetainCatalogArchives 返回软件库在线安装后是否将下载的源压缩包保留到归档目录。
+func (s *Service) GetRetainCatalogArchives() bool {
+	v, ok := s.store.GetBool(KeyRetainCatalogArchives)
+	if !ok {
+		return DefaultRetainCatalogArchives
+	}
+	return v
+}
+
+// SaveRetainCatalogArchives 保存软件库在线安装后保留源压缩包的开关状态。
+func (s *Service) SaveRetainCatalogArchives(enabled bool) error {
+	return s.store.Set(KeyRetainCatalogArchives, enabled)
+}
+
+// NormalizeCatalogGitHubMirror 规范化 GitHub 镜像前缀 URL（允许为空；非空时保证以 / 结尾且为 http/https）。
+func NormalizeCatalogGitHubMirror(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		return ""
+	}
+	if !strings.HasSuffix(trimmed, "/") {
+		trimmed += "/"
+	}
+	return trimmed
+}
+
+// GetCatalogGitHubMirror 返回用户配置的 GitHub 镜像前缀（为空表示直连）。
+func (s *Service) GetCatalogGitHubMirror() string {
+	v, ok := s.store.GetString(KeyCatalogGitHubMirror)
+	if !ok {
+		return DefaultCatalogGitHubMirror
+	}
+	return NormalizeCatalogGitHubMirror(v)
+}
+
+// SaveCatalogGitHubMirror 保存用户配置的 GitHub 镜像前缀。
+func (s *Service) SaveCatalogGitHubMirror(mirror string) error {
+	return s.store.Set(KeyCatalogGitHubMirror, NormalizeCatalogGitHubMirror(mirror))
 }

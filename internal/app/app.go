@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
 	"carrydock/internal/launcher"
 	"carrydock/internal/logger"
@@ -28,6 +29,7 @@ type pageID string
 const (
 	pageHome     pageID = "home"
 	pageLauncher pageID = "launcher"
+	pageCatalog  pageID = "catalog"
 	pageArchive  pageID = "archive"
 	pageBackup   pageID = "backup"
 	pageSettings pageID = "settings"
@@ -49,6 +51,15 @@ const (
 	archiveFilterAll      archiveFilterMode = "all"
 	archiveFilterLinked   archiveFilterMode = "linked"
 	archiveFilterUnlinked archiveFilterMode = "unlinked"
+)
+
+type catalogFilterMode string
+
+const (
+	catalogFilterAll       catalogFilterMode = "all"
+	catalogFilterInstalled catalogFilterMode = "installed"
+	catalogFilterUpdates   catalogFilterMode = "updates"
+	catalogFilterPortable  catalogFilterMode = "portable"
 )
 
 type swSetTabID string
@@ -194,6 +205,7 @@ type App struct {
 	softwareSvc *software.Service
 	launcherSvc *launcher.Service
 	updaterSvc  *updater.Service
+	catalogSvc  *catalog.Service
 
 	// 全局外观与导航状态（信号驱动）
 	lang               *ui.Signal[i18n.Lang]
@@ -214,6 +226,7 @@ type App struct {
 	toastSeq    *ui.Signal[uint64]
 	homeRev     *ui.Signal[uint64]
 	archiveRev  *ui.Signal[uint64]
+	catalogRev  *ui.Signal[uint64]
 	settingsRev *ui.Signal[uint64]
 	launcherRev *ui.Signal[uint64]
 	metaRev     *ui.Signal[uint64]
@@ -267,29 +280,31 @@ type App struct {
 	backupScrollState    *ui.ScrollState
 
 	// 设置页表单状态
-	setUseRelativePaths     *ui.Signal[bool]
-	setInstallPath          *ui.Signal[string]
-	setSavedInstallPath     string
-	setArchivePath          *ui.Signal[string]
-	setSavedArchivePath     string
-	setConfigFilePath       string
-	setRemoveNested         *ui.Signal[bool]
-	setSavedRemoveNested    bool
-	setMaxDepth             int
-	setSavedMaxDepth        int
-	setExts                 []string
-	setSavedExts            []string
-	setFontFamily           string
-	setLanguage             string
-	setSavedLanguage        string
-	setFileLogging          *ui.Signal[bool]
-	setLogFilePath          string
-	setLogLevel             string
-	setCheckUpdateOnStartup *ui.Signal[bool]
-	setCheckPrerelease      *ui.Signal[bool]
-	settingsSection         *ui.Signal[settingsSectionID]
-	settingsPrevPage        pageID
-	setScrollState          *ui.ScrollState
+	setUseRelativePaths      *ui.Signal[bool]
+	setInstallPath           *ui.Signal[string]
+	setSavedInstallPath      string
+	setArchivePath           *ui.Signal[string]
+	setSavedArchivePath      string
+	setConfigFilePath        string
+	setRemoveNested          *ui.Signal[bool]
+	setSavedRemoveNested     bool
+	setRetainCatalogArchives *ui.Signal[bool]
+	setCatalogGitHubMirror   *ui.Signal[string]
+	setMaxDepth              int
+	setSavedMaxDepth         int
+	setExts                  []string
+	setSavedExts             []string
+	setFontFamily            string
+	setLanguage              string
+	setSavedLanguage         string
+	setFileLogging           *ui.Signal[bool]
+	setLogFilePath           string
+	setLogLevel              string
+	setCheckUpdateOnStartup  *ui.Signal[bool]
+	setCheckPrerelease       *ui.Signal[bool]
+	settingsSection          *ui.Signal[settingsSectionID]
+	settingsPrevPage         pageID
+	setScrollState           *ui.ScrollState
 
 	// 5 连击版本解锁开发者选项
 	versionTapCount int
@@ -590,6 +605,35 @@ type App struct {
 	maintScroll          *ui.ScrollState
 	homeRefreshSeq       uint64
 
+	// 软件库（Catalog）页面与弹窗状态
+	catalogSources             []catalog.SourceConfig
+	catalogItems               []catalog.CatalogListItem
+	catalogLoading             bool
+	catalogSyncing             bool
+	catalogSearch              *ui.Signal[string]
+	catalogFocusSearchSeq      *ui.Signal[uint64]
+	catalogSourceFilter        string // "" 表示全部已启用源
+	catalogFilter              catalogFilterMode
+	catalogScrollState         *ui.ScrollState
+	catalogDetailModalOpen     *ui.Signal[bool]
+	catalogDetailSourceID      string
+	catalogDetailSourceName    string
+	catalogDetailInstalled     *model.Software
+	catalogDetailPkg           *catalog.PackageManifest
+	catalogDetailLoading       bool
+	catalogDetailErr           string
+	catalogInstalling          bool
+	catalogInstallStatus       string
+	catalogInstallProgress     *ui.Signal[float64]
+	catalogInstallCancel       context.CancelFunc
+	catalogSourcesModalOpen    *ui.Signal[bool]
+	catalogNewSourceKind       *ui.Signal[string]
+	catalogNewSourceName       *ui.Signal[string]
+	catalogNewSourceLoc        *ui.Signal[string]
+	catalogNewSourceBranch     *ui.Signal[string]
+	catalogDropSourceModalOpen *ui.Signal[bool]
+	catalogDropDetected        *catalog.DetectedResult
+
 	// 后台异步任务与启动器布局串行持久化状态
 	bgWG                sync.WaitGroup
 	launcherSaveMu      sync.Mutex
@@ -604,6 +648,7 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		appBmp, _ = ui.DecodeBitmap(iconPNG)
 	}
 	launcherSvc := launcher.NewService(filepath.Dir(settingsSvc.ConfigFilePath()))
+	catalogSvc := catalog.NewService(settingsSvc, softwareSvc)
 	loadedLayout, err := launcherSvc.Load()
 	if err != nil {
 		logger.Warn("加载启动器布局失败: %v", err)
@@ -615,6 +660,7 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		softwareSvc:      softwareSvc,
 		launcherSvc:      launcherSvc,
 		updaterSvc:       updaterSvc,
+		catalogSvc:       catalogSvc,
 		launcherLayout:   loadedLayout,
 		installedFontMap: make(map[string]string),
 		exeCache:         make(map[string]*exeMeta),
@@ -638,6 +684,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.loadSystemFontsAsync()
 	a.reloadHome()
 	a.reloadArchives()
+	a.reloadCatalog()
 	a.checkUpdateOnStartupIfEnabled()
 	a.setupSystemIntegration()
 	if a.pendingShowMain {
@@ -896,6 +943,8 @@ func (a *App) navigateNow(target pageID) {
 		}
 	case pageArchive, pageBackup:
 		a.reloadArchives()
+	case pageCatalog:
+		a.reloadCatalog()
 	case pageSettings:
 		a.loadSettingsSnapshot()
 	}
@@ -928,7 +977,10 @@ func (a *App) anyModalOpen() bool {
 		a.batchDeleteModalOpen.Peek() ||
 		a.batchNewGroupModalOpen.Peek() ||
 		a.maintModalOpen.Peek() ||
-		a.portableRunningModalOpen.Peek()
+		a.portableRunningModalOpen.Peek() ||
+		a.catalogDetailModalOpen.Peek() ||
+		a.catalogSourcesModalOpen.Peek() ||
+		a.catalogDropSourceModalOpen.Peek()
 }
 
 // buildCustomTheme 基于亮/暗基准主题叠加偏好、自定义强调色与字体栈。
@@ -977,6 +1029,8 @@ func (a *App) registerGlobalShortcuts() {
 			a.refreshHomeForce()
 		case pageArchive, pageBackup:
 			a.reloadArchives()
+		case pageCatalog:
+			a.reloadCatalog()
 		}
 	})
 	ui.Shortcut(0, ui.KeyF5, refresh)
@@ -994,6 +1048,8 @@ func (a *App) registerGlobalShortcuts() {
 			bumpSig(a.archiveFocusFindSeq)
 		case pageBackup:
 			bumpSig(a.backupFocusFindSeq)
+		case pageCatalog:
+			bumpSig(a.catalogFocusSearchSeq)
 		}
 	}))
 	ui.Shortcut(ui.Cmd, ui.Key1, guard(func() { a.requestNavigate(pageHome) }))
@@ -1001,6 +1057,7 @@ func (a *App) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.Key3, guard(func() { a.requestNavigate(pageBackup) }))
 	ui.Shortcut(ui.Cmd, ui.Key4, guard(func() { a.requestNavigate(pageSettings) }))
 	ui.Shortcut(ui.Cmd, ui.Key5, guard(func() { a.requestNavigate(pageLauncher) }))
+	ui.Shortcut(ui.Cmd, ui.Key6, guard(func() { a.requestNavigate(pageCatalog) }))
 	ui.Shortcut(ui.Cmd, ui.KeyL, guard(func() { a.requestNavigate(pageLauncher) }))
 	ui.Shortcut(ui.Cmd, ui.KeyN, guard(func() {
 		if a.page.Peek() == pageHome && !a.reorderMode && !a.homeBatchMode {
@@ -1132,6 +1189,8 @@ func (a *App) mainShellView(c *ui.Context) {
 					return pg
 				}, func(pg pageID) {
 					switch pg {
+					case pageCatalog:
+						a.catalogView()
 					case pageArchive:
 						a.archiveView()
 					case pageBackup:
@@ -1247,6 +1306,10 @@ func (a *App) sidebarView(c *ui.Context) {
 				_ = a.homeRev.Get()
 				_ = a.launcherRev.Get()
 				return a.launcherVisibleTileCount()
+			}, nil)
+			a.navButton(pageCatalog, iconPackage, tr.NavCatalog, func() int {
+				_ = a.catalogRev.Get()
+				return a.catalogUpdateCount()
 			}, nil)
 			a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
 				_ = a.archiveRev.Get()
