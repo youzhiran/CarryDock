@@ -52,6 +52,14 @@ func (a *App) openBatchDeleteModal(items []model.Software) {
 	a.batchDeleteItems = slices.Clone(items)
 	a.batchDeleteInstallDir.Set(false)
 	a.batchDeleteArchive.Set(false)
+	hasPortable := false
+	for _, sw := range items {
+		if a.softwareSvc.DeletablePortableDataDir(sw) != "" {
+			hasPortable = true
+			break
+		}
+	}
+	a.batchDeletePortableData.Set(hasPortable)
 	a.batchDeleteModalOpen.Set(true)
 	a.bumpModal()
 }
@@ -215,7 +223,7 @@ func (a *App) batchDeleteModalView() {
 		items := slices.Clone(a.batchDeleteItems)
 
 		normalCount, externalCount := 0, 0
-		validDirCount, validArchCount, pathEntryCount := 0, 0, 0
+		validDirCount, validArchCount, validPortableCount, pathEntryCount := 0, 0, 0, 0
 		for _, sw := range items {
 			if sw.IsExternal {
 				externalCount++
@@ -227,6 +235,9 @@ func (a *App) batchDeleteModalView() {
 				if sw.ArchiveExists {
 					validArchCount++
 				}
+			}
+			if a.softwareSvc.DeletablePortableDataDir(sw) != "" {
+				validPortableCount++
 			}
 			pathEntryCount += len(sw.PathEntries)
 		}
@@ -242,6 +253,11 @@ func (a *App) batchDeleteModalView() {
 				ui.Checkbox(a.batchDeleteArchive,
 					i18n.Fmt(tr.BatchDeleteNormalArchCb, validArchCount)).Key("batch-del-cb-arch").
 					Disabled(validArchCount == 0)
+			}
+			if validPortableCount > 0 {
+				ui.Checkbox(a.batchDeletePortableData,
+					i18n.Fmt(tr.BatchDeletePortableDataCb, validPortableCount)).Key("batch-del-cb-portable").
+					Disabled(true)
 			}
 
 			if externalCount > 0 {
@@ -278,13 +294,18 @@ func (a *App) batchDeleteModalView() {
 						snapshot := slices.Clone(items)
 						delDir := a.batchDeleteInstallDir.Peek()
 						delArch := a.batchDeleteArchive.Peek()
+						delPortable := validPortableCount > 0
 						a.batchDeleteModalOpen.Set(false)
 						a.busyMsg = tr.HomeDeleting
 						a.busyOpen.Set(true)
 						a.bumpModal()
 
 						a.runAsync(func() {
-							summary, err := a.softwareSvc.BatchDeleteSoftware(snapshot, delDir, delArch)
+							summary, err := a.softwareSvc.BatchDeleteSoftwareWithOptions(snapshot, software.DeleteSoftwareOptions{
+								DeleteInstallDir:   delDir,
+								DeleteArchive:      delArch,
+								DeletePortableData: delPortable,
+							})
 							a.update(func() {
 								a.busyOpen.Set(false)
 								curTr := a.tr()

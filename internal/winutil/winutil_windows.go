@@ -662,7 +662,8 @@ func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOpt
 		workDir = fallbackWorkDir
 	}
 	args := strings.TrimSpace(opts.Args)
-	if len(opts.Env) == 0 {
+	portableDir := strings.TrimSpace(opts.PortableDataDir)
+	if len(opts.Env) == 0 && portableDir == "" {
 		return shellExecuteW("open", exePath, args, workDir)
 	}
 
@@ -670,13 +671,15 @@ func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOpt
 	if abs, err := filepath.Abs(absExe); err == nil {
 		absExe = abs
 	}
-	builtins := map[string]string{
-		"EXE_DIR": filepath.Dir(absExe),
+	absPortable := ""
+	if portableDir != "" {
+		ensured, err := EnsurePortableDataDirs(portableDir)
+		if err != nil {
+			return fmt.Errorf("创建便携数据隔离目录失败: %w", err)
+		}
+		absPortable = ensured
 	}
-	if strings.TrimSpace(opts.InstallDir) != "" {
-		builtins["INSTALL_DIR"] = filepath.Clean(strings.TrimSpace(opts.InstallDir))
-	}
-	mergedEnv := MergeEnv(os.Environ(), opts.Env, builtins, true)
+	mergedEnv := BuildEffectiveLaunchEnv(os.Environ(), absExe, opts.InstallDir, absPortable, opts.Env, true)
 
 	ext := strings.ToLower(filepath.Ext(absExe))
 	var cmd *exec.Cmd
@@ -712,7 +715,7 @@ func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOpt
 	}
 	if err := cmd.Start(); err != nil {
 		if errors.Is(err, errorElevationRequired) {
-			return fmt.Errorf("程序需要管理员权限提权，无法通过子进程注入临时环境变量，请清空临时环境变量或以管理员身份运行: %w", err)
+			return fmt.Errorf("程序需要管理员权限提权，无法通过子进程注入临时环境变量或便携数据隔离，请关闭隔离并清空临时环境变量或以管理员身份运行: %w", err)
 		}
 		return err
 	}
@@ -757,14 +760,17 @@ func RunProgramHelp(ctx context.Context, exePath, fallbackWorkDir string, opts H
 	}
 
 	var mergedEnv []string
-	if len(opts.Env) > 0 {
-		builtins := map[string]string{
-			"EXE_DIR": filepath.Dir(absExe),
+	portableDir := strings.TrimSpace(opts.PortableDataDir)
+	if len(opts.Env) > 0 || portableDir != "" {
+		absPortable := ""
+		if portableDir != "" {
+			if ensured, ensureErr := EnsurePortableDataDirs(portableDir); ensureErr == nil {
+				absPortable = ensured
+			} else {
+				absPortable = filepath.Clean(portableDir)
+			}
 		}
-		if strings.TrimSpace(opts.InstallDir) != "" {
-			builtins["INSTALL_DIR"] = filepath.Clean(strings.TrimSpace(opts.InstallDir))
-		}
-		mergedEnv = MergeEnv(os.Environ(), opts.Env, builtins, true)
+		mergedEnv = BuildEffectiveLaunchEnv(os.Environ(), absExe, opts.InstallDir, absPortable, opts.Env, true)
 	}
 
 	ext := strings.ToLower(filepath.Ext(absExe))
@@ -1391,4 +1397,130 @@ type RegistryResult struct {
 	ExePath string
 	Exists  bool
 	Err     string
+}
+
+// FindRunningProcessesForSoftware 查找正在运行的属于指定软件的后台进程。
+// 当 matchInstallDir 为 true 时，同时匹配位于 installDir 目录树下的所有进程；否则仅精确匹配 exePath。
+func FindRunningProcessesForSoftware(installDir, exePath string, matchInstallDir bool) ([]RunningProcess, error) {
+	cleanInstall := strings.TrimSpace(installDir)
+	if cleanInstall != "" {
+		if abs, err := filepath.Abs(filepath.Clean(cleanInstall)); err == nil {
+			cleanInstall = abs
+		}
+	}
+	cleanExe := strings.TrimSpace(exePath)
+	if cleanExe != "" {
+		if abs, err := filepath.Abs(filepath.Clean(cleanExe)); err == nil {
+			cleanExe = abs
+		}
+	}
+	if cleanExe == "" && (!matchInstallDir || cleanInstall == "") {
+		return nil, nil
+	}
+
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = windows.CloseHandle(snap)
+	}()
+
+	selfPID := uint32(os.Getpid())
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	if err := windows.Process32First(snap, &pe); err != nil {
+		return nil, nil
+	}
+
+	var matched []RunningProcess
+	pathBuf := make([]uint16, 1024)
+	for {
+		pid := pe.ProcessID
+		if pid != 0 && pid != 4 && pid != selfPID {
+			if procHandle, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid); openErr == nil {
+				size := uint32(len(pathBuf))
+				if qErr := windows.QueryFullProcessImageName(procHandle, 0, &pathBuf[0], &size); qErr == nil && size > 0 {
+					imgPath := windows.UTF16ToString(pathBuf[:size])
+					isMatch := (cleanExe != "" && SamePath(imgPath, cleanExe)) ||
+						(matchInstallDir && cleanInstall != "" && IsPathUnderOrEqual(imgPath, cleanInstall))
+					if isMatch {
+						var startTime time.Time
+						var cTime, eTime, kTime, uTime windows.Filetime
+						if tErr := windows.GetProcessTimes(procHandle, &cTime, &eTime, &kTime, &uTime); tErr == nil {
+							if ns := cTime.Nanoseconds(); ns > 0 {
+								startTime = time.Unix(0, ns)
+							}
+						}
+						name := filepath.Base(imgPath)
+						if name == "" {
+							name = windows.UTF16ToString(pe.ExeFile[:])
+						}
+						matched = append(matched, RunningProcess{
+							PID:       pid,
+							Name:      name,
+							ExePath:   imgPath,
+							StartTime: startTime,
+						})
+					}
+				}
+				_ = windows.CloseHandle(procHandle)
+			}
+		}
+		if err := windows.Process32Next(snap, &pe); err != nil {
+			break
+		}
+	}
+
+	SortRunningProcesses(matched)
+	return matched, nil
+}
+
+// TerminateProcesses 结束指定 PID 列表对应的进程，并等待其退出。
+func TerminateProcesses(pids []uint32, waitTimeout time.Duration) (terminated int, failed []uint32, lastErr error) {
+	selfPID := uint32(os.Getpid())
+	if waitTimeout <= 0 {
+		waitTimeout = 2 * time.Second
+	}
+	waitMs := uint32(waitTimeout.Milliseconds())
+	if waitMs == 0 {
+		waitMs = 500
+	}
+	seen := make(map[uint32]struct{}, len(pids))
+	for _, pid := range pids {
+		if pid == 0 || pid == 4 || pid == selfPID {
+			continue
+		}
+		if _, dup := seen[pid]; dup {
+			continue
+		}
+		seen[pid] = struct{}{}
+
+		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			// 若进程在打开前已经自行退出，不计为失败。
+			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+				continue
+			}
+			failed = append(failed, pid)
+			lastErr = err
+			continue
+		}
+		termErr := windows.TerminateProcess(h, 1)
+		if termErr != nil {
+			// 再次检查进程是否已退出（WaitForSingleObject 立即返回 WAIT_OBJECT_0）
+			if ev, _ := windows.WaitForSingleObject(h, 0); ev == windows.WAIT_OBJECT_0 {
+				terminated++
+			} else {
+				failed = append(failed, pid)
+				lastErr = termErr
+			}
+			_ = windows.CloseHandle(h)
+			continue
+		}
+		_, _ = windows.WaitForSingleObject(h, waitMs)
+		_ = windows.CloseHandle(h)
+		terminated++
+	}
+	return terminated, failed, lastErr
 }

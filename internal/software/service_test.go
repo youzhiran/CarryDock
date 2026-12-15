@@ -1181,3 +1181,129 @@ func TestPreviewAndAddSoftwareFromDirectory(t *testing.T) {
 		t.Fatalf("expected no archive when CreateArchive=false, got %+v", foundNoZip)
 	}
 }
+
+func TestPortableDataIsolationLifecycle(t *testing.T) {
+	svc, _, installDir := newTestService(t)
+	tmp := filepath.Dir(installDir)
+
+	srcDir := filepath.Join(tmp, "SrcApp")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "MyApp.exe"), []byte("app"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 添加软件并开启便携数据隔离（默认归档目录下 _data/<软件名>）
+	if res := svc.AddSoftwareFromDirectory(srcDir, AddDirectoryOptions{CustomName: "MyApp", CreateArchive: true}); res.Type != AddSuccess {
+		t.Fatalf("AddSoftwareFromDirectory failed: %+v", res)
+	}
+	list, err := svc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected 1 managed item, got %d err=%v", len(list), err)
+	}
+	sw := list[0]
+	if err := svc.UpdateSoftwareLaunchSettings(sw.ID, LaunchConfigUpdate{
+		LaunchArgs:   "--run",
+		PortableData: true,
+	}); err != nil {
+		t.Fatalf("UpdateSoftwareLaunchSettings failed: %v", err)
+	}
+
+	list, _ = svc.LoadManagedSoftware()
+	sw = list[0]
+	if !sw.PortableData || sw.PortableDataDir != "" {
+		t.Fatalf("expected PortableData=true with default empty PortableDataDir, got %+v", sw)
+	}
+	archDir, err := svc.ResolveArchiveDirectoryPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDefault := filepath.Join(archDir, "_data", "MyApp")
+	if got := svc.ResolvePortableDataDir(sw); !winutil.SamePath(got, wantDefault) {
+		t.Fatalf("ResolvePortableDataDir = %q, want %q", got, wantDefault)
+	}
+
+	// 2. 创建数据文件后重命名目录 -> 默认 _data 目录随之迁移不丢数据
+	marker := filepath.Join(wantDefault, "AppData", "Roaming", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte(`{"ok":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RenameSoftwareFolder(sw, "MyAppRenamed"); err != nil {
+		t.Fatalf("RenameSoftwareFolder failed: %v", err)
+	}
+	list, _ = svc.LoadManagedSoftware()
+	sw = list[0]
+	wantRenamed := filepath.Join(archDir, "_data", "MyAppRenamed")
+	if got := svc.ResolvePortableDataDir(sw); !winutil.SamePath(got, wantRenamed) {
+		t.Fatalf("expected renamed default portable data dir %q, got %q", wantRenamed, got)
+	}
+	if _, err := os.Stat(filepath.Join(wantRenamed, "AppData", "Roaming", "settings.json")); err != nil {
+		t.Fatalf("expected isolated settings file migrated on rename: %v", err)
+	}
+
+	// 3. 覆盖安装后继承 PortableData 开关
+	dupRes := svc.AddSoftwareFromDirectory(srcDir, AddDirectoryOptions{CustomName: "MyAppRenamed", CreateArchive: true})
+	if dupRes.Type != AddDuplicate || dupRes.DuplicateInfo == nil {
+		t.Fatalf("expected AddDuplicate, got %+v", dupRes)
+	}
+	if overRes := svc.ResolveDuplicateAddition(*dupRes.DuplicateInfo, true, ""); overRes.Type != AddSuccess {
+		t.Fatalf("expected overwrite AddSuccess, got %+v", overRes)
+	}
+	list, _ = svc.LoadManagedSoftware()
+	sw = list[0]
+	if !sw.PortableData || !winutil.SamePath(svc.ResolvePortableDataDir(sw), wantRenamed) {
+		t.Fatalf("expected PortableData preserved across overwrite, got %+v", sw)
+	}
+
+	// 4. 支持 %INSTALL_DIR% 占位符与自定义路径
+	if err := svc.UpdateSoftwareLaunchSettings(sw.ID, LaunchConfigUpdate{
+		PortableData:    true,
+		PortableDataDir: `%INSTALL_DIR%\_data`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = svc.LoadManagedSoftware()
+	sw = list[0]
+	wantInline := filepath.Join(sw.InstallPath, "_data")
+	if got := svc.ResolvePortableDataDir(sw); !winutil.SamePath(got, wantInline) {
+		t.Fatalf("expected %%INSTALL_DIR%% expansion %q, got %q", wantInline, got)
+	}
+
+	// 5. 验证关闭数据隔离后，若磁盘上仍残留隔离目录，删除软件时仍能检出并清理，且保留安全边界
+	if err := svc.UpdateSoftwareLaunchSettings(sw.ID, LaunchConfigUpdate{
+		PortableData: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = svc.LoadManagedSoftware()
+	sw = list[0]
+	if sw.PortableData {
+		t.Fatalf("expected PortableData=false after toggling off")
+	}
+	pdDir := svc.DeletablePortableDataDir(sw)
+	if !winutil.SamePath(pdDir, wantRenamed) {
+		t.Fatalf("expected DeletablePortableDataDir=%q even when PortableData=false, got %q", wantRenamed, pdDir)
+	}
+	// 不允许删除共享 _data 根目录本身
+	if bad := svc.DeletablePortableDataDir(model.Software{
+		Name:            "Bad",
+		PortableData:    true,
+		PortableDataDir: filepath.Join(archDir, "_data"),
+	}); bad != "" {
+		t.Fatalf("expected shared _data root rejected, got %q", bad)
+	}
+	if err := svc.DeleteSoftwareWithOptions(sw, DeleteSoftwareOptions{
+		DeleteInstallDir:   false,
+		DeleteArchive:      false,
+		DeletePortableData: true,
+	}); err != nil {
+		t.Fatalf("DeleteSoftwareWithOptions failed: %v", err)
+	}
+	if dirExists(wantRenamed) {
+		t.Fatalf("expected portable data dir %q deleted when DeletePortableData=true", wantRenamed)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -315,6 +316,134 @@ func TestLaunchExecutableWithOptionsArgsAndEnv(t *testing.T) {
 	}
 	if os.Getenv("CARRY_TEST_VAR") != "" {
 		t.Fatalf("expected parent process env not to be polluted, got %q", os.Getenv("CARRY_TEST_VAR"))
+	}
+}
+
+func TestLaunchExecutableWithPortableDataIsolation(t *testing.T) {
+	tmp := t.TempDir()
+	installDir := filepath.Join(tmp, "PortableApp")
+	portableDir := filepath.Join(tmp, "archives", "_data", "PortableApp")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(tmp, "portable_env.txt")
+	batPath := filepath.Join(installDir, "dump_portable.bat")
+	script := "@echo off\r\n> \"" + outFile + "\" echo %USERPROFILE%^|%APPDATA%^|%LOCALAPPDATA%^|%HOME%^|%CUSTOM_DATA%\r\n"
+	if err := os.WriteFile(batPath, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origAppData := os.Getenv("APPDATA")
+	err := LaunchExecutableWithOptions(batPath, installDir, LaunchOptions{
+		InstallDir:      installDir,
+		PortableDataDir: portableDir,
+		Env: map[string]string{
+			"CUSTOM_DATA": `%PORTABLE_DATA_DIR%\cfg`,
+		},
+	})
+	if err != nil {
+		t.Fatalf("LaunchExecutableWithOptions with PortableDataDir failed: %v", err)
+	}
+
+	var got string
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, readErr := os.ReadFile(outFile); readErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
+			got = strings.TrimSpace(string(raw))
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	wantAppData := filepath.Join(portableDir, "AppData", "Roaming")
+	wantLocal := filepath.Join(portableDir, "AppData", "Local")
+	want := portableDir + "|" + wantAppData + "|" + wantLocal + "|" + portableDir + "|" + filepath.Join(portableDir, "cfg")
+	if got != want {
+		t.Fatalf("portable launched env = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(wantAppData); err != nil {
+		t.Fatalf("expected isolated AppData\\Roaming created automatically: %v", err)
+	}
+	if _, err := os.Stat(wantLocal); err != nil {
+		t.Fatalf("expected isolated AppData\\Local created automatically: %v", err)
+	}
+	if os.Getenv("APPDATA") != origAppData {
+		t.Fatalf("expected parent process APPDATA unchanged")
+	}
+}
+
+func TestHelperSleepProcess(t *testing.T) {
+	if os.Getenv("CARRYDOCK_TEST_HELPER_SLEEP") != "1" {
+		return
+	}
+	time.Sleep(30 * time.Second)
+}
+
+func TestFindAndTerminateRunningProcessesForSoftware(t *testing.T) {
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(selfExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	installDir := filepath.Join(tmp, "DummyApp")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dummyExe := filepath.Join(installDir, "dummy_app.exe")
+	if err := os.WriteFile(dummyExe, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(dummyExe, "-test.run=^TestHelperSleepProcess$")
+	cmd.Env = append(os.Environ(), "CARRYDOCK_TEST_HELPER_SLEEP=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start helper process: %v", err)
+	}
+	pid := uint32(cmd.Process.Pid)
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+
+	var procs []RunningProcess
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		found, findErr := FindRunningProcessesForSoftware(installDir, dummyExe, true)
+		if findErr != nil {
+			t.Fatalf("FindRunningProcessesForSoftware failed: %v", findErr)
+		}
+		if len(found) > 0 {
+			procs = found
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(procs) != 1 || procs[0].PID != pid || !strings.EqualFold(procs[0].Name, "dummy_app.exe") {
+		t.Fatalf("expected helper process pid=%d, got %+v", pid, procs)
+	}
+	if procs[0].StartTime.IsZero() {
+		t.Fatalf("expected non-zero StartTime, got %+v", procs[0])
+	}
+	if summary := FormatRunningProcessesSummary(procs, 3); !strings.Contains(summary, "dummy_app.exe") {
+		t.Fatalf("unexpected summary: %q", summary)
+	}
+
+	terminated, failed, termErr := TerminateProcesses([]uint32{pid}, 3*time.Second)
+	if termErr != nil || len(failed) != 0 || terminated != 1 {
+		t.Fatalf("TerminateProcesses = (%d, %v, %v), want (1, [], nil)", terminated, failed, termErr)
+	}
+	_, _ = cmd.Process.Wait()
+
+	after, err := FindRunningProcessesForSoftware(installDir, dummyExe, true)
+	if err != nil {
+		t.Fatalf("FindRunningProcessesForSoftware after kill failed: %v", err)
+	}
+	if len(after) != 0 {
+		t.Fatalf("expected no running processes after terminate, got %+v", after)
 	}
 }
 

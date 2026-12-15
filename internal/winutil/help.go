@@ -22,10 +22,11 @@ const (
 
 // HelpCommandOptions 描述无窗口执行程序帮助命令的配置项。
 type HelpCommandOptions struct {
-	Args       string
-	Env        map[string]string
-	InstallDir string
-	MaxBytes   int
+	Args            string
+	Env             map[string]string
+	InstallDir      string
+	PortableDataDir string
+	MaxBytes        int
 }
 
 // HelpCommandResult 描述执行程序帮助命令后的输出与状态。

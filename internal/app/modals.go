@@ -45,6 +45,7 @@ func (a *App) modalsView() {
 	a.batchDeleteModalView()
 	a.batchNewGroupModalView()
 	a.maintenanceModalView()
+	a.portableRunningModalView()
 	a.launcherModalsView(false)
 }
 
@@ -448,6 +449,9 @@ func (a *App) deleteModalView() {
 			} else if target.IsExternal {
 				ui.Text(i18n.Fmt(tr.DeleteExternalTitleFmt, a.displayNameFor(target))).Style(style.FontSize(16), style.FontWeight(style.Bold))
 				ui.Text(tr.DeleteExternalHint).Style(style.FontSize(13))
+				if pdDir := a.softwareSvc.DeletablePortableDataDir(target); pdDir != "" {
+					ui.Checkbox(a.deletePortableData, tr.DeletePortableData).Key("del-cb-portable").Disabled(true).Tooltip(pdDir)
+				}
 				if len(target.PathEntries) > 0 {
 					ui.Row().Style(style.Padding(8, 10), style.Radius(8), style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.32)), style.Gap(8), style.Align(style.Center)).Children(func() {
 						ui.Icon(iconPathEnv).Style(style.FontSize(14), style.TextColor(style.Palette.Accent), style.NoShrink(true))
@@ -469,6 +473,9 @@ func (a *App) deleteModalView() {
 						Disabled(!target.InstallExists)
 					ui.Checkbox(a.deleteArchive, tr.DeleteArchive).Key("del-cb-arch").
 						Disabled(!target.ArchiveExists)
+					if pdDir := a.softwareSvc.DeletablePortableDataDir(target); pdDir != "" {
+						ui.Checkbox(a.deletePortableData, tr.DeletePortableData).Key("del-cb-portable").Disabled(true).Tooltip(pdDir)
+					}
 					if len(target.PathEntries) > 0 {
 						ui.Row().Style(style.Padding(8, 10), style.Radius(8), style.Background(p.accentTint), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.32)), style.Gap(8), style.Align(style.Center)).Children(func() {
 							ui.Icon(iconPathEnv).Style(style.FontSize(14), style.TextColor(style.Palette.Accent), style.NoShrink(true))
@@ -492,6 +499,7 @@ func (a *App) deleteModalView() {
 					OnClick(func() {
 						delDir := a.deleteInstallDir.Peek() && !target.IsExternal
 						delArch := a.deleteArchive.Peek() && !target.IsExternal
+						delPortable := a.softwareSvc.DeletablePortableDataDir(target) != ""
 						a.deleteModalOpen.Set(false)
 						a.busyMsg = tr.HomeDeleting
 						a.busyOpen.Set(true)
@@ -502,7 +510,11 @@ func (a *App) deleteModalView() {
 							if isMgr {
 								err = a.softwareSvc.DeleteArchiveFile(target.ArchivePath)
 							} else {
-								err = a.softwareSvc.DeleteSoftware(target, delDir, delArch)
+								err = a.softwareSvc.DeleteSoftwareWithOptions(target, software.DeleteSoftwareOptions{
+									DeleteInstallDir:   delDir,
+									DeleteArchive:      delArch,
+									DeletePortableData: delPortable,
+								})
 							}
 							a.update(func() {
 								a.busyOpen.Set(false)
@@ -1374,16 +1386,35 @@ func (a *App) softwareSettingsModalView() {
 			args := strings.TrimSpace(a.swSetArgs.Peek())
 			altArgs := cloneAltLaunchArgs(a.swSetAltArgs)
 			presets := slices.Clone(a.swSetPresets)
+			portableEnabled := a.swSetPortableData.Peek()
+			portableDir := strings.TrimSpace(a.swSetPortableDataDir.Peek())
+			portableChanged := portableEnabled != target.PortableData || strings.TrimSpace(target.PortableDataDir) != portableDir
+			hasRunningOnSave := len(a.swSetRunningProcs) > 0
 			a.swSettingsModalOpen.Set(false)
 			a.runAsync(func() {
-				if updateErr := a.softwareSvc.UpdateSoftwareLaunchConfig(target.ID, args, envMap, altArgs, presets); updateErr != nil {
+				if updateErr := a.softwareSvc.UpdateSoftwareLaunchSettings(target.ID, software.LaunchConfigUpdate{
+					LaunchArgs:      args,
+					LaunchEnv:       envMap,
+					AltLaunchArgs:   altArgs,
+					LaunchPresets:   presets,
+					PortableData:    portableEnabled,
+					PortableDataDir: portableDir,
+				}); updateErr != nil {
 					a.update(func() {
 						a.showInfo(a.tr().Error, updateErr.Error())
 					})
 					return
 				}
 				a.update(func() {
-					a.toast(a.tr().Success, a.tr().SwSetSavedToast)
+					if portableChanged && a.isolatedLaunches != nil {
+						delete(a.isolatedLaunches, target.ID)
+					}
+					tr := a.tr()
+					if portableChanged && hasRunningOnSave {
+						a.toast(tr.Warning, tr.SwSetPortableSavedRunningWarn)
+					} else {
+						a.toast(tr.Success, tr.SwSetSavedToast)
+					}
 					a.reloadHome()
 				})
 			})
@@ -1556,6 +1587,7 @@ func (a *App) softwareSettingsModalView() {
 						_ = a.modalRev.Get()
 						_ = a.swSetArgs.Get()
 						_ = a.swSetEnvText.Get()
+						_ = a.swSetPortableData.Get()
 						target := a.swSetTarget
 						tab := a.swSetTab
 						if tab == "" {
@@ -1613,6 +1645,20 @@ func (a *App) softwareSettingsModalView() {
 							a.bumpModal()
 						})
 
+						var portableDot *style.Color
+						if a.swSetPortableData.Peek() {
+							col := style.Palette.Success
+							if len(a.swSetRunningProcs) > 0 {
+								col = style.Palette.Warning
+							}
+							portableDot = &col
+						}
+						swSetNavItem(tab == swSetTabPortable, "sw-nav-portable", iconShield, tr.SwSetNavPortable, "", portableDot).OnClick(func() {
+							a.swSetTab = swSetTabPortable
+							a.bumpModal()
+							a.refreshSoftwareRunningProcs(a.swSetTarget)
+						})
+
 						var envDot *style.Color
 						if a.swSetEnvError != "" {
 							col := style.Palette.Danger
@@ -1655,6 +1701,8 @@ func (a *App) softwareSettingsModalView() {
 								a.renderSwSetArgsTab(p, tr, monoFont)
 							case swSetTabPresets:
 								a.renderSwSetPresetsTab(p, tr, monoFont, commitPresetDraft)
+							case swSetTabPortable:
+								a.renderSwSetPortableTab(p, tr, monoFont)
 							case swSetTabEnv:
 								a.renderSwSetEnvTab(tr, calcDims)
 							}
@@ -1672,6 +1720,8 @@ func (a *App) softwareSettingsModalView() {
 						return strings.TrimSpace(a.swSetArgs.Get()) == "" &&
 							len(a.swSetAltArgs) == 0 &&
 							strings.TrimSpace(a.swSetEnvText.Get()) == "" &&
+							!a.swSetPortableData.Get() &&
+							strings.TrimSpace(a.swSetPortableDataDir.Get()) == "" &&
 							len(a.swSetPresets) == 0 &&
 							strings.TrimSpace(a.swSetPresetName.Get()) == "" &&
 							strings.TrimSpace(a.swSetPresetArgs.Get()) == ""
@@ -1680,6 +1730,8 @@ func (a *App) softwareSettingsModalView() {
 					a.swSetAltArgs = nil
 					a.swSetEnvText.Set("")
 					a.swSetEnvError = ""
+					a.swSetPortableData.Set(false)
+					a.swSetPortableDataDir.Set("")
 					a.swSetPresets = nil
 					a.swSetPresetEditID = ""
 					a.swSetPresetName.Set("")
@@ -2365,6 +2417,205 @@ func (a *App) renderSwSetPresetsTab(
 	})
 }
 
+func (a *App) renderSwSetPortableTab(p appPalette, tr i18n.Strings, monoFont string) {
+	// 1. 便携数据隔离主卡片（一键开关 + 隔离目录 + 自动注入预览）
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(12, 14),
+		style.Radius(10),
+		style.Background(p.subtleBg),
+		style.BorderWidth(1),
+		style.BorderColor(p.cardBorder),
+		style.Gap(10),
+	).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Width(style.Fill)).Children(func() {
+			ui.Icon(iconShield).Style(style.FontSize(16), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+			ui.Text(tr.SwSetPortableTitle).Style(style.FontSize(14), style.FontWeight(style.Bold), style.SingleLine(true))
+			ui.Show(func() bool {
+				return a.swSetPortableData.Get()
+			}, func() {
+				pillBadge(tr.SwSetPortableEnabledTag, p.successTint, style.Palette.Success)
+			})
+			ui.Spacer()
+			ui.Switch(a.swSetPortableData, "").Key("sw-set-portable-switch").OnChange(func() {
+				a.refreshSoftwareRunningProcs(a.swSetTarget)
+			})
+		})
+
+		ui.Text(tr.SwSetPortableDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
+
+		// 后台运行进程状态检测条 / 警告卡片
+		ui.Dynamic(func() {
+			_ = a.modalRev.Get()
+			procs := a.swSetRunningProcs
+			if len(procs) > 0 {
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(10, 12),
+					style.Radius(8),
+					style.Background(p.warningTint),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Warning.Alpha(0.4)),
+					style.Gap(6),
+				).Children(func() {
+					ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Width(style.Fill)).Children(func() {
+						ui.Icon(iconAlertTriangle).Style(style.FontSize(16), style.TextColor(style.Palette.Warning), style.NoShrink(true))
+						ui.Text(i18n.Fmt(tr.SwSetPortableRunningTitleFmt, len(procs))).
+							Style(style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.Warning), style.Grow(1), style.MinWidth(0))
+					})
+					ui.Text(tr.SwSetPortableRunningDesc).
+						Style(style.FontSize(11), style.TextColor(style.Palette.Text), style.Width(style.Fill))
+					ui.Text(i18n.Fmt(tr.SwSetPortableRunningProcsFmt, winutil.FormatRunningProcessesSummary(procs, 3))).
+						Style(style.Font(monoFont), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill)).Selectable()
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Button(tr.SwSetPortableKillBtn).Key("sw-set-kill-procs").
+							Disabled(a.swSetProcsBusy || a.swSetProcsLoading).
+							Style(style.Height(26), style.Padding(0, 10), style.FontSize(11)).
+							OnClick(func() {
+								a.killSoftwareSettingsBackgroundProcs()
+							})
+						ui.Button(tr.SwSetPortableRecheckBtn).Key("sw-set-recheck-procs").
+							Disabled(a.swSetProcsBusy || a.swSetProcsLoading).
+							Style(style.Height(26), style.Padding(0, 10), style.FontSize(11)).
+							OnClick(func() {
+								a.refreshSoftwareRunningProcs(a.swSetTarget)
+							})
+					})
+				})
+				return
+			}
+
+			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Width(style.Fill)).Children(func() {
+				if a.swSetProcsLoading {
+					ui.Spinner().Style(style.Width(13), style.Height(13))
+					ui.Text(tr.SwSetPortableCheckingMsg).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1))
+				} else {
+					ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(style.Palette.Success), style.NoShrink(true))
+					ui.Text(tr.SwSetPortableNoRunningMsg).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0))
+					ui.Button(tr.SwSetPortableRecheckBtn).Key("sw-set-recheck-procs").
+						Style(style.Height(24), style.Padding(0, 8), style.FontSize(11), style.NoShrink(true)).
+						OnClick(func() {
+							a.refreshSoftwareRunningProcs(a.swSetTarget)
+						})
+				}
+			})
+		})
+
+		ui.Show(func() bool {
+			return a.swSetPortableData.Get()
+		}, func() {
+			defaultDir := a.softwareSvc.DefaultPortableDataDir(a.swSetTarget)
+			ui.Column().Style(style.Gap(8), style.Width(style.Fill)).Children(func() {
+				ui.Text(tr.SwSetPortableDirLabel).Style(style.FontSize(12), style.FontWeight(style.Medium))
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Width(style.Fill)).Children(func() {
+					ui.TextInput(a.swSetPortableDataDir).
+						Placeholder(defaultDir).
+						Key("sw-set-portable-dir").
+						Style(style.Grow(1), style.MinWidth(0))
+					ui.Button(tr.SwSetPortableBrowse).Key("sw-set-portable-browse").Style(style.NoShrink(true)).OnClick(func() {
+						win := a.win
+						title := tr.SwSetPortablePickTitle
+						startPath := a.softwareSvc.ResolvePortableDataDirInput(a.swSetTarget, a.swSetPortableDataDir.Peek())
+						if startPath != "" {
+							if st, err := os.Stat(startPath); err != nil || !st.IsDir() {
+								startPath = filepath.Dir(startPath)
+							}
+						}
+						a.runAsync(func() {
+							paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+								Parent:      win,
+								Title:       title,
+								DefaultPath: startPath,
+								Directory:   true,
+							})
+							if err != nil || len(paths) == 0 {
+								return
+							}
+							a.update(func() {
+								a.swSetPortableDataDir.Set(filepath.Clean(paths[0]))
+								a.bumpModal()
+							})
+						})
+					})
+					ui.Button(tr.SwSetPortableReset).Key("sw-set-portable-reset").
+						Disabled(func() bool {
+							return strings.TrimSpace(a.swSetPortableDataDir.Get()) == ""
+						}).Style(style.NoShrink(true)).OnClick(func() {
+						a.swSetPortableDataDir.Set("")
+						a.bumpModal()
+					})
+					ui.Button(tr.SwSetPortableOpenDir).Key("sw-set-portable-open").Style(style.NoShrink(true)).OnClick(func() {
+						resolved := a.softwareSvc.ResolvePortableDataDirInput(a.swSetTarget, a.swSetPortableDataDir.Peek())
+						if strings.TrimSpace(resolved) == "" {
+							return
+						}
+						a.runAsync(func() {
+							ensured, err := winutil.EnsurePortableDataDirs(resolved)
+							if err != nil {
+								a.update(func() {
+									a.logAndToastError(a.tr().Error, err)
+								})
+								return
+							}
+							if openErr := winutil.OpenDirectory(ensured); openErr != nil {
+								a.update(func() {
+									a.logAndToastError(a.tr().Error, openErr)
+								})
+							}
+						})
+					})
+				})
+
+				// 自动注入环境变量实时预览
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(8, 10),
+					style.Radius(8),
+					style.Background(p.card),
+					style.BorderWidth(1),
+					style.BorderColor(p.cardBorder),
+					style.Gap(3),
+				).Children(func() {
+					ui.Text(tr.SwSetPortablePreviewTitle).Style(style.FontSize(11), style.FontWeight(style.Bold), style.TextColor(style.Palette.TextMuted))
+					previewLine := func(fn func(profileDir, appDataDir, localAppDataDir string) string) {
+						ui.Text(func() string {
+							_ = a.modalRev.Get()
+							resolved := a.softwareSvc.ResolvePortableDataDirInput(a.swSetTarget, a.swSetPortableDataDir.Get())
+							profileDir, appDataDir, localAppDataDir := winutil.PortableDataSubdirs(resolved)
+							return fn(profileDir, appDataDir, localAppDataDir)
+						}).Style(style.Font(monoFont), style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle().Selectable()
+					}
+					previewLine(func(profileDir, _, _ string) string { return "USERPROFILE  = " + profileDir })
+					previewLine(func(_, appDataDir, _ string) string { return "APPDATA      = " + appDataDir })
+					previewLine(func(_, _, localAppDataDir string) string { return "LOCALAPPDATA = " + localAppDataDir })
+					previewLine(func(profileDir, _, _ string) string { return "HOME         = " + profileDir })
+					ui.Text(tr.SwSetPortableOverrideNote).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+		})
+	})
+
+	// 2. 原理说明与非沙箱提示卡片
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Padding(12, 14),
+		style.Radius(10),
+		style.Background(p.card),
+		style.BorderWidth(1),
+		style.BorderColor(p.cardBorder),
+		style.Gap(6),
+	).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+			ui.Icon(iconInfo).Style(style.FontSize(14), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+			ui.Text(tr.SwSetPortableScopeTitle).Style(style.FontSize(12), style.FontWeight(style.Bold))
+			pillBadge(tr.SwSetPortableNotSandboxBadge, p.warningTint, style.Palette.Warning)
+		})
+		ui.Text(tr.SwSetPortableScopeHow).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
+		ui.Text(tr.SwSetPortableScopeNotSandbox).Style(style.FontSize(11), style.TextColor(style.Palette.Text), style.Width(style.Fill))
+		ui.Text(tr.SwSetPortableScopeTip).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill))
+	})
+}
+
 func (a *App) renderSwSetEnvTab(tr i18n.Strings, calcDims func() (float32, float32, float32)) {
 	ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
 		ui.Icon(iconCode).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
@@ -2395,6 +2646,87 @@ func (a *App) renderSwSetEnvTab(tr i18n.Strings, calcDims func() (float32, float
 			_ = a.modalRev.Get()
 			return a.swSetEnvError
 		}).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+	})
+}
+
+func (a *App) portableRunningModalView() {
+	tr := a.tr()
+
+	ui.Dialog(a.portableRunningModalOpen, func(panel ui.Element) {
+		panel.Key("modal-portable-running")
+		ui.Dynamic(func() {
+			_ = a.modalRev.Get()
+			p := palette()
+			sw := a.portableRunningSw
+			procs := a.portableRunningProcs
+			target := a.portableRunningTarget
+			args := a.portableRunningArgs
+			preset := a.portableRunningPreset
+			portableDir := a.portableRunningDir
+
+			ui.Column().Style(style.Width(500), style.Gap(12)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
+					ui.Box().Style(style.Width(34), style.Height(34), style.Radius(8), style.Background(p.warningTint), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+						ui.Icon(iconAlertTriangle).Style(style.FontSize(18), style.TextColor(style.Palette.Warning))
+					})
+					ui.Text(tr.PortableLaunchWarnTitle).Style(style.FontSize(16), style.FontWeight(style.Bold))
+				})
+
+				ui.Text(i18n.Fmt(tr.PortableLaunchWarnDescFmt, a.displayNameFor(sw), len(procs))).
+					Style(style.FontSize(13), style.Width(style.Fill))
+
+				ui.Column().Style(
+					style.Width(style.Fill),
+					style.Padding(10, 12),
+					style.Radius(8),
+					style.Background(p.subtleBg),
+					style.BorderWidth(1),
+					style.BorderColor(p.cardBorder),
+					style.Gap(4),
+				).Children(func() {
+					ui.Text(i18n.Fmt(tr.SwSetPortableRunningProcsFmt, winutil.FormatRunningProcessesSummary(procs, 4))).
+						Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Width(style.Fill)).Selectable()
+				})
+
+				ui.Row().Style(style.Gap(8), style.Justify(style.End), style.Wrap(true)).Children(func() {
+					ui.Button(tr.Cancel).Key("portable-run-cancel").
+						Disabled(a.portableRunningBusy).
+						OnClick(func() {
+							a.portableRunningModalOpen.Set(false)
+						})
+					ui.Button(tr.PortableLaunchContinueBtn).Key("portable-run-continue").
+						Disabled(a.portableRunningBusy).
+						OnClick(func() {
+							a.portableRunningModalOpen.Set(false)
+							a.executeSoftwareLaunch(sw, target, args, preset, portableDir)
+						})
+					ui.PrimaryButton(tr.PortableLaunchRestartBtn).Key("portable-run-restart").
+						Disabled(a.portableRunningBusy).
+						OnClick(func() {
+							pids := make([]uint32, 0, len(procs))
+							for _, pr := range procs {
+								pids = append(pids, pr.PID)
+							}
+							a.portableRunningBusy = true
+							a.bumpModal()
+							a.runAsync(func() {
+								terminated, failed, _ := a.terminateProcesses(pids)
+								a.update(func() {
+									a.portableRunningBusy = false
+									a.portableRunningModalOpen.Set(false)
+									if a.isolatedLaunches != nil {
+										delete(a.isolatedLaunches, sw.ID)
+									}
+									if len(failed) > 0 {
+										a.toast(a.tr().Warning, i18n.Fmt(a.tr().SwSetPortableKillPartialFmt, terminated, len(failed)))
+									}
+									a.executeSoftwareLaunch(sw, target, args, preset, portableDir)
+								})
+							})
+						})
+				})
+			})
+		})
 	})
 }
 

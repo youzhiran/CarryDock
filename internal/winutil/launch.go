@@ -2,16 +2,98 @@ package winutil
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
-// LaunchOptions 描述启动托管软件时的附加命令行参数与临时环境变量。
+// LaunchOptions 描述启动托管软件时的附加命令行参数、便携数据隔离目录与临时环境变量。
 type LaunchOptions struct {
-	Args       string
-	Env        map[string]string
-	InstallDir string
+	Args            string
+	Env             map[string]string
+	InstallDir      string
+	PortableDataDir string
+}
+
+// PortableDataSubdirs 返回便携数据隔离根目录对应的 Profile、Roaming AppData 与 Local AppData 子目录路径。
+func PortableDataSubdirs(dataRoot string) (profileDir, appDataDir, localAppDataDir string) {
+	trimmed := strings.TrimSpace(dataRoot)
+	if trimmed == "" {
+		return "", "", ""
+	}
+	profileDir = filepath.Clean(trimmed)
+	appDataDir = filepath.Join(profileDir, "AppData", "Roaming")
+	localAppDataDir = filepath.Join(profileDir, "AppData", "Local")
+	return profileDir, appDataDir, localAppDataDir
+}
+
+// EnsurePortableDataDirs 确保便携数据隔离根目录及 AppData\Roaming、AppData\Local 子目录已存在，并返回规范化绝对路径。
+func EnsurePortableDataDirs(dataRoot string) (string, error) {
+	trimmed := strings.TrimSpace(dataRoot)
+	if trimmed == "" {
+		return "", fmt.Errorf("便携数据隔离目录不能为空")
+	}
+	absRoot := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(absRoot); err == nil {
+		absRoot = abs
+	}
+	profileDir, appDataDir, localAppDataDir := PortableDataSubdirs(absRoot)
+	for _, dir := range []string{profileDir, appDataDir, localAppDataDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+	}
+	return profileDir, nil
+}
+
+// BuildPortableDataEnv 根据隔离根目录构造需要注入子进程的便携用户目录环境变量映射。
+func BuildPortableDataEnv(dataRoot string) map[string]string {
+	profileDir, appDataDir, localAppDataDir := PortableDataSubdirs(dataRoot)
+	if profileDir == "" {
+		return nil
+	}
+	env := map[string]string{
+		"USERPROFILE":  profileDir,
+		"HOME":         profileDir,
+		"APPDATA":      appDataDir,
+		"LOCALAPPDATA": localAppDataDir,
+	}
+	if vol := filepath.VolumeName(profileDir); len(vol) == 2 && vol[1] == ':' {
+		rest := strings.TrimPrefix(profileDir, vol)
+		if rest == "" {
+			rest = string(filepath.Separator)
+		}
+		env["HOMEDRIVE"] = vol
+		env["HOMEPATH"] = rest
+	}
+	return env
+}
+
+// BuildEffectiveLaunchEnv 合并便携数据隔离变量与用户自定义环境变量，支持 %INSTALL_DIR% / %EXE_DIR% / %PORTABLE_DATA_DIR% 等占位符。
+// 用户自定义环境变量优先级更高，且可引用隔离后的 %APPDATA% / %USERPROFILE% / %PORTABLE_DATA_DIR%。
+func BuildEffectiveLaunchEnv(base []string, exePath, installDir, portableDataDir string, customEnv map[string]string, caseInsensitive bool) []string {
+	builtins := map[string]string{}
+	if trimmedExe := strings.TrimSpace(exePath); trimmedExe != "" {
+		builtins["EXE_DIR"] = filepath.Dir(filepath.Clean(trimmedExe))
+	}
+	if trimmedInstall := strings.TrimSpace(installDir); trimmedInstall != "" {
+		builtins["INSTALL_DIR"] = filepath.Clean(trimmedInstall)
+	}
+	cleanPortable := strings.TrimSpace(portableDataDir)
+	if cleanPortable != "" {
+		cleanPortable = filepath.Clean(cleanPortable)
+		builtins["PORTABLE_DATA_DIR"] = cleanPortable
+	}
+
+	env := base
+	if cleanPortable != "" {
+		env = MergeEnv(env, BuildPortableDataEnv(cleanPortable), builtins, caseInsensitive)
+	}
+	if len(customEnv) > 0 {
+		env = MergeEnv(env, customEnv, builtins, caseInsensitive)
+	}
+	return env
 }
 
 // ParseEnvText 解析多行 KEY=VALUE 环境变量文本。

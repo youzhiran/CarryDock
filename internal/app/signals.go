@@ -119,6 +119,7 @@ func (a *App) initSignals() {
 	a.deleteModalOpen = ui.NewSignal(false)
 	a.deleteInstallDir = ui.NewSignal(false)
 	a.deleteArchive = ui.NewSignal(false)
+	a.deletePortableData = ui.NewSignal(false)
 	a.renameModalOpen = ui.NewSignal(false)
 	a.renameInput = ui.NewSignal("")
 
@@ -126,6 +127,10 @@ func (a *App) initSignals() {
 	a.swSetRenameInput = ui.NewSignal("")
 	a.swSetArgs = ui.NewSignal("")
 	a.swSetEnvText = ui.NewSignal("")
+	a.swSetPortableData = ui.NewSignal(false)
+	a.swSetPortableDataDir = ui.NewSignal("")
+	a.portableRunningModalOpen = ui.NewSignal(false)
+	a.isolatedLaunches = make(map[string]isolatedLaunchRecord)
 	a.swSetPresetName = ui.NewSignal("")
 	a.swSetPresetArgs = ui.NewSignal("")
 
@@ -174,6 +179,7 @@ func (a *App) initSignals() {
 	a.batchDeleteModalOpen = ui.NewSignal(false)
 	a.batchDeleteInstallDir = ui.NewSignal(false)
 	a.batchDeleteArchive = ui.NewSignal(false)
+	a.batchDeletePortableData = ui.NewSignal(false)
 	a.batchNewGroupModalOpen = ui.NewSignal(false)
 	a.batchNewGroupName = ui.NewSignal("")
 

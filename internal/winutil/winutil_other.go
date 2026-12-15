@@ -219,3 +219,13 @@ func RemoveUserPathDirs(dirs []string) ([]string, error) {
 
 // Read7ZipRegistryPaths 非 Windows 平台返回空切片。
 func Read7ZipRegistryPaths() []RegistryResult { return nil }
+
+// FindRunningProcessesForSoftware 非 Windows 平台返回空列表。
+func FindRunningProcessesForSoftware(installDir, exePath string, matchInstallDir bool) ([]RunningProcess, error) {
+	return nil, nil
+}
+
+// TerminateProcesses 非 Windows 平台返回不支持错误。
+func TerminateProcesses(pids []uint32, waitTimeout time.Duration) (int, []uint32, error) {
+	return 0, pids, errors.ErrUnsupported
+}

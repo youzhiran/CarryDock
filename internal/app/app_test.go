@@ -2951,3 +2951,191 @@ func TestExternalFolderModalAddAsManaged(t *testing.T) {
 		t.Fatalf("expected duplicate modal for SourceDirectory, open=%v info=%+v", a.dupModalOpen.Peek(), a.dupInfo)
 	}
 }
+
+func TestSoftwareSettingsPortableDataIsolation(t *testing.T) {
+	a := newTestApp(t)
+	tmp := t.TempDir()
+	installDir := filepath.Join(tmp, "Install")
+	srcDir := filepath.Join(tmp, "SrcApp")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "DemoApp.exe"), []byte("demo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.settingsSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+	if res := a.softwareSvc.AddSoftwareFromDirectory(srcDir, software.AddDirectoryOptions{CustomName: "DemoApp"}); res.Type != software.AddSuccess {
+		t.Fatalf("AddSoftwareFromDirectory failed: %+v", res)
+	}
+	list, err := a.softwareSvc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected 1 software, got %d err=%v", len(list), err)
+	}
+	a.managed = list
+
+	tt := ui.NewTester(a.View, 1080, 740)
+
+	// 1. 模拟该软件正在后台运行，验证独立「数据隔离」菜单展示警告条与结束后台进程功能
+	bgProcs := []winutil.RunningProcess{
+		{PID: 4242, Name: "DemoApp.exe", ExePath: a.managed[0].ExecutablePath, StartTime: time.Now().Add(-5 * time.Minute)},
+	}
+	var killedPIDs []uint32
+	a.findProcsFunc = func(installDir, exePath string, matchInstallDir bool) ([]winutil.RunningProcess, error) {
+		return slices.Clone(bgProcs), nil
+	}
+	a.killProcsFunc = func(pids []uint32, waitTimeout time.Duration) (int, []uint32, error) {
+		killedPIDs = append(killedPIDs, pids...)
+		bgProcs = nil
+		return len(pids), nil, nil
+	}
+
+	a.openSoftwareSettingsModal(a.managed[0])
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.swSetProcsLoading && len(a.swSetRunningProcs) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+
+	// 切换到独立「数据隔离」菜单
+	clickLabel(t, tt, "数据隔离")
+	if !tt.HasText("便携数据隔离") || !tt.HasText("检测到该软件正在后台运行（1 个进程）") || !tt.HasText("结束后台进程") || !tt.HasText("原理说明与注意事项") || !tt.HasText("非沙箱") {
+		t.Fatalf("expected dedicated Data Isolation tab with background warning and not-a-sandbox notice, texts=%q", tt.Texts())
+	}
+
+	// 点击「结束后台进程」，验证清除告警并刷新为空状态
+	clickLabel(t, tt, "结束后台进程")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.swSetProcsBusy && len(a.swSetRunningProcs) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if len(killedPIDs) != 1 || killedPIDs[0] != 4242 {
+		t.Fatalf("expected PID 4242 terminated, got %v", killedPIDs)
+	}
+	if !tt.HasText("当前未检测到后台运行进程，启动时将直接应用隔离环境。") {
+		t.Fatalf("expected clean no-running-process message after kill, texts=%q", tt.Texts())
+	}
+
+	// 开启便携数据隔离并保存
+	a.swSetPortableData.Set(true)
+	tt.Frame()
+	if !tt.HasText("已开启") || !tt.HasText("启动时自动注入的环境变量") {
+		t.Fatalf("expected active badge and env preview after toggling portable data, texts=%q", tt.Texts())
+	}
+
+	clickLabel(t, tt, "保存")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.swSettingsModalOpen.Peek() && len(a.managed) == 1 && a.managed[0].PortableData {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if len(a.managed) != 1 || !a.managed[0].PortableData {
+		t.Fatalf("expected saved software with PortableData=true, got %+v", a.managed)
+	}
+	if !tt.HasText("隔离") {
+		t.Fatalf("expected home list portable isolation badge '隔离', texts=%q", tt.Texts())
+	}
+
+	// 2. 启动时若检测到旧的后台进程，应弹出拦截提示并支持一键「结束后台进程并重新启动」
+	bgProcs = []winutil.RunningProcess{
+		{PID: 5151, Name: "DemoApp.exe", ExePath: a.managed[0].ExecutablePath, StartTime: time.Now().Add(-2 * time.Minute)},
+	}
+	killedPIDs = nil
+	var capturedOpts winutil.LaunchOptions
+	launchCalls := 0
+	a.launchFunc = func(exePath, workDir string, opts winutil.LaunchOptions) error {
+		launchCalls++
+		capturedOpts = opts
+		return nil
+	}
+	a.launchSoftware(a.managed[0], "")
+	tt.Frame()
+	if !a.portableRunningModalOpen.Peek() || !tt.HasText("检测到软件正在后台运行") || !tt.HasText("结束后台进程并重新启动") {
+		t.Fatalf("expected stale background process launch warning modal, open=%v texts=%q", a.portableRunningModalOpen.Peek(), tt.Texts())
+	}
+	if launchCalls != 0 {
+		t.Fatalf("expected launch deferred while warning modal is open, got %d", launchCalls)
+	}
+
+	clickLabel(t, tt, "结束后台进程并重新启动")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.portableRunningModalOpen.Peek() && launchCalls == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(killedPIDs) != 1 || killedPIDs[0] != 5151 {
+		t.Fatalf("expected stale PID 5151 killed before relaunch, got %v", killedPIDs)
+	}
+	wantDir := a.softwareSvc.DefaultPortableDataDir(a.managed[0])
+	if !winutil.SamePath(capturedOpts.PortableDataDir, wantDir) {
+		t.Fatalf("expected launch PortableDataDir=%q, got %q", wantDir, capturedOpts.PortableDataDir)
+	}
+
+	// 3. 当新进程已由 CarryDock 隔离启动（StartTime 晚于本次启动时间）时，再次启动不应误弹窗
+	bgProcs = []winutil.RunningProcess{
+		{PID: 6262, Name: "DemoApp.exe", ExePath: a.managed[0].ExecutablePath, StartTime: time.Now()},
+	}
+	a.launchSoftware(a.managed[0], "")
+	tt.Frame()
+	if a.portableRunningModalOpen.Peek() || launchCalls != 2 {
+		t.Fatalf("expected no false warning for already-isolated process, open=%v launchCalls=%d", a.portableRunningModalOpen.Peek(), launchCalls)
+	}
+
+	// 4. 创建数据隔离目录后再关闭数据隔离开关，打开删除确认弹窗仍应检出并默认选中（不可取消）「同时删除数据隔离文件夹」
+	if _, err := winutil.EnsurePortableDataDirs(wantDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.softwareSvc.UpdateSoftwareLaunchSettings(a.managed[0].ID, software.LaunchConfigUpdate{
+		PortableData: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.managed[0].PortableData = false
+	a.openBatchDeleteModal(a.managed)
+	tt.Frame()
+	if !a.batchDeletePortableData.Peek() || !tt.HasText("同时删除数据隔离文件夹（1 项有效）") {
+		t.Fatalf("expected batch delete modal default-checking portable data folder even after disabling isolation, checked=%v texts=%q",
+			a.batchDeletePortableData.Peek(), tt.Texts())
+	}
+	a.batchDeleteModalOpen.Set(false)
+	tt.Frame()
+
+	a.openDeleteSoftwareModal(a.managed[0])
+	tt.Frame()
+	if !a.deletePortableData.Peek() || !tt.HasText("同时删除数据隔离文件夹") {
+		t.Fatalf("expected single delete modal default-checking portable data folder even after disabling isolation, checked=%v texts=%q",
+			a.deletePortableData.Peek(), tt.Texts())
+	}
+	clickLabel(t, tt, "删除")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.busyOpen.Peek() && len(a.managed) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(wantDir); !os.IsNotExist(err) {
+		t.Fatalf("expected isolated data dir %q deleted along with software, stat err=%v", wantDir, err)
+	}
+}

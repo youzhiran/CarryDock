@@ -54,12 +54,18 @@ const (
 type swSetTabID string
 
 const (
-	swSetTabGeneral swSetTabID = "general"
-	swSetTabPath    swSetTabID = "path"
-	swSetTabArgs    swSetTabID = "args"
-	swSetTabPresets swSetTabID = "presets"
-	swSetTabEnv     swSetTabID = "env"
+	swSetTabGeneral  swSetTabID = "general"
+	swSetTabPath     swSetTabID = "path"
+	swSetTabArgs     swSetTabID = "args"
+	swSetTabPresets  swSetTabID = "presets"
+	swSetTabPortable swSetTabID = "portable"
+	swSetTabEnv      swSetTabID = "env"
 )
+
+type isolatedLaunchRecord struct {
+	portableDir string
+	launchedAt  time.Time
+}
 
 type settingsSectionID string
 
@@ -325,6 +331,7 @@ type App struct {
 	deleteTarget       model.Software
 	deleteInstallDir   *ui.Signal[bool]
 	deleteArchive      *ui.Signal[bool]
+	deletePortableData *ui.Signal[bool]
 	deleteIsArchiveMgr bool
 	deleteIsBackup     bool
 
@@ -334,31 +341,37 @@ type App struct {
 	renameInput     *ui.Signal[string]
 
 	// 软件设置弹窗（常规管理 / 系统用户 Path / 启动参数 / 快捷启动预设 / 环境变量）
-	swSettingsModalOpen *ui.Signal[bool]
-	swSetTab            swSetTabID
-	swSetTarget         model.Software
-	swSetExecChoices    []string
-	swSetMainExeChoice  string
-	swSetRenameInput    *ui.Signal[string]
-	swSetRenameError    string
-	swSetRenameBusy     bool
-	swSetArgs           *ui.Signal[string]
-	swSetArgsExe        string
-	swSetAltArgs        map[string]string
-	swSetEnvText        *ui.Signal[string]
-	swSetEnvError       string
-	swSetPresets        []model.LaunchPreset
-	swSetPresetEditID   string
-	swSetPresetName     *ui.Signal[string]
-	swSetPresetArgs     *ui.Signal[string]
-	swSetPresetExe      string
-	swSetPresetError    string
-	swSetPresetSeq      uint64
-	swSetPathCandidates []string
-	swSetPathChecked    map[string]bool
-	swSetPathInSystem   map[string]bool
-	swSetPathLoading    bool
-	swSetPathBusy       bool
+	swSettingsModalOpen  *ui.Signal[bool]
+	swSetTab             swSetTabID
+	swSetTarget          model.Software
+	swSetExecChoices     []string
+	swSetMainExeChoice   string
+	swSetRenameInput     *ui.Signal[string]
+	swSetRenameError     string
+	swSetRenameBusy      bool
+	swSetArgs            *ui.Signal[string]
+	swSetArgsExe         string
+	swSetAltArgs         map[string]string
+	swSetEnvText         *ui.Signal[string]
+	swSetEnvError        string
+	swSetPortableData    *ui.Signal[bool]
+	swSetPortableDataDir *ui.Signal[string]
+	swSetRunningProcs    []winutil.RunningProcess
+	swSetProcsLoading    bool
+	swSetProcsBusy       bool
+	swSetProcsSeq        uint64
+	swSetPresets         []model.LaunchPreset
+	swSetPresetEditID    string
+	swSetPresetName      *ui.Signal[string]
+	swSetPresetArgs      *ui.Signal[string]
+	swSetPresetExe       string
+	swSetPresetError     string
+	swSetPresetSeq       uint64
+	swSetPathCandidates  []string
+	swSetPathChecked     map[string]bool
+	swSetPathInSystem    map[string]bool
+	swSetPathLoading     bool
+	swSetPathBusy        bool
 
 	// 查看程序帮助弹窗（--help）
 	helpModalOpen          *ui.Signal[bool]
@@ -381,7 +394,20 @@ type App struct {
 	helpScrollState        *ui.ScrollState
 	helpRunner             func(context.Context, string, string, winutil.HelpCommandOptions) winutil.HelpCommandResult
 	launchFunc             func(exePath, fallbackWorkDir string, opts winutil.LaunchOptions) error
-	clipboardWriter        func(string)
+	findProcsFunc          func(installDir, exePath string, matchInstallDir bool) ([]winutil.RunningProcess, error)
+	killProcsFunc          func(pids []uint32, waitTimeout time.Duration) (int, []uint32, error)
+	isolatedLaunches       map[string]isolatedLaunchRecord
+
+	// 便携数据隔离启动前后台进程提醒弹窗
+	portableRunningModalOpen *ui.Signal[bool]
+	portableRunningSw        model.Software
+	portableRunningTarget    string
+	portableRunningArgs      string
+	portableRunningPreset    string
+	portableRunningDir       string
+	portableRunningProcs     []winutil.RunningProcess
+	portableRunningBusy      bool
+	clipboardWriter          func(string)
 
 	// 批量扫描与统一关联弹窗
 	scanConfirmOpen   *ui.Signal[bool]
@@ -537,15 +563,16 @@ type App struct {
 	launcherBatchSelRev          *ui.Signal[uint64]
 
 	// 批量删除与批量新建分组弹窗
-	batchDeleteModalOpen   *ui.Signal[bool]
-	batchDeleteItems       []model.Software
-	batchDeleteInstallDir  *ui.Signal[bool]
-	batchDeleteArchive     *ui.Signal[bool]
-	batchNewGroupModalOpen *ui.Signal[bool]
-	batchNewGroupTarget    string
-	batchNewGroupIDs       []string
-	batchNewGroupName      *ui.Signal[string]
-	batchNewGroupErr       string
+	batchDeleteModalOpen    *ui.Signal[bool]
+	batchDeleteItems        []model.Software
+	batchDeleteInstallDir   *ui.Signal[bool]
+	batchDeleteArchive      *ui.Signal[bool]
+	batchDeletePortableData *ui.Signal[bool]
+	batchNewGroupModalOpen  *ui.Signal[bool]
+	batchNewGroupTarget     string
+	batchNewGroupIDs        []string
+	batchNewGroupName       *ui.Signal[string]
+	batchNewGroupErr        string
 
 	// 刷新后软件维护与外部文件夹变更检查弹窗
 	maintModalOpen       *ui.Signal[bool]
@@ -899,7 +926,8 @@ func (a *App) anyModalOpen() bool {
 		a.extFolderModalOpen.Peek() ||
 		a.batchDeleteModalOpen.Peek() ||
 		a.batchNewGroupModalOpen.Peek() ||
-		a.maintModalOpen.Peek()
+		a.maintModalOpen.Peek() ||
+		a.portableRunningModalOpen.Peek()
 }
 
 // buildCustomTheme 基于亮/暗基准主题叠加偏好、自定义强调色与字体栈。

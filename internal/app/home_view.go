@@ -1337,6 +1337,11 @@ func (a *App) softwareListRow(sw model.Software, batchMode bool) {
 						tip := formatLaunchArgsBadgeTip(sw, tr)
 						pillBadgeWithTip(tr.TileArgsBadge, p.accentTint, style.Palette.Accent, tip)
 					}
+					if sw.PortableData {
+						pdDir := a.softwareSvc.ResolvePortableDataDir(sw)
+						pillBadgeWithTip(tr.TilePortableBadge, p.successTint, style.Palette.Success,
+							i18n.Fmt(tr.TilePortableTooltipFmt, pdDir))
+					}
 					if len(sw.LaunchEnv) > 0 {
 						pillBadgeWithTip(tr.TileEnvBadge, p.accentTint, style.Palette.Accent,
 							winutil.FormatEnvText(sw.LaunchEnv))
@@ -1583,6 +1588,10 @@ func (a *App) softwareGridCard(sw model.Software, batchMode bool) {
 					statusMiniPill(iconRestore, bakColor, bakTip)
 				}
 
+				if sw.PortableData {
+					pdDir := a.softwareSvc.ResolvePortableDataDir(sw)
+					statusMiniPill(iconShield, style.Palette.Success, i18n.Fmt(tr.TilePortableTooltipFmt, pdDir))
+				}
 				if len(sw.PathEntries) > 0 {
 					statusMiniPill(iconPathEnv, style.Palette.Success, i18n.Fmt(tr.TilePathTooltipFmt, strings.Join(sw.PathEntries, "\n")))
 				}
@@ -1987,15 +1996,36 @@ func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName
 			return
 		}
 	}
+	portableDir := a.softwareSvc.ResolvePortableDataDir(sw)
+	if portableDir != "" {
+		if staleProcs := a.detectStaleBackgroundProcsForIsolatedLaunch(sw, target, portableDir); len(staleProcs) > 0 {
+			a.portableRunningSw = sw
+			a.portableRunningTarget = target
+			a.portableRunningArgs = args
+			a.portableRunningPreset = presetName
+			a.portableRunningDir = portableDir
+			a.portableRunningProcs = staleProcs
+			a.portableRunningBusy = false
+			a.portableRunningModalOpen.Set(true)
+			a.bumpModal()
+			return
+		}
+	}
+	a.executeSoftwareLaunch(sw, target, args, presetName, portableDir)
+}
+
+func (a *App) executeSoftwareLaunch(sw model.Software, target, args, presetName, portableDir string) {
+	tr := a.tr()
 	if presetName != "" {
-		logger.Info("快捷启动软件: %s [%s] -> %s (参数=%q, 环境变量=%d项)", sw.Name, presetName, target, args, len(sw.LaunchEnv))
+		logger.Info("快捷启动软件: %s [%s] -> %s (参数=%q, 环境变量=%d项, 便携隔离=%v)", sw.Name, presetName, target, args, len(sw.LaunchEnv), portableDir != "")
 	} else {
-		logger.Info("启动软件: %s -> %s (参数=%q, 环境变量=%d项)", sw.Name, target, args, len(sw.LaunchEnv))
+		logger.Info("启动软件: %s -> %s (参数=%q, 环境变量=%d项, 便携隔离=%v)", sw.Name, target, args, len(sw.LaunchEnv), portableDir != "")
 	}
 	opts := winutil.LaunchOptions{
-		InstallDir: sw.InstallPath,
-		Env:        sw.LaunchEnv,
-		Args:       args,
+		InstallDir:      sw.InstallPath,
+		Env:             sw.LaunchEnv,
+		Args:            args,
+		PortableDataDir: portableDir,
 	}
 	launchFn := a.launchFunc
 	if launchFn == nil {
@@ -2004,7 +2034,133 @@ func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName
 	if err := launchFn(target, sw.InstallPath, opts); err != nil {
 		logger.Error("启动软件失败 (%s): %v", sw.Name, err)
 		a.showInfo(tr.HomeLaunchFailedTitle, err.Error())
+		return
 	}
+	if portableDir != "" {
+		if a.isolatedLaunches == nil {
+			a.isolatedLaunches = make(map[string]isolatedLaunchRecord)
+		}
+		a.isolatedLaunches[sw.ID] = isolatedLaunchRecord{
+			portableDir: portableDir,
+			launchedAt:  time.Now(),
+		}
+	}
+}
+
+func (a *App) matchInstallDirForSoftware(sw model.Software) bool {
+	if !sw.IsExternal {
+		return true
+	}
+	if sw.ExternalRoot != "" && sw.InstallPath != "" && !winutil.SamePath(sw.InstallPath, sw.ExternalRoot) {
+		return true
+	}
+	return false
+}
+
+func (a *App) findRunningProcesses(sw model.Software, extraExe string) ([]winutil.RunningProcess, error) {
+	findFn := a.findProcsFunc
+	if findFn == nil {
+		findFn = winutil.FindRunningProcessesForSoftware
+	}
+	matchDir := a.matchInstallDirForSoftware(sw)
+	procs, err := findFn(sw.InstallPath, sw.ExecutablePath, matchDir)
+	if err != nil {
+		return nil, err
+	}
+	if extraExe != "" && !matchDir && !winutil.SamePath(extraExe, sw.ExecutablePath) {
+		if extraProcs, extraErr := findFn("", extraExe, false); extraErr == nil && len(extraProcs) > 0 {
+			seen := make(map[uint32]struct{}, len(procs))
+			for _, p := range procs {
+				seen[p.PID] = struct{}{}
+			}
+			for _, p := range extraProcs {
+				if _, ok := seen[p.PID]; !ok {
+					seen[p.PID] = struct{}{}
+					procs = append(procs, p)
+				}
+			}
+			winutil.SortRunningProcesses(procs)
+		}
+	}
+	return procs, nil
+}
+
+func (a *App) terminateProcesses(pids []uint32) (int, []uint32, error) {
+	killFn := a.killProcsFunc
+	if killFn == nil {
+		killFn = winutil.TerminateProcesses
+	}
+	return killFn(pids, 2*time.Second)
+}
+
+func (a *App) detectStaleBackgroundProcsForIsolatedLaunch(sw model.Software, targetExe, portableDir string) []winutil.RunningProcess {
+	procs, err := a.findRunningProcesses(sw, targetExe)
+	if err != nil || len(procs) == 0 {
+		return nil
+	}
+	rec, hasRec := a.isolatedLaunches[sw.ID]
+	if !hasRec || !winutil.SamePath(rec.portableDir, portableDir) {
+		return procs
+	}
+	var stale []winutil.RunningProcess
+	cutoff := rec.launchedAt.Add(-3 * time.Second)
+	for _, proc := range procs {
+		if !proc.StartTime.IsZero() && proc.StartTime.Before(cutoff) {
+			stale = append(stale, proc)
+		}
+	}
+	return stale
+}
+
+func (a *App) refreshSoftwareRunningProcs(sw model.Software) {
+	a.swSetProcsSeq++
+	seq := a.swSetProcsSeq
+	a.swSetProcsLoading = true
+	a.bumpModal()
+
+	a.runAsync(func() {
+		procs, _ := a.findRunningProcesses(sw, "")
+		a.update(func() {
+			if a.swSetProcsSeq != seq || !a.swSettingsModalOpen.Peek() {
+				return
+			}
+			a.swSetProcsLoading = false
+			a.swSetRunningProcs = procs
+			a.bumpModal()
+		})
+	})
+}
+
+func (a *App) killSoftwareSettingsBackgroundProcs() {
+	if a.swSetProcsBusy || len(a.swSetRunningProcs) == 0 {
+		return
+	}
+	sw := a.swSetTarget
+	pids := make([]uint32, 0, len(a.swSetRunningProcs))
+	for _, p := range a.swSetRunningProcs {
+		pids = append(pids, p.PID)
+	}
+	a.swSetProcsBusy = true
+	a.bumpModal()
+
+	a.runAsync(func() {
+		terminated, failed, _ := a.terminateProcesses(pids)
+		remaining, _ := a.findRunningProcesses(sw, "")
+		a.update(func() {
+			a.swSetProcsBusy = false
+			a.swSetRunningProcs = remaining
+			if a.isolatedLaunches != nil {
+				delete(a.isolatedLaunches, sw.ID)
+			}
+			a.bumpModal()
+			tr := a.tr()
+			if len(failed) > 0 {
+				a.toast(tr.Warning, i18n.Fmt(tr.SwSetPortableKillPartialFmt, terminated, len(failed)))
+			} else if terminated > 0 {
+				a.toast(tr.Success, i18n.Fmt(tr.SwSetPortableKillDoneFmt, terminated))
+			}
+		})
+	})
 }
 
 func (a *App) openInstallDirectory() {
@@ -2093,6 +2249,11 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetAltArgs = cloneAltLaunchArgs(sw.AltLaunchArgs)
 	a.swSetEnvText.Set(winutil.FormatEnvText(sw.LaunchEnv))
 	a.swSetEnvError = ""
+	a.swSetPortableData.Set(sw.PortableData)
+	a.swSetPortableDataDir.Set(sw.PortableDataDir)
+	a.swSetRunningProcs = nil
+	a.swSetProcsLoading = false
+	a.swSetProcsBusy = false
 	a.swSetPresets = slices.Clone(sw.LaunchPresets)
 	a.swSetPresetEditID = ""
 	a.swSetPresetName.Set("")
@@ -2106,6 +2267,7 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSettingsModalOpen.Set(true)
 	a.bumpModal()
 	a.refreshSoftwareUserPathPresence()
+	a.refreshSoftwareRunningProcs(sw)
 }
 
 func (a *App) collectSoftwareExecutables(sw model.Software) []string {
@@ -2233,9 +2395,10 @@ func (a *App) runProgramHelp() {
 
 	a.runAsync(func() {
 		res := runner(ctx, exePath, target.InstallPath, winutil.HelpCommandOptions{
-			Args:       args,
-			Env:        target.LaunchEnv,
-			InstallDir: target.InstallPath,
+			Args:            args,
+			Env:             target.LaunchEnv,
+			InstallDir:      target.InstallPath,
+			PortableDataDir: a.softwareSvc.ResolvePortableDataDir(target),
 		})
 		cancel()
 
@@ -2359,6 +2522,7 @@ func (a *App) openDeleteSoftwareModal(sw model.Software) {
 	a.deleteIsBackup = false
 	a.deleteInstallDir.Set(!sw.IsExternal && sw.Status == model.StatusUnknownInstall)
 	a.deleteArchive.Set(!sw.IsExternal && sw.Status == model.StatusUnknownArchive)
+	a.deletePortableData.Set(a.softwareSvc.DeletablePortableDataDir(sw) != "")
 	a.deleteModalOpen.Set(true)
 	a.bumpModal()
 }

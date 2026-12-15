@@ -24,10 +24,11 @@ import (
 )
 
 const (
-	defaultArchiveFolderName = "~archives"
-	softwareListFileName     = "software_list.json"
-	softwareListLockFileName = "software_list.lock"
-	backupSubfolderName      = "backup"
+	defaultArchiveFolderName  = "~archives"
+	softwareListFileName      = "software_list.json"
+	softwareListLockFileName  = "software_list.lock"
+	backupSubfolderName       = "backup"
+	portableDataSubfolderName = "_data"
 )
 
 // ErrInstallPathNotConfigured 表示尚未在设置中配置绿色软件安装目录。
@@ -64,13 +65,15 @@ type PendingAddition struct {
 	ExistingSoftwareID string
 	// CreatedArchive 标记本次操作是否新复制生成了 ArchivePath，
 	// 取消选择主程序时仅在为 true 时清理，避免误删归档目录中原本已有的归档文件。
-	CreatedArchive         bool
-	PreservedLaunchArgs    string
-	PreservedLaunchEnv     map[string]string
-	PreservedAltLaunchArgs map[string]string
-	PreservedLaunchPresets []model.LaunchPreset
-	PreservedPathEntries   []string
-	PreservedInstallPath   string
+	CreatedArchive           bool
+	PreservedLaunchArgs      string
+	PreservedLaunchEnv       map[string]string
+	PreservedPortableData    bool
+	PreservedPortableDataDir string
+	PreservedAltLaunchArgs   map[string]string
+	PreservedLaunchPresets   []model.LaunchPreset
+	PreservedPathEntries     []string
+	PreservedInstallPath     string
 }
 
 // DuplicateInfo 描述添加或还原时检测到的重复冲突或版本更新信息。
@@ -260,6 +263,9 @@ func (s *Service) resolveSoftwarePaths(sw *model.Software) {
 	sw.BackupPath = s.settings.ResolvePath(sw.BackupPath)
 	sw.IconPath = s.settings.ResolvePath(sw.IconPath)
 	sw.ExternalRoot = s.settings.ResolvePath(sw.ExternalRoot)
+	if trimmedPD := strings.TrimSpace(sw.PortableDataDir); trimmedPD != "" && !strings.ContainsRune(trimmedPD, '%') {
+		sw.PortableDataDir = s.settings.ResolvePath(trimmedPD)
+	}
 	if len(sw.PathEntries) > 0 {
 		resolved := make([]string, 0, len(sw.PathEntries))
 		for _, p := range sw.PathEntries {
@@ -302,6 +308,9 @@ func (s *Service) formatSoftwarePathsForStorage(sw model.Software) (formatted mo
 	sw.BackupPath = formatField(sw.BackupPath)
 	sw.IconPath = formatField(sw.IconPath)
 	sw.ExternalRoot = formatField(sw.ExternalRoot)
+	if trimmedPD := strings.TrimSpace(sw.PortableDataDir); trimmedPD != "" && !strings.ContainsRune(trimmedPD, '%') {
+		sw.PortableDataDir = formatField(trimmedPD)
+	}
 	if len(sw.PathEntries) > 0 {
 		formattedEntries := make([]string, 0, len(sw.PathEntries))
 		for _, entry := range sw.PathEntries {
@@ -374,6 +383,9 @@ func (s *Service) SetRelativePathsMode(enabled bool) (PathMigrationSummary, erro
 					summary.SoftwareConverted++
 				}
 				if strings.TrimSpace(orig.ExternalRoot) != formatted.ExternalRoot {
+					summary.SoftwareConverted++
+				}
+				if strings.TrimSpace(orig.PortableDataDir) != formatted.PortableDataDir {
 					summary.SoftwareConverted++
 				}
 				for idx, fEntry := range formatted.PathEntries {
@@ -1115,18 +1127,20 @@ func (s *Service) addFromDirectory(
 
 	if selectedExe != "" {
 		if err := s.CompleteSoftwareAddition(PendingAddition{
-			SoftwareName:           softwareName,
-			InstallPath:            destDir,
-			ArchivePath:            targetArchivePath,
-			BackupPath:             backupPath,
-			PreferredSortOrder:     carryover.preferredOrder,
-			CreatedArchive:         createdArchive,
-			PreservedLaunchArgs:    carryover.launchArgs,
-			PreservedLaunchEnv:     carryover.launchEnv,
-			PreservedAltLaunchArgs: carryover.altLaunchArgs,
-			PreservedLaunchPresets: carryover.launchPresets,
-			PreservedPathEntries:   carryover.pathEntries,
-			PreservedInstallPath:   carryover.oldInstallPath,
+			SoftwareName:             softwareName,
+			InstallPath:              destDir,
+			ArchivePath:              targetArchivePath,
+			BackupPath:               backupPath,
+			PreferredSortOrder:       carryover.preferredOrder,
+			CreatedArchive:           createdArchive,
+			PreservedLaunchArgs:      carryover.launchArgs,
+			PreservedLaunchEnv:       carryover.launchEnv,
+			PreservedPortableData:    carryover.portableData,
+			PreservedPortableDataDir: carryover.portableDataDir,
+			PreservedAltLaunchArgs:   carryover.altLaunchArgs,
+			PreservedLaunchPresets:   carryover.launchPresets,
+			PreservedPathEntries:     carryover.pathEntries,
+			PreservedInstallPath:     carryover.oldInstallPath,
 		}, selectedExe); err != nil {
 			return AddResult{Type: AddError, Err: err}
 		}
@@ -1136,19 +1150,21 @@ func (s *Service) addFromDirectory(
 	return AddResult{
 		Type: AddNeedsSelection,
 		PendingAddition: &PendingAddition{
-			SoftwareName:           softwareName,
-			InstallPath:            destDir,
-			ArchivePath:            targetArchivePath,
-			BackupPath:             backupPath,
-			ExecutablePaths:        mappedExecs,
-			PreferredSortOrder:     carryover.preferredOrder,
-			CreatedArchive:         createdArchive,
-			PreservedLaunchArgs:    carryover.launchArgs,
-			PreservedLaunchEnv:     carryover.launchEnv,
-			PreservedAltLaunchArgs: carryover.altLaunchArgs,
-			PreservedLaunchPresets: carryover.launchPresets,
-			PreservedPathEntries:   carryover.pathEntries,
-			PreservedInstallPath:   carryover.oldInstallPath,
+			SoftwareName:             softwareName,
+			InstallPath:              destDir,
+			ArchivePath:              targetArchivePath,
+			BackupPath:               backupPath,
+			ExecutablePaths:          mappedExecs,
+			PreferredSortOrder:       carryover.preferredOrder,
+			CreatedArchive:           createdArchive,
+			PreservedLaunchArgs:      carryover.launchArgs,
+			PreservedLaunchEnv:       carryover.launchEnv,
+			PreservedPortableData:    carryover.portableData,
+			PreservedPortableDataDir: carryover.portableDataDir,
+			PreservedAltLaunchArgs:   carryover.altLaunchArgs,
+			PreservedLaunchPresets:   carryover.launchPresets,
+			PreservedPathEntries:     carryover.pathEntries,
+			PreservedInstallPath:     carryover.oldInstallPath,
 		},
 	}
 }
@@ -1450,18 +1466,20 @@ func (s *Service) addFromArchiveFile(
 
 	if selectedExe != "" {
 		if err := s.CompleteSoftwareAddition(PendingAddition{
-			SoftwareName:           softwareName,
-			InstallPath:            destDir,
-			ArchivePath:            finalArchivePath,
-			BackupPath:             backupPath,
-			PreferredSortOrder:     carryover.preferredOrder,
-			CreatedArchive:         createdArchive,
-			PreservedLaunchArgs:    carryover.launchArgs,
-			PreservedLaunchEnv:     carryover.launchEnv,
-			PreservedAltLaunchArgs: carryover.altLaunchArgs,
-			PreservedLaunchPresets: carryover.launchPresets,
-			PreservedPathEntries:   carryover.pathEntries,
-			PreservedInstallPath:   carryover.oldInstallPath,
+			SoftwareName:             softwareName,
+			InstallPath:              destDir,
+			ArchivePath:              finalArchivePath,
+			BackupPath:               backupPath,
+			PreferredSortOrder:       carryover.preferredOrder,
+			CreatedArchive:           createdArchive,
+			PreservedLaunchArgs:      carryover.launchArgs,
+			PreservedLaunchEnv:       carryover.launchEnv,
+			PreservedPortableData:    carryover.portableData,
+			PreservedPortableDataDir: carryover.portableDataDir,
+			PreservedAltLaunchArgs:   carryover.altLaunchArgs,
+			PreservedLaunchPresets:   carryover.launchPresets,
+			PreservedPathEntries:     carryover.pathEntries,
+			PreservedInstallPath:     carryover.oldInstallPath,
 		}, selectedExe); err != nil {
 			return AddResult{Type: AddError, Err: err}
 		}
@@ -1471,19 +1489,21 @@ func (s *Service) addFromArchiveFile(
 	return AddResult{
 		Type: AddNeedsSelection,
 		PendingAddition: &PendingAddition{
-			SoftwareName:           softwareName,
-			InstallPath:            destDir,
-			ArchivePath:            finalArchivePath,
-			BackupPath:             backupPath,
-			ExecutablePaths:        mappedExecs,
-			PreferredSortOrder:     carryover.preferredOrder,
-			CreatedArchive:         createdArchive,
-			PreservedLaunchArgs:    carryover.launchArgs,
-			PreservedLaunchEnv:     carryover.launchEnv,
-			PreservedAltLaunchArgs: carryover.altLaunchArgs,
-			PreservedLaunchPresets: carryover.launchPresets,
-			PreservedPathEntries:   carryover.pathEntries,
-			PreservedInstallPath:   carryover.oldInstallPath,
+			SoftwareName:             softwareName,
+			InstallPath:              destDir,
+			ArchivePath:              finalArchivePath,
+			BackupPath:               backupPath,
+			ExecutablePaths:          mappedExecs,
+			PreferredSortOrder:       carryover.preferredOrder,
+			CreatedArchive:           createdArchive,
+			PreservedLaunchArgs:      carryover.launchArgs,
+			PreservedLaunchEnv:       carryover.launchEnv,
+			PreservedPortableData:    carryover.portableData,
+			PreservedPortableDataDir: carryover.portableDataDir,
+			PreservedAltLaunchArgs:   carryover.altLaunchArgs,
+			PreservedLaunchPresets:   carryover.launchPresets,
+			PreservedPathEntries:     carryover.pathEntries,
+			PreservedInstallPath:     carryover.oldInstallPath,
 		},
 	}
 }
@@ -1624,18 +1644,20 @@ func (s *Service) addFromExecutableFile(
 	}
 
 	if err := s.CompleteSoftwareAddition(PendingAddition{
-		SoftwareName:           softwareName,
-		InstallPath:            destDir,
-		ArchivePath:            targetArchivePath,
-		BackupPath:             backupPath,
-		PreferredSortOrder:     carryover.preferredOrder,
-		CreatedArchive:         createdArchive,
-		PreservedLaunchArgs:    carryover.launchArgs,
-		PreservedLaunchEnv:     carryover.launchEnv,
-		PreservedAltLaunchArgs: carryover.altLaunchArgs,
-		PreservedLaunchPresets: carryover.launchPresets,
-		PreservedPathEntries:   carryover.pathEntries,
-		PreservedInstallPath:   carryover.oldInstallPath,
+		SoftwareName:             softwareName,
+		InstallPath:              destDir,
+		ArchivePath:              targetArchivePath,
+		BackupPath:               backupPath,
+		PreferredSortOrder:       carryover.preferredOrder,
+		CreatedArchive:           createdArchive,
+		PreservedLaunchArgs:      carryover.launchArgs,
+		PreservedLaunchEnv:       carryover.launchEnv,
+		PreservedPortableData:    carryover.portableData,
+		PreservedPortableDataDir: carryover.portableDataDir,
+		PreservedAltLaunchArgs:   carryover.altLaunchArgs,
+		PreservedLaunchPresets:   carryover.launchPresets,
+		PreservedPathEntries:     carryover.pathEntries,
+		PreservedInstallPath:     carryover.oldInstallPath,
 	}, destExe); err != nil {
 		return AddResult{Type: AddError, Err: err}
 	}
@@ -1652,6 +1674,8 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	// 去重：若同安装路径已存在记录，先移除避免重复条目，并继承未显式覆盖的关联路径与启动配置。
 	var prevBackupPath, prevArchivePath, prevLaunchArgs string
 	var prevLaunchEnv, prevAltLaunchArgs map[string]string
+	var prevPortableData bool
+	var prevPortableDataDir string
 	var prevLaunchPresets []model.LaunchPreset
 	var prevPathEntries []string
 	var prevInstallPath string
@@ -1662,6 +1686,8 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 			prevArchivePath = item.ArchivePath
 			prevLaunchArgs = item.LaunchArgs
 			prevLaunchEnv = cloneStringMap(item.LaunchEnv)
+			prevPortableData = item.PortableData
+			prevPortableDataDir = item.PortableDataDir
 			prevAltLaunchArgs = cloneStringMap(item.AltLaunchArgs)
 			prevLaunchPresets = cloneLaunchPresets(item.LaunchPresets)
 			prevPathEntries = slices.Clone(item.PathEntries)
@@ -1706,6 +1732,17 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	if len(launchEnv) == 0 {
 		launchEnv = prevLaunchEnv
 	}
+	portableData := pending.PreservedPortableData || prevPortableData
+	portableDataDir := strings.TrimSpace(pending.PreservedPortableDataDir)
+	if portableDataDir == "" {
+		portableDataDir = strings.TrimSpace(prevPortableDataDir)
+	}
+	if portableDataDir != "" {
+		defaultForNew := s.DefaultPortableDataDir(model.Software{Name: name, InstallPath: pending.InstallPath})
+		if defaultForNew != "" && winutil.SamePath(portableDataDir, defaultForNew) {
+			portableDataDir = ""
+		}
+	}
 	altLaunchArgs := normalizeAltLaunchArgs(pending.InstallPath, selectedExe, pending.PreservedAltLaunchArgs)
 	if len(altLaunchArgs) == 0 {
 		altLaunchArgs = normalizeAltLaunchArgs(pending.InstallPath, selectedExe, prevAltLaunchArgs)
@@ -1736,19 +1773,21 @@ func (s *Service) CompleteSoftwareAddition(pending PendingAddition, selectedExe 
 	}
 
 	list = append(list, model.Software{
-		ID:             newUUID(),
-		Name:           name,
-		InstallPath:    pending.InstallPath,
-		ExecutablePath: selectedExe,
-		ArchivePath:    archivePath,
-		BackupPath:     backupPath,
-		LaunchArgs:     launchArgs,
-		LaunchEnv:      launchEnv,
-		AltLaunchArgs:  altLaunchArgs,
-		LaunchPresets:  launchPresets,
-		PathEntries:    finalPathEntries,
-		Status:         model.StatusManaged,
-		SortOrder:      order,
+		ID:              newUUID(),
+		Name:            name,
+		InstallPath:     pending.InstallPath,
+		ExecutablePath:  selectedExe,
+		ArchivePath:     archivePath,
+		BackupPath:      backupPath,
+		LaunchArgs:      launchArgs,
+		LaunchEnv:       launchEnv,
+		PortableData:    portableData,
+		PortableDataDir: portableDataDir,
+		AltLaunchArgs:   altLaunchArgs,
+		LaunchPresets:   launchPresets,
+		PathEntries:     finalPathEntries,
+		Status:          model.StatusManaged,
+		SortOrder:       order,
 	})
 	s.syncManagedBackups(list, true)
 	logger.Info("完成软件添加纳管: 名称=%s, 安装目录=%s, 主程序=%s, 归档=%s, 备份=%s", name, pending.InstallPath, selectedExe, archivePath, list[len(list)-1].BackupPath)
@@ -1991,11 +2030,27 @@ func (s *Service) RenameSoftwareFolder(sw model.Software, newFolderName string) 
 	}
 	for i := range list {
 		if list[i].ID == sw.ID {
+			oldDefaultPortable := ""
+			if strings.TrimSpace(list[i].PortableDataDir) == "" {
+				oldDefaultPortable = s.DefaultPortableDataDir(list[i])
+			}
 			if strings.EqualFold(list[i].Name, filepath.Base(oldInstallPath)) {
 				list[i].Name = newFolderName
 			}
 			list[i].InstallPath = newInstallPath
 			list[i].ExecutablePath = newExecPath
+			if oldDefaultPortable != "" && dirExists(oldDefaultPortable) {
+				newDefaultPortable := s.DefaultPortableDataDir(list[i])
+				if newDefaultPortable != "" && !winutil.SamePath(oldDefaultPortable, newDefaultPortable) {
+					if !dirExists(newDefaultPortable) {
+						if err := os.Rename(oldDefaultPortable, newDefaultPortable); err != nil {
+							list[i].PortableDataDir = oldDefaultPortable
+						}
+					} else {
+						list[i].PortableDataDir = oldDefaultPortable
+					}
+				}
+			}
 			if len(list[i].PathEntries) > 0 {
 				oldEntries := slices.Clone(list[i].PathEntries)
 				remapped := remapPathEntries(oldEntries, oldInstallPath, newInstallPath)
@@ -2044,6 +2099,88 @@ func (s *Service) UpdateSoftwareExecutable(softwareID, newExePath string) error 
 	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
 }
 
+// LaunchConfigUpdate 聚合软件的启动参数、环境变量、快捷启动与便携数据隔离配置更新。
+type LaunchConfigUpdate struct {
+	LaunchArgs      string
+	LaunchEnv       map[string]string
+	AltLaunchArgs   map[string]string
+	LaunchPresets   []model.LaunchPreset
+	PortableData    bool
+	PortableDataDir string
+}
+
+// DefaultPortableDataDir 返回软件默认的便携数据隔离目录（位于归档目录的 _data/<软件名> 下）。
+func (s *Service) DefaultPortableDataDir(sw model.Software) string {
+	dirName := SanitizeSoftwareName(strings.TrimSpace(sw.Name))
+	if dirName == "" && strings.TrimSpace(sw.InstallPath) != "" {
+		dirName = SanitizeSoftwareName(filepath.Base(sw.InstallPath))
+	}
+	if dirName == "" {
+		dirName = SanitizeSoftwareName(sw.ID)
+	}
+	if dirName == "" {
+		dirName = "app"
+	}
+	if archDir, err := s.resolveArchiveDirectoryPathReadOnly(); err == nil && strings.TrimSpace(archDir) != "" {
+		return filepath.Join(archDir, portableDataSubfolderName, dirName)
+	}
+	if strings.TrimSpace(sw.InstallPath) != "" {
+		return filepath.Join(sw.InstallPath, portableDataSubfolderName)
+	}
+	return ""
+}
+
+// ResolvePortableDataDir 解析软件实际生效的便携数据隔离根目录；未开启隔离时返回空字符串。
+func (s *Service) ResolvePortableDataDir(sw model.Software) string {
+	if !sw.PortableData {
+		return ""
+	}
+	custom := strings.TrimSpace(sw.PortableDataDir)
+	if custom != "" {
+		return s.ResolvePortableDataDirInput(sw, custom)
+	}
+	return s.DefaultPortableDataDir(sw)
+}
+
+// ResolvePortableDataDirInput 将用户输入的便携数据隔离路径（支持留空走默认、相对路径及 %INSTALL_DIR% 占位符）解析为完整目录路径。
+func (s *Service) ResolvePortableDataDirInput(sw model.Software, rawPath string) string {
+	custom := strings.TrimSpace(rawPath)
+	if custom == "" {
+		return s.DefaultPortableDataDir(sw)
+	}
+	if strings.ContainsRune(custom, '%') {
+		expanded := custom
+		if strings.TrimSpace(sw.InstallPath) != "" {
+			expanded = replaceEnvTokenFold(expanded, "%INSTALL_DIR%", filepath.Clean(sw.InstallPath))
+		}
+		if strings.TrimSpace(sw.ExecutablePath) != "" {
+			expanded = replaceEnvTokenFold(expanded, "%EXE_DIR%", filepath.Dir(filepath.Clean(sw.ExecutablePath)))
+		}
+		custom = expanded
+	}
+	return s.settings.ResolvePath(custom)
+}
+
+func replaceEnvTokenFold(input, token, replacement string) string {
+	if token == "" || !strings.Contains(strings.ToLower(input), strings.ToLower(token)) {
+		return input
+	}
+	var sb strings.Builder
+	lowerIn := strings.ToLower(input)
+	lowerTok := strings.ToLower(token)
+	for i := 0; i < len(input); {
+		idx := strings.Index(lowerIn[i:], lowerTok)
+		if idx < 0 {
+			sb.WriteString(input[i:])
+			break
+		}
+		sb.WriteString(input[i : i+idx])
+		sb.WriteString(replacement)
+		i += idx + len(token)
+	}
+	return sb.String()
+}
+
 // UpdateSoftwareLaunchConfig 更新已托管软件的自定义命令行启动参数、临时注入环境变量、备选程序参数及快捷启动参数预设。
 func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, launchEnv, altLaunchArgs map[string]string, launchPresets []model.LaunchPreset) error {
 	list, err := s.LoadManagedSoftware()
@@ -2052,11 +2189,42 @@ func (s *Service) UpdateSoftwareLaunchConfig(softwareID, launchArgs string, laun
 	}
 	for i := range list {
 		if list[i].ID == softwareID {
-			list[i].LaunchArgs = strings.TrimSpace(launchArgs)
-			list[i].LaunchEnv = cloneStringMap(launchEnv)
-			list[i].AltLaunchArgs = normalizeAltLaunchArgs(list[i].InstallPath, list[i].ExecutablePath, altLaunchArgs)
-			list[i].LaunchPresets = normalizeLaunchPresets(list[i].InstallPath, list[i].ExecutablePath, launchPresets)
-			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 备选参数=%d项, 环境变量=%d项, 快捷启动=%d项)", list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].AltLaunchArgs), len(list[i].LaunchEnv), len(list[i].LaunchPresets))
+			return s.UpdateSoftwareLaunchSettings(softwareID, LaunchConfigUpdate{
+				LaunchArgs:      launchArgs,
+				LaunchEnv:       launchEnv,
+				AltLaunchArgs:   altLaunchArgs,
+				LaunchPresets:   launchPresets,
+				PortableData:    list[i].PortableData,
+				PortableDataDir: list[i].PortableDataDir,
+			})
+		}
+	}
+	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
+}
+
+// UpdateSoftwareLaunchSettings 原子更新软件的启动参数、环境变量、快捷启动预设及便携数据隔离配置。
+func (s *Service) UpdateSoftwareLaunchSettings(softwareID string, cfg LaunchConfigUpdate) error {
+	list, err := s.LoadManagedSoftware()
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if list[i].ID == softwareID {
+			list[i].LaunchArgs = strings.TrimSpace(cfg.LaunchArgs)
+			list[i].LaunchEnv = cloneStringMap(cfg.LaunchEnv)
+			list[i].AltLaunchArgs = normalizeAltLaunchArgs(list[i].InstallPath, list[i].ExecutablePath, cfg.AltLaunchArgs)
+			list[i].LaunchPresets = normalizeLaunchPresets(list[i].InstallPath, list[i].ExecutablePath, cfg.LaunchPresets)
+			list[i].PortableData = cfg.PortableData
+			customPD := strings.TrimSpace(cfg.PortableDataDir)
+			if customPD != "" {
+				defaultPD := s.DefaultPortableDataDir(list[i])
+				if defaultPD != "" && !strings.ContainsRune(customPD, '%') && winutil.SamePath(s.settings.ResolvePath(customPD), defaultPD) {
+					customPD = ""
+				}
+			}
+			list[i].PortableDataDir = customPD
+			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 备选参数=%d项, 环境变量=%d项, 快捷启动=%d项, 便携隔离=%v)",
+				list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].AltLaunchArgs), len(list[i].LaunchEnv), len(list[i].LaunchPresets), list[i].PortableData)
 			return s.saveManagedSoftware(list)
 		}
 	}
@@ -2276,22 +2444,117 @@ func (s *Service) UpdateManagedSoftwareOrder(orderedIDs []string) error {
 	return s.saveManagedSoftware(list)
 }
 
+// DeleteSoftwareOptions 控制删除软件时同步清理的磁盘内容。
+type DeleteSoftwareOptions struct {
+	DeleteInstallDir   bool
+	DeleteArchive      bool
+	DeletePortableData bool
+}
+
+// DeletablePortableDataDir 返回软件可安全删除的数据隔离文件夹路径。
+// 即使软件当前已关闭数据隔离开关，只要其隔离目录（自定义或默认 _data/<软件名>）仍在磁盘上存在且满足安全边界，仍会检出供删除清理。
+func (s *Service) DeletablePortableDataDir(sw model.Software) string {
+	if sw.Status != model.StatusManaged {
+		return ""
+	}
+	pdDir := strings.TrimSpace(s.ResolvePortableDataDirInput(sw, sw.PortableDataDir))
+	if pdDir == "" {
+		return ""
+	}
+	cleanPD := filepath.Clean(pdDir)
+	if abs, err := filepath.Abs(cleanPD); err == nil {
+		cleanPD = abs
+	}
+	if !dirExists(cleanPD) {
+		return ""
+	}
+	// 禁止删除磁盘根目录
+	if filepath.Dir(cleanPD) == cleanPD {
+		return ""
+	}
+	// 禁止删除 CarryDock 安装根目录、归档根目录或其父级及共享 _data 根目录本身
+	if installRoot := strings.TrimSpace(s.settings.GetInstallPath()); installRoot != "" {
+		if winutil.IsPathUnderOrEqual(installRoot, cleanPD) {
+			return ""
+		}
+	}
+	if archDir, err := s.resolveArchiveDirectoryPathReadOnly(); err == nil && strings.TrimSpace(archDir) != "" {
+		if winutil.IsPathUnderOrEqual(archDir, cleanPD) {
+			return ""
+		}
+		sharedDataRoot := filepath.Join(archDir, portableDataSubfolderName)
+		if winutil.SamePath(cleanPD, sharedDataRoot) || winutil.IsPathUnderOrEqual(sharedDataRoot, cleanPD) {
+			return ""
+		}
+	}
+	// 外部快捷方式严格保护原外部文件夹：若隔离目录落在外部源目录内或包含外部源目录，拒绝删除
+	if sw.IsExternal {
+		if sw.InstallPath != "" && (winutil.IsPathUnderOrEqual(cleanPD, sw.InstallPath) || winutil.IsPathUnderOrEqual(sw.InstallPath, cleanPD)) {
+			return ""
+		}
+		if sw.ExternalRoot != "" && (winutil.IsPathUnderOrEqual(cleanPD, sw.ExternalRoot) || winutil.IsPathUnderOrEqual(sw.ExternalRoot, cleanPD)) {
+			return ""
+		}
+	}
+	return cleanPD
+}
+
+func (s *Service) isPortableDataDirReferencedByOthers(pdDir string, remaining []model.Software) bool {
+	if pdDir == "" {
+		return false
+	}
+	for _, item := range remaining {
+		other := strings.TrimSpace(s.ResolvePortableDataDirInput(item, item.PortableDataDir))
+		if other != "" && (winutil.SamePath(other, pdDir) || winutil.IsPathUnderOrEqual(other, pdDir) || winutil.IsPathUnderOrEqual(pdDir, other)) {
+			return true
+		}
+	}
+	return false
+}
+
 // DeleteSoftware 删除软件记录，并按选项删除安装目录或归档文件，同时自动清理该软件注册的系统用户 Path。
 func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArchive bool) error {
-	logger.Info("删除软件: 名称=%s (删除安装目录=%v, 删除归档=%v, 外部快捷方式=%v)", sw.Name, deleteInstallDir, deleteArchive, sw.IsExternal)
+	return s.DeleteSoftwareWithOptions(sw, DeleteSoftwareOptions{
+		DeleteInstallDir: deleteInstallDir,
+		DeleteArchive:    deleteArchive,
+	})
+}
+
+// DeleteSoftwareWithOptions 删除软件记录，并按选项删除安装目录、归档文件及数据隔离文件夹。
+func (s *Service) DeleteSoftwareWithOptions(sw model.Software, opts DeleteSoftwareOptions) error {
+	deleteInstallDir := opts.DeleteInstallDir
+	deleteArchive := opts.DeleteArchive
+	deletePortableData := opts.DeletePortableData
+	logger.Info("删除软件: 名称=%s (删除安装目录=%v, 删除归档=%v, 删除数据隔离=%v, 外部快捷方式=%v)", sw.Name, deleteInstallDir, deleteArchive, deletePortableData, sw.IsExternal)
 	list, err := s.LoadManagedSoftware()
 	if err != nil {
 		return err
 	}
 
+	effective := sw
 	isExternal := sw.IsExternal
 	for _, item := range list {
-		if item.ID == sw.ID && item.IsExternal {
-			isExternal = true
+		if item.ID == sw.ID {
+			if item.IsExternal {
+				isExternal = true
+			}
+			if !effective.PortableData && item.PortableData {
+				effective.PortableData = item.PortableData
+			}
+			if effective.PortableDataDir == "" && item.PortableDataDir != "" {
+				effective.PortableDataDir = item.PortableDataDir
+			}
+			if effective.ExternalRoot == "" {
+				effective.ExternalRoot = item.ExternalRoot
+			}
+			if effective.InstallPath == "" {
+				effective.InstallPath = item.InstallPath
+			}
 			break
 		}
 	}
-	// 外部快捷方式严格只读保护原文件，强制忽略任何删除磁盘目录或归档文件的选项
+	effective.IsExternal = isExternal
+	// 外部快捷方式严格只读保护原文件，强制忽略删除原安装目录或归档文件的选项
 	if isExternal {
 		deleteInstallDir = false
 		deleteArchive = false
@@ -2308,18 +2571,7 @@ func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArch
 		appendUniqueClean(d)
 	}
 
-	if !isExternal && deleteInstallDir && sw.InstallPath != "" && dirExists(sw.InstallPath) {
-		if err := os.RemoveAll(sw.InstallPath); err != nil {
-			return fmt.Errorf("删除安装目录失败: %w", err)
-		}
-	}
-	if !isExternal && deleteArchive && sw.ArchivePath != "" && fileExists(sw.ArchivePath) {
-		if err := os.Remove(sw.ArchivePath); err != nil {
-			return fmt.Errorf("删除归档文件失败: %w", err)
-		}
-	}
-
-	// 若该条目在托管列表中存在，移除并收集持久化 PathEntries。
+	// 预先计算剩余软件列表，用于避免误删被其他软件共享的数据隔离目录或用户 Path
 	filtered := make([]model.Software, 0, len(list))
 	removed := false
 	for _, item := range list {
@@ -2331,6 +2583,24 @@ func (s *Service) DeleteSoftware(sw model.Software, deleteInstallDir, deleteArch
 			continue
 		}
 		filtered = append(filtered, item)
+	}
+
+	if !isExternal && deleteInstallDir && sw.InstallPath != "" && dirExists(sw.InstallPath) {
+		if err := os.RemoveAll(sw.InstallPath); err != nil {
+			return fmt.Errorf("删除安装目录失败: %w", err)
+		}
+	}
+	if !isExternal && deleteArchive && sw.ArchivePath != "" && fileExists(sw.ArchivePath) {
+		if err := os.Remove(sw.ArchivePath); err != nil {
+			return fmt.Errorf("删除归档文件失败: %w", err)
+		}
+	}
+	if deletePortableData {
+		if pdDir := s.DeletablePortableDataDir(effective); pdDir != "" && !s.isPortableDataDirReferencedByOthers(pdDir, filtered) {
+			if err := os.RemoveAll(pdDir); err != nil {
+				return fmt.Errorf("删除数据隔离文件夹失败: %w", err)
+			}
+		}
 	}
 
 	// 若非外部快捷方式且安装目录已删除或已不存在，一并扫描用户 Path 中落在该目录下的失效条目进行兜底清理。
@@ -2361,6 +2631,17 @@ type BatchDeleteSummary struct {
 
 // BatchDeleteSoftware 批量删除托管软件或安全移除外部快捷方式，单次读写列表并统一清理用户 Path。
 func (s *Service) BatchDeleteSoftware(items []model.Software, deleteInstallDir, deleteArchive bool) (*BatchDeleteSummary, error) {
+	return s.BatchDeleteSoftwareWithOptions(items, DeleteSoftwareOptions{
+		DeleteInstallDir: deleteInstallDir,
+		DeleteArchive:    deleteArchive,
+	})
+}
+
+// BatchDeleteSoftwareWithOptions 批量删除托管软件或安全移除外部快捷方式，支持按选项清理安装目录、归档文件及数据隔离文件夹。
+func (s *Service) BatchDeleteSoftwareWithOptions(items []model.Software, opts DeleteSoftwareOptions) (*BatchDeleteSummary, error) {
+	deleteInstallDir := opts.DeleteInstallDir
+	deleteArchive := opts.DeleteArchive
+	deletePortableData := opts.DeletePortableData
 	summary := &BatchDeleteSummary{}
 	if len(items) == 0 {
 		return summary, nil
@@ -2373,6 +2654,19 @@ func (s *Service) BatchDeleteSoftware(items []model.Software, deleteInstallDir, 
 	persistedByID := make(map[string]model.Software, len(list))
 	for _, m := range list {
 		persistedByID[m.ID] = m
+	}
+
+	targetIDSet := make(map[string]bool, len(items))
+	for _, sw := range items {
+		if sw.ID != "" {
+			targetIDSet[sw.ID] = true
+		}
+	}
+	remainingOther := make([]model.Software, 0, len(list))
+	for _, m := range list {
+		if !targetIDSet[m.ID] {
+			remainingOther = append(remainingOther, m)
+		}
 	}
 
 	var dirsToClean []string
@@ -2408,6 +2702,19 @@ func (s *Service) BatchDeleteSoftware(items []model.Software, deleteInstallDir, 
 			archivePath = persisted.ArchivePath
 		}
 
+		effective := sw
+		effective.IsExternal = isExternal
+		effective.InstallPath = installPath
+		if effective.ExternalRoot == "" && hasPersisted {
+			effective.ExternalRoot = persisted.ExternalRoot
+		}
+		if !effective.PortableData && hasPersisted && persisted.PortableData {
+			effective.PortableData = persisted.PortableData
+		}
+		if effective.PortableDataDir == "" && hasPersisted && persisted.PortableDataDir != "" {
+			effective.PortableDataDir = persisted.PortableDataDir
+		}
+
 		if !isExternal && itemDelDir && installPath != "" && dirExists(installPath) {
 			if rmErr := os.RemoveAll(installPath); rmErr != nil {
 				summary.Failed = append(summary.Failed, BatchArchiveFailure{
@@ -2424,6 +2731,17 @@ func (s *Service) BatchDeleteSoftware(items []model.Software, deleteInstallDir, 
 					Error: fmt.Sprintf("删除归档文件失败: %v", rmErr),
 				})
 				continue
+			}
+		}
+		if deletePortableData {
+			if pdDir := s.DeletablePortableDataDir(effective); pdDir != "" && !s.isPortableDataDirReferencedByOthers(pdDir, remainingOther) {
+				if rmErr := os.RemoveAll(pdDir); rmErr != nil {
+					summary.Failed = append(summary.Failed, BatchArchiveFailure{
+						Name:  sw.Name,
+						Error: fmt.Sprintf("删除数据隔离文件夹失败: %v", rmErr),
+					})
+					continue
+				}
 			}
 		}
 
@@ -2850,13 +3168,15 @@ func (s *Service) findManagedByPaths(installPath, archivePath string) (*model.So
 }
 
 type overrideCarryover struct {
-	preferredOrder *int
-	launchArgs     string
-	launchEnv      map[string]string
-	altLaunchArgs  map[string]string
-	launchPresets  []model.LaunchPreset
-	pathEntries    []string
-	oldInstallPath string
+	preferredOrder  *int
+	launchArgs      string
+	launchEnv       map[string]string
+	portableData    bool
+	portableDataDir string
+	altLaunchArgs   map[string]string
+	launchPresets   []model.LaunchPreset
+	pathEntries     []string
+	oldInstallPath  string
 }
 
 func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string, replaceTarget *model.Software) (overrideCarryover, error) {
@@ -2881,6 +3201,13 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 				targetOrder = &order
 				carryover.launchArgs = item.LaunchArgs
 				carryover.launchEnv = cloneStringMap(item.LaunchEnv)
+				carryover.portableData = item.PortableData
+				carryover.portableDataDir = strings.TrimSpace(item.PortableDataDir)
+				if item.PortableData && carryover.portableDataDir == "" {
+					if oldDef := s.DefaultPortableDataDir(item); oldDef != "" && dirExists(oldDef) {
+						carryover.portableDataDir = oldDef
+					}
+				}
 				carryover.altLaunchArgs = cloneStringMap(item.AltLaunchArgs)
 				carryover.launchPresets = cloneLaunchPresets(item.LaunchPresets)
 				carryover.pathEntries = slices.Clone(item.PathEntries)
@@ -2897,10 +3224,17 @@ func (s *Service) prepareForOverride(installPath, archivePath, sourcePath string
 	if targetOrder != nil {
 		removedOrder = targetOrder
 	}
-	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && len(carryover.altLaunchArgs) == 0 && len(carryover.launchPresets) == 0 && len(carryover.pathEntries) == 0 {
+	if len(removedItems) > 0 && carryover.oldInstallPath == "" && carryover.launchArgs == "" && len(carryover.launchEnv) == 0 && !carryover.portableData && len(carryover.altLaunchArgs) == 0 && len(carryover.launchPresets) == 0 && len(carryover.pathEntries) == 0 {
 		first := removedItems[0]
 		carryover.launchArgs = first.LaunchArgs
 		carryover.launchEnv = cloneStringMap(first.LaunchEnv)
+		carryover.portableData = first.PortableData
+		carryover.portableDataDir = strings.TrimSpace(first.PortableDataDir)
+		if first.PortableData && carryover.portableDataDir == "" {
+			if oldDef := s.DefaultPortableDataDir(first); oldDef != "" && dirExists(oldDef) {
+				carryover.portableDataDir = oldDef
+			}
+		}
 		carryover.altLaunchArgs = cloneStringMap(first.AltLaunchArgs)
 		carryover.launchPresets = cloneLaunchPresets(first.LaunchPresets)
 		carryover.pathEntries = slices.Clone(first.PathEntries)

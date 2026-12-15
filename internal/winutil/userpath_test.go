@@ -141,3 +141,58 @@ func TestLaunchEnvAndCmdLineHelpers(t *testing.T) {
 		t.Fatalf("BuildBatchCmdLineWithArgs = %q", gotBat)
 	}
 }
+
+func TestBuildEffectiveLaunchEnvPortableData(t *testing.T) {
+	base := []string{
+		`USERPROFILE=C:\Users\HostUser`,
+		`APPDATA=C:\Users\HostUser\AppData\Roaming`,
+		`LOCALAPPDATA=C:\Users\HostUser\AppData\Local`,
+		`HOME=C:\Users\HostUser`,
+		`HOMEDRIVE=C:`,
+		`HOMEPATH=\Users\HostUser`,
+	}
+	portableRoot := `E:\CarryDock\~archives\_data\Snipaste`
+	merged := BuildEffectiveLaunchEnv(
+		base,
+		`E:\CarryDock\Snipaste\Snipaste.exe`,
+		`E:\CarryDock\Snipaste`,
+		portableRoot,
+		map[string]string{
+			"A_CUSTOM_CFG": `%APPDATA%\custom.ini`,
+			"MY_TEMP":      `%PORTABLE_DATA_DIR%\Temp`,
+			"LOCALAPPDATA": `%PORTABLE_DATA_DIR%\CustomLocal`,
+		},
+		true,
+	)
+
+	got := make(map[string]string)
+	for _, entry := range merged {
+		eq := strings.IndexByte(entry, '=')
+		if eq > 0 {
+			got[strings.ToUpper(entry[:eq])] = entry[eq+1:]
+		}
+	}
+
+	wantAppData := filepath.Join(portableRoot, "AppData", "Roaming")
+	if got["USERPROFILE"] != portableRoot {
+		t.Fatalf("USERPROFILE = %q, want %q", got["USERPROFILE"], portableRoot)
+	}
+	if got["HOME"] != portableRoot {
+		t.Fatalf("HOME = %q, want %q", got["HOME"], portableRoot)
+	}
+	if got["APPDATA"] != wantAppData {
+		t.Fatalf("APPDATA = %q, want %q", got["APPDATA"], wantAppData)
+	}
+	if got["LOCALAPPDATA"] != portableRoot+`\CustomLocal` {
+		t.Fatalf("expected custom LOCALAPPDATA override, got %q", got["LOCALAPPDATA"])
+	}
+	if got["A_CUSTOM_CFG"] != wantAppData+`\custom.ini` {
+		t.Fatalf("expected custom var to expand isolated APPDATA regardless of alpha order, got %q", got["A_CUSTOM_CFG"])
+	}
+	if got["MY_TEMP"] != portableRoot+`\Temp` {
+		t.Fatalf("expected PORTABLE_DATA_DIR placeholder expansion, got %q", got["MY_TEMP"])
+	}
+	if got["HOMEDRIVE"] != "E:" || got["HOMEPATH"] != `\CarryDock\~archives\_data\Snipaste` {
+		t.Fatalf("HOMEDRIVE/HOMEPATH = %q / %q", got["HOMEDRIVE"], got["HOMEPATH"])
+	}
+}

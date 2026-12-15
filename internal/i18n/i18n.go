@@ -164,69 +164,101 @@ type Strings struct {
 	TilePathBadge            string
 	TileArgsBadge            string
 	TileEnvBadge             string
+	TilePortableBadge        string
+	TilePortableTooltipFmt   string
 	TilePathTooltipFmt       string
 	TileLaunchConfigTipFmt   string
 
 	// Software Settings Modal
-	SwSetTitleFmt              string
-	SwSetPathSection           string
-	SwSetPathDesc              string
-	SwSetPathRegistered        string
-	SwSetPathOutOfSync         string
-	SwSetPathUnregistered      string
-	SwSetPathRootTag           string
-	SwSetPathExeDirTag         string
-	SwSetPathMissingTag        string
-	SwSetPathAddSubdir         string
-	SwSetPathRegisterBtn       string
-	SwSetPathUpdateBtn         string
-	SwSetPathUnregisterBtn     string
-	SwSetPathSelectAtLeast1    string
-	SwSetPathRegisteredFmt     string
-	SwSetPathRemovedFmt        string
-	SwSetArgsSection           string
-	SwSetArgsPlaceholder       string
-	SwSetArgsHint              string
-	SwSetEnvSection            string
-	SwSetEnvPlaceholder        string
-	SwSetEnvHint               string
-	SwSetClearLaunchConfig     string
-	SwSetViewHelpBtn           string
-	SwSetSavedToast            string
-	SwSetNavGeneral            string
-	SwSetNavPath               string
-	SwSetNavArgs               string
-	SwSetNavPresets            string
-	SwSetNavEnv                string
-	SwSetGeneralOverview       string
-	SwSetInstallPathLabel      string
-	SwSetArchivePathLabel      string
-	SwSetMainExeSection        string
-	SwSetMainExeApplyBtn       string
-	SwSetMainExeUpdatedToast   string
-	SwSetRenameApplyBtn        string
-	SwSetDangerSection         string
-	SwSetDangerDesc            string
-	SwSetArgsTargetExe         string
-	SwSetArgsMainTag           string
-	SwSetArgsAltSummary        string
-	SwSetArgsPreviewLabel      string
-	SwSetPresetsSection        string
-	SwSetPresetsDesc           string
-	SwSetPresetTargetExe       string
-	SwSetPresetFollowMainFmt   string
-	SwSetPresetNameLabel       string
-	SwSetPresetArgsLabel       string
-	SwSetPresetNamePlaceholder string
-	SwSetPresetArgsPlaceholder string
-	SwSetPresetAddBtn          string
-	SwSetPresetUpdateBtn       string
-	SwSetPresetEdit            string
-	SwSetPresetMoveUp          string
-	SwSetPresetMoveDown        string
-	SwSetPresetNameRequired    string
-	SwSetPresetNoArgs          string
-	SwSetPresetEmpty           string
+	SwSetTitleFmt                 string
+	SwSetPathSection              string
+	SwSetPathDesc                 string
+	SwSetPathRegistered           string
+	SwSetPathOutOfSync            string
+	SwSetPathUnregistered         string
+	SwSetPathRootTag              string
+	SwSetPathExeDirTag            string
+	SwSetPathMissingTag           string
+	SwSetPathAddSubdir            string
+	SwSetPathRegisterBtn          string
+	SwSetPathUpdateBtn            string
+	SwSetPathUnregisterBtn        string
+	SwSetPathSelectAtLeast1       string
+	SwSetPathRegisteredFmt        string
+	SwSetPathRemovedFmt           string
+	SwSetArgsSection              string
+	SwSetArgsPlaceholder          string
+	SwSetArgsHint                 string
+	SwSetEnvSection               string
+	SwSetEnvPlaceholder           string
+	SwSetEnvHint                  string
+	SwSetPortableTitle            string
+	SwSetPortableEnabledTag       string
+	SwSetPortableDesc             string
+	SwSetPortableDirLabel         string
+	SwSetPortableBrowse           string
+	SwSetPortableReset            string
+	SwSetPortableOpenDir          string
+	SwSetPortablePickTitle        string
+	SwSetPortablePreviewTitle     string
+	SwSetPortableOverrideNote     string
+	SwSetPortableScopeTitle       string
+	SwSetPortableNotSandboxBadge  string
+	SwSetPortableScopeHow         string
+	SwSetPortableScopeNotSandbox  string
+	SwSetPortableScopeTip         string
+	SwSetPortableRunningTitleFmt  string
+	SwSetPortableRunningDesc      string
+	SwSetPortableRunningProcsFmt  string
+	SwSetPortableKillBtn          string
+	SwSetPortableRecheckBtn       string
+	SwSetPortableNoRunningMsg     string
+	SwSetPortableCheckingMsg      string
+	SwSetPortableKillDoneFmt      string
+	SwSetPortableKillPartialFmt   string
+	SwSetPortableSavedRunningWarn string
+	PortableLaunchWarnTitle       string
+	PortableLaunchWarnDescFmt     string
+	PortableLaunchContinueBtn     string
+	PortableLaunchRestartBtn      string
+	SwSetClearLaunchConfig        string
+	SwSetViewHelpBtn              string
+	SwSetSavedToast               string
+	SwSetNavGeneral               string
+	SwSetNavPath                  string
+	SwSetNavArgs                  string
+	SwSetNavPresets               string
+	SwSetNavPortable              string
+	SwSetNavEnv                   string
+	SwSetGeneralOverview          string
+	SwSetInstallPathLabel         string
+	SwSetArchivePathLabel         string
+	SwSetMainExeSection           string
+	SwSetMainExeApplyBtn          string
+	SwSetMainExeUpdatedToast      string
+	SwSetRenameApplyBtn           string
+	SwSetDangerSection            string
+	SwSetDangerDesc               string
+	SwSetArgsTargetExe            string
+	SwSetArgsMainTag              string
+	SwSetArgsAltSummary           string
+	SwSetArgsPreviewLabel         string
+	SwSetPresetsSection           string
+	SwSetPresetsDesc              string
+	SwSetPresetTargetExe          string
+	SwSetPresetFollowMainFmt      string
+	SwSetPresetNameLabel          string
+	SwSetPresetArgsLabel          string
+	SwSetPresetNamePlaceholder    string
+	SwSetPresetArgsPlaceholder    string
+	SwSetPresetAddBtn             string
+	SwSetPresetUpdateBtn          string
+	SwSetPresetEdit               string
+	SwSetPresetMoveUp             string
+	SwSetPresetMoveDown           string
+	SwSetPresetNameRequired       string
+	SwSetPresetNoArgs             string
+	SwSetPresetEmpty              string
 
 	// Program Help Modal
 	HelpTitleFmt        string
@@ -281,6 +313,7 @@ type Strings struct {
 	DeleteManagedHint        string
 	DeleteInstallDir         string
 	DeleteArchive            string
+	DeletePortableData       string
 	DeleteBackupHintMsg      string
 	DeletePathCleanupHintFmt string
 
@@ -729,6 +762,7 @@ type Strings struct {
 	BatchDeleteSummaryFmt          string
 	BatchDeleteNormalDirCb         string
 	BatchDeleteNormalArchCb        string
+	BatchDeletePortableDataCb      string
 	BatchDeleteExternalSafeNoteFmt string
 	BatchDeleteDoneFmt             string
 	BatchDeletePartialFmt          string
@@ -925,68 +959,100 @@ var zhStrings = Strings{
 	TilePathBadge:            "PATH",
 	TileArgsBadge:            "ARGS",
 	TileEnvBadge:             "ENV",
+	TilePortableBadge:        "隔离",
+	TilePortableTooltipFmt:   "已开启便携数据隔离\n隔离目录：%s",
 	TilePathTooltipFmt:       "已注册到系统用户 Path：\n%s",
 	TileLaunchConfigTipFmt:   "启动配置：%s",
 
-	SwSetTitleFmt:              "软件设置 — %s",
-	SwSetPathSection:           "系统用户 Path",
-	SwSetPathDesc:              "将 CLI 工具目录写入当前 Windows 用户 Path（新开终端生效）；移除托管时将自动清理失效条目。",
-	SwSetPathRegistered:        "已注册",
-	SwSetPathOutOfSync:         "需同步",
-	SwSetPathUnregistered:      "未注册",
-	SwSetPathRootTag:           "根目录",
-	SwSetPathExeDirTag:         "主程序目录",
-	SwSetPathMissingTag:        "目录不存在",
-	SwSetPathAddSubdir:         "添加子目录...",
-	SwSetPathRegisterBtn:       "一键注册到用户 Path",
-	SwSetPathUpdateBtn:         "更新用户 Path",
-	SwSetPathUnregisterBtn:     "从用户 Path 移除",
-	SwSetPathSelectAtLeast1:    "请至少勾选一个要注册的目录。",
-	SwSetPathRegisteredFmt:     "已将 %d 个目录同步至系统用户 Path（新终端生效）。",
-	SwSetPathRemovedFmt:        "已从系统用户 Path 移除 %s。",
-	SwSetArgsSection:           "自定义命令行启动参数",
-	SwSetArgsPlaceholder:       "例如：--port 8080 --profile dev",
-	SwSetArgsHint:              "启动主程序（及添加到开始菜单的快捷方式）时将自动附加以上参数。",
-	SwSetEnvSection:            "临时注入环境变量",
-	SwSetEnvPlaceholder:        "每行一条 KEY=VALUE（支持 # 注释及 %INSTALL_DIR% / %EXE_DIR% / %PATH%）\n例如：JAVA_HOME=%INSTALL_DIR%",
-	SwSetEnvHint:               "仅对通过 CarryDock 启动的子进程临时生效，不会污染系统或 CarryDock 自身环境。",
-	SwSetClearLaunchConfig:     "清空启动配置",
-	SwSetViewHelpBtn:           "查看帮助 (--help)",
-	SwSetSavedToast:            "软件启动配置已保存。",
-	SwSetNavGeneral:            "常规管理",
-	SwSetNavPath:               "系统用户 Path",
-	SwSetNavArgs:               "启动参数",
-	SwSetNavPresets:            "快捷启动方式",
-	SwSetNavEnv:                "临时环境变量",
-	SwSetGeneralOverview:       "状态与快捷操作",
-	SwSetInstallPathLabel:      "安装目录",
-	SwSetArchivePathLabel:      "归档文件",
-	SwSetMainExeSection:        "主程序设置",
-	SwSetMainExeApplyBtn:       "设为默认主程序",
-	SwSetMainExeUpdatedToast:   "主程序已更新。",
-	SwSetRenameApplyBtn:        "重命名并迁移",
-	SwSetDangerSection:         "移除或删除软件",
-	SwSetDangerDesc:            "从托管列表中移除此软件，可在确认弹窗中选择是否同步删除安装目录或归档文件。",
-	SwSetArgsTargetExe:         "目标程序",
-	SwSetArgsMainTag:           "主程序",
-	SwSetArgsAltSummary:        "已配置参数的其他程序",
-	SwSetArgsPreviewLabel:      "启动命令预览",
-	SwSetPresetsSection:        "快捷启动方式（启动其他程序菜单）",
-	SwSetPresetsDesc:           "为不同的命令行参数配置快捷启动项，保存后将展示在主页「启动其他程序」菜单中；启动时自动继承临时环境变量。",
-	SwSetPresetTargetExe:       "目标程序",
-	SwSetPresetFollowMainFmt:   "跟随主程序（%s）",
-	SwSetPresetNameLabel:       "快捷启动名称",
-	SwSetPresetArgsLabel:       "命令行启动参数",
-	SwSetPresetNamePlaceholder: "例如：开发模式、无痕模式",
-	SwSetPresetArgsPlaceholder: "例如：--port 8080 --dev（留空则无参数）",
-	SwSetPresetAddBtn:          "添加到菜单",
-	SwSetPresetUpdateBtn:       "更新",
-	SwSetPresetEdit:            "编辑快捷启动",
-	SwSetPresetMoveUp:          "上移",
-	SwSetPresetMoveDown:        "下移",
-	SwSetPresetNameRequired:    "请输入快捷启动名称。",
-	SwSetPresetNoArgs:          "（无参数）",
-	SwSetPresetEmpty:           "尚未添加快捷启动方式。",
+	SwSetTitleFmt:                 "软件设置 — %s",
+	SwSetPathSection:              "系统用户 Path",
+	SwSetPathDesc:                 "将 CLI 工具目录写入当前 Windows 用户 Path（新开终端生效）；移除托管时将自动清理失效条目。",
+	SwSetPathRegistered:           "已注册",
+	SwSetPathOutOfSync:            "需同步",
+	SwSetPathUnregistered:         "未注册",
+	SwSetPathRootTag:              "根目录",
+	SwSetPathExeDirTag:            "主程序目录",
+	SwSetPathMissingTag:           "目录不存在",
+	SwSetPathAddSubdir:            "添加子目录...",
+	SwSetPathRegisterBtn:          "一键注册到用户 Path",
+	SwSetPathUpdateBtn:            "更新用户 Path",
+	SwSetPathUnregisterBtn:        "从用户 Path 移除",
+	SwSetPathSelectAtLeast1:       "请至少勾选一个要注册的目录。",
+	SwSetPathRegisteredFmt:        "已将 %d 个目录同步至系统用户 Path（新终端生效）。",
+	SwSetPathRemovedFmt:           "已从系统用户 Path 移除 %s。",
+	SwSetArgsSection:              "自定义命令行启动参数",
+	SwSetArgsPlaceholder:          "例如：--port 8080 --profile dev",
+	SwSetArgsHint:                 "启动主程序（及添加到开始菜单的快捷方式）时将自动附加以上参数。",
+	SwSetEnvSection:               "临时注入环境变量",
+	SwSetEnvPlaceholder:           "每行一条 KEY=VALUE（支持 # 注释及 %INSTALL_DIR% / %EXE_DIR% / %PORTABLE_DATA_DIR% / %PATH%）\n例如：JAVA_HOME=%INSTALL_DIR%",
+	SwSetEnvHint:                  "仅对通过 CarryDock 启动的子进程临时生效，不会污染系统或 CarryDock 自身环境。",
+	SwSetPortableTitle:            "便携数据隔离",
+	SwSetPortableEnabledTag:       "已开启",
+	SwSetPortableDesc:             "启动时自动将 APPDATA、LOCALAPPDATA、USERPROFILE 与 HOME 重定向至独立目录，防止配置写入宿主机，换机或使用 U 盘时配置随身携带。",
+	SwSetPortableDirLabel:         "隔离目录（留空则自动使用归档目录下的 _data）",
+	SwSetPortableBrowse:           "浏览",
+	SwSetPortableReset:            "恢复默认",
+	SwSetPortableOpenDir:          "打开目录",
+	SwSetPortablePickTitle:        "选择便携数据隔离目录",
+	SwSetPortablePreviewTitle:     "启动时自动注入的环境变量",
+	SwSetPortableOverrideNote:     "在「临时环境变量」中填写同名变量将覆盖上述默认值，并支持引用 %PORTABLE_DATA_DIR% 占位符。",
+	SwSetPortableScopeTitle:       "原理说明与注意事项",
+	SwSetPortableNotSandboxBadge:  "非沙箱",
+	SwSetPortableScopeHow:         "• 工作原理：在启动子进程时重定向 USERPROFILE、APPDATA、LOCALAPPDATA、HOME 等环境变量，零侵入且无需管理员权限，适用于通过环境变量读取配置路径的软件及命令行/开发工具。",
+	SwSetPortableScopeNotSandbox:  "• 重要提示：此功能不是沙箱，不会拦截底层文件或注册表读写。若程序通过 Windows Known Folder API、注册表（HKCU\\Software）、文档目录、ProgramData 或硬编码路径保存配置，仍可能向宿主机其他位置写入数据。",
+	SwSetPortableScopeTip:         "• 补充建议：支持命令行指定配置目录的软件（如 Chromium/Electron 的 --user-data-dir）可配合「启动参数」进一步加强便携性；如需彻底隔离，建议使用专业沙箱工具。",
+	SwSetPortableRunningTitleFmt:  "检测到该软件正在后台运行（%d 个进程）",
+	SwSetPortableRunningDesc:      "部分软件关闭窗口后仍会常驻系统托盘或后台。单实例软件若未彻底退出，开启、关闭或修改数据隔离后再次启动仍会复用旧进程，导致隔离不生效。",
+	SwSetPortableRunningProcsFmt:  "运行中的进程：%s",
+	SwSetPortableKillBtn:          "结束后台进程",
+	SwSetPortableRecheckBtn:       "重新检测",
+	SwSetPortableNoRunningMsg:     "当前未检测到后台运行进程，启动时将直接应用隔离环境。",
+	SwSetPortableCheckingMsg:      "正在检测后台进程...",
+	SwSetPortableKillDoneFmt:      "已结束 %d 个后台进程",
+	SwSetPortableKillPartialFmt:   "已结束 %d 个进程，%d 个结束失败（可能需要管理员权限或请手动从系统托盘退出）",
+	SwSetPortableSavedRunningWarn: "设置已保存，但检测到软件仍在后台运行，请完全退出后重新启动以使数据隔离生效。",
+	PortableLaunchWarnTitle:       "检测到软件正在后台运行",
+	PortableLaunchWarnDescFmt:     "「%s」当前有 %d 个进程正在后台运行，可能仍在使用宿主机配置目录。单实例软件若直接启动通常会激活旧进程，导致便携数据隔离不生效。",
+	PortableLaunchContinueBtn:     "仍然启动",
+	PortableLaunchRestartBtn:      "结束后台进程并重新启动",
+	SwSetClearLaunchConfig:        "清空启动配置",
+	SwSetViewHelpBtn:              "查看帮助 (--help)",
+	SwSetSavedToast:               "软件启动配置已保存。",
+	SwSetNavGeneral:               "常规管理",
+	SwSetNavPath:                  "系统用户 Path",
+	SwSetNavArgs:                  "启动参数",
+	SwSetNavPresets:               "快捷启动方式",
+	SwSetNavPortable:              "数据隔离",
+	SwSetNavEnv:                   "临时环境变量",
+	SwSetGeneralOverview:          "状态与快捷操作",
+	SwSetInstallPathLabel:         "安装目录",
+	SwSetArchivePathLabel:         "归档文件",
+	SwSetMainExeSection:           "主程序设置",
+	SwSetMainExeApplyBtn:          "设为默认主程序",
+	SwSetMainExeUpdatedToast:      "主程序已更新。",
+	SwSetRenameApplyBtn:           "重命名并迁移",
+	SwSetDangerSection:            "移除或删除软件",
+	SwSetDangerDesc:               "从托管列表中移除此软件，可在确认弹窗中选择是否同步删除安装目录或归档文件。",
+	SwSetArgsTargetExe:            "目标程序",
+	SwSetArgsMainTag:              "主程序",
+	SwSetArgsAltSummary:           "已配置参数的其他程序",
+	SwSetArgsPreviewLabel:         "启动命令预览",
+	SwSetPresetsSection:           "快捷启动方式（启动其他程序菜单）",
+	SwSetPresetsDesc:              "为不同的命令行参数配置快捷启动项，保存后将展示在主页「启动其他程序」菜单中；启动时自动继承临时环境变量。",
+	SwSetPresetTargetExe:          "目标程序",
+	SwSetPresetFollowMainFmt:      "跟随主程序（%s）",
+	SwSetPresetNameLabel:          "快捷启动名称",
+	SwSetPresetArgsLabel:          "命令行启动参数",
+	SwSetPresetNamePlaceholder:    "例如：开发模式、无痕模式",
+	SwSetPresetArgsPlaceholder:    "例如：--port 8080 --dev（留空则无参数）",
+	SwSetPresetAddBtn:             "添加到菜单",
+	SwSetPresetUpdateBtn:          "更新",
+	SwSetPresetEdit:               "编辑快捷启动",
+	SwSetPresetMoveUp:             "上移",
+	SwSetPresetMoveDown:           "下移",
+	SwSetPresetNameRequired:       "请输入快捷启动名称。",
+	SwSetPresetNoArgs:             "（无参数）",
+	SwSetPresetEmpty:              "尚未添加快捷启动方式。",
 
 	HelpTitleFmt:        "程序帮助 — %s",
 	HelpTargetExe:       "目标程序",
@@ -1038,6 +1104,7 @@ var zhStrings = Strings{
 	DeleteManagedHint:        "您确定要删除此软件吗？此操作将从托管列表中移除该软件。",
 	DeleteInstallDir:         "同时删除安装目录",
 	DeleteArchive:            "同时删除归档文件",
+	DeletePortableData:       "同时删除数据隔离文件夹",
 	DeleteBackupHintMsg:      "确定要删除此备份吗？它可能已关联到已托管软件。",
 	DeletePathCleanupHintFmt: "移除托管时将自动从系统用户 Path 清理该软件已注册的 %d 个目录。",
 
@@ -1477,6 +1544,7 @@ var zhStrings = Strings{
 	BatchDeleteSummaryFmt:          "共选中 %d 项（已托管软件 %d 项，外部快捷方式 %d 项）。",
 	BatchDeleteNormalDirCb:         "同时删除已托管软件的安装目录（%d 项有效）",
 	BatchDeleteNormalArchCb:        "同时删除已托管软件的归档文件（%d 项有效）",
+	BatchDeletePortableDataCb:      "同时删除数据隔离文件夹（%d 项有效）",
 	BatchDeleteExternalSafeNoteFmt: "其中 %d 个外部快捷方式仅移除 CarryDock 记录，绝不删除磁盘原文件。",
 	BatchDeleteDoneFmt:             "已删除 / 移除 %d 项",
 	BatchDeletePartialFmt:          "成功 %d 项，失败 %d 项",
@@ -1672,68 +1740,100 @@ var enStrings = Strings{
 	TilePathBadge:            "PATH",
 	TileArgsBadge:            "ARGS",
 	TileEnvBadge:             "ENV",
+	TilePortableBadge:        "Isolated",
+	TilePortableTooltipFmt:   "Portable Data Isolation enabled\nIsolated dir: %s",
 	TilePathTooltipFmt:       "Registered in Windows User Path:\n%s",
 	TileLaunchConfigTipFmt:   "Launch config: %s",
 
-	SwSetTitleFmt:              "Software Settings — %s",
-	SwSetPathSection:           "Windows User Path",
-	SwSetPathDesc:              "Register CLI directories to HKCU User Path (effective in new terminals). Automatically cleaned up when removing management.",
-	SwSetPathRegistered:        "Registered",
-	SwSetPathOutOfSync:         "Out of Sync",
-	SwSetPathUnregistered:      "Not Registered",
-	SwSetPathRootTag:           "Root",
-	SwSetPathExeDirTag:         "Exe Dir",
-	SwSetPathMissingTag:        "Missing",
-	SwSetPathAddSubdir:         "Add Subdir...",
-	SwSetPathRegisterBtn:       "Add to User Path",
-	SwSetPathUpdateBtn:         "Update User Path",
-	SwSetPathUnregisterBtn:     "Remove from User Path",
-	SwSetPathSelectAtLeast1:    "Select at least one directory to register.",
-	SwSetPathRegisteredFmt:     "Synced %d directory(s) to User Path (open a new terminal to use).",
-	SwSetPathRemovedFmt:        "Removed %s from User Path.",
-	SwSetArgsSection:           "Custom Launch Arguments",
-	SwSetArgsPlaceholder:       "e.g. --port 8080 --profile dev",
-	SwSetArgsHint:              "Appended automatically when launching the main executable or creating Start Menu shortcuts.",
-	SwSetEnvSection:            "Temporary Environment Variables",
-	SwSetEnvPlaceholder:        "One KEY=VALUE per line (# comments and %INSTALL_DIR% / %EXE_DIR% / %PATH% supported)\ne.g. JAVA_HOME=%INSTALL_DIR%",
-	SwSetEnvHint:               "Injected only into the launched child process without polluting system or CarryDock environment.",
-	SwSetClearLaunchConfig:     "Clear Launch Config",
-	SwSetViewHelpBtn:           "View Help (--help)",
-	SwSetSavedToast:            "Launch settings saved.",
-	SwSetNavGeneral:            "General",
-	SwSetNavPath:               "User Path",
-	SwSetNavArgs:               "Launch Args",
-	SwSetNavPresets:            "Quick Launch",
-	SwSetNavEnv:                "Environment",
-	SwSetGeneralOverview:       "Overview & Actions",
-	SwSetInstallPathLabel:      "Install Directory",
-	SwSetArchivePathLabel:      "Archive File",
-	SwSetMainExeSection:        "Main Executable",
-	SwSetMainExeApplyBtn:       "Set as Main",
-	SwSetMainExeUpdatedToast:   "Main executable updated.",
-	SwSetRenameApplyBtn:        "Rename & Migrate",
-	SwSetDangerSection:         "Remove or Delete",
-	SwSetDangerDesc:            "Remove from managed list; you can choose whether to delete files in the confirmation dialog.",
-	SwSetArgsTargetExe:         "Target Executable",
-	SwSetArgsMainTag:           "Main",
-	SwSetArgsAltSummary:        "Configured Arguments for Other Executables",
-	SwSetArgsPreviewLabel:      "Command Preview",
-	SwSetPresetsSection:        "Quick Launch Presets (Launch Other Menu)",
-	SwSetPresetsDesc:           "Add named argument presets to appear in the 'Launch Other Program' menu. Temporary environment variables are inherited.",
-	SwSetPresetTargetExe:       "Target Executable",
-	SwSetPresetFollowMainFmt:   "Follow Main (%s)",
-	SwSetPresetNameLabel:       "Preset Name",
-	SwSetPresetArgsLabel:       "Command Arguments",
-	SwSetPresetNamePlaceholder: "e.g. Dev Mode, Incognito",
-	SwSetPresetArgsPlaceholder: "e.g. --port 8080 --dev (leave empty for none)",
-	SwSetPresetAddBtn:          "Add Preset",
-	SwSetPresetUpdateBtn:       "Update",
-	SwSetPresetEdit:            "Edit Preset",
-	SwSetPresetMoveUp:          "Move Up",
-	SwSetPresetMoveDown:        "Move Down",
-	SwSetPresetNameRequired:    "Please enter a preset name.",
-	SwSetPresetNoArgs:          "(no arguments)",
-	SwSetPresetEmpty:           "No quick launch presets yet.",
+	SwSetTitleFmt:                 "Software Settings — %s",
+	SwSetPathSection:              "Windows User Path",
+	SwSetPathDesc:                 "Register CLI directories to HKCU User Path (effective in new terminals). Automatically cleaned up when removing management.",
+	SwSetPathRegistered:           "Registered",
+	SwSetPathOutOfSync:            "Out of Sync",
+	SwSetPathUnregistered:         "Not Registered",
+	SwSetPathRootTag:              "Root",
+	SwSetPathExeDirTag:            "Exe Dir",
+	SwSetPathMissingTag:           "Missing",
+	SwSetPathAddSubdir:            "Add Subdir...",
+	SwSetPathRegisterBtn:          "Add to User Path",
+	SwSetPathUpdateBtn:            "Update User Path",
+	SwSetPathUnregisterBtn:        "Remove from User Path",
+	SwSetPathSelectAtLeast1:       "Select at least one directory to register.",
+	SwSetPathRegisteredFmt:        "Synced %d directory(s) to User Path (open a new terminal to use).",
+	SwSetPathRemovedFmt:           "Removed %s from User Path.",
+	SwSetArgsSection:              "Custom Launch Arguments",
+	SwSetArgsPlaceholder:          "e.g. --port 8080 --profile dev",
+	SwSetArgsHint:                 "Appended automatically when launching the main executable or creating Start Menu shortcuts.",
+	SwSetEnvSection:               "Temporary Environment Variables",
+	SwSetEnvPlaceholder:           "One KEY=VALUE per line (# comments and %INSTALL_DIR% / %EXE_DIR% / %PORTABLE_DATA_DIR% / %PATH% supported)\ne.g. JAVA_HOME=%INSTALL_DIR%",
+	SwSetEnvHint:                  "Injected only into the launched child process without polluting system or CarryDock environment.",
+	SwSetPortableTitle:            "Portable Data Isolation",
+	SwSetPortableEnabledTag:       "Active",
+	SwSetPortableDesc:             "Automatically redirects APPDATA, LOCALAPPDATA, USERPROFILE, and HOME to an isolated folder at launch so host systems stay clean and configs travel with you.",
+	SwSetPortableDirLabel:         "Isolated Folder (leave empty to use archive _data)",
+	SwSetPortableBrowse:           "Browse",
+	SwSetPortableReset:            "Default",
+	SwSetPortableOpenDir:          "Open Folder",
+	SwSetPortablePickTitle:        "Select Portable Data Isolation Folder",
+	SwSetPortablePreviewTitle:     "Auto-Injected Environment Variables",
+	SwSetPortableOverrideNote:     "Variables with the same name in the Environment tab override these defaults and can reference %PORTABLE_DATA_DIR%.",
+	SwSetPortableScopeTitle:       "How It Works & Important Notes",
+	SwSetPortableNotSandboxBadge:  "Not a Sandbox",
+	SwSetPortableScopeHow:         "• How it works: Redirects USERPROFILE, APPDATA, LOCALAPPDATA, and HOME for the launched child process without injection or admin rights. Effective for env-aware apps, CLI, and dev tools.",
+	SwSetPortableScopeNotSandbox:  "• Important: This feature is NOT a sandbox and does not intercept file or registry calls. Apps using Windows Known Folder APIs, the Registry (HKCU\\Software), Documents, ProgramData, or hardcoded paths may still write data elsewhere on the host.",
+	SwSetPortableScopeTip:         "• Tip: For apps supporting data-directory CLI flags (e.g. --user-data-dir), combine with Launch Args for stronger portability. For strict isolation, use a dedicated sandbox tool.",
+	SwSetPortableRunningTitleFmt:  "Background process detected (%d running)",
+	SwSetPortableRunningDesc:      "Some apps stay in the system tray or background after closing their window. Single-instance apps will reuse the existing process unless fully exited, preventing isolation changes from taking effect.",
+	SwSetPortableRunningProcsFmt:  "Running process(es): %s",
+	SwSetPortableKillBtn:          "End Background Process",
+	SwSetPortableRecheckBtn:       "Recheck",
+	SwSetPortableNoRunningMsg:     "No background process detected. Isolation will apply on next launch.",
+	SwSetPortableCheckingMsg:      "Checking background processes...",
+	SwSetPortableKillDoneFmt:      "Ended %d background process(es)",
+	SwSetPortableKillPartialFmt:   "Ended %d process(es), %d failed (admin rights may be required or exit from tray manually)",
+	SwSetPortableSavedRunningWarn: "Settings saved, but the app is still running in the background. Exit it completely before relaunching for isolation to take effect.",
+	PortableLaunchWarnTitle:       "Background Process Detected",
+	PortableLaunchWarnDescFmt:     "\"%s\" currently has %d background process(es) running that may still use the host profile. Launching directly often activates the old instance without applying Portable Data Isolation.",
+	PortableLaunchContinueBtn:     "Launch Anyway",
+	PortableLaunchRestartBtn:      "End Background & Relaunch",
+	SwSetClearLaunchConfig:        "Clear Launch Config",
+	SwSetViewHelpBtn:              "View Help (--help)",
+	SwSetSavedToast:               "Launch settings saved.",
+	SwSetNavGeneral:               "General",
+	SwSetNavPath:                  "User Path",
+	SwSetNavArgs:                  "Launch Args",
+	SwSetNavPresets:               "Quick Launch",
+	SwSetNavPortable:              "Data Isolation",
+	SwSetNavEnv:                   "Environment",
+	SwSetGeneralOverview:          "Overview & Actions",
+	SwSetInstallPathLabel:         "Install Directory",
+	SwSetArchivePathLabel:         "Archive File",
+	SwSetMainExeSection:           "Main Executable",
+	SwSetMainExeApplyBtn:          "Set as Main",
+	SwSetMainExeUpdatedToast:      "Main executable updated.",
+	SwSetRenameApplyBtn:           "Rename & Migrate",
+	SwSetDangerSection:            "Remove or Delete",
+	SwSetDangerDesc:               "Remove from managed list; you can choose whether to delete files in the confirmation dialog.",
+	SwSetArgsTargetExe:            "Target Executable",
+	SwSetArgsMainTag:              "Main",
+	SwSetArgsAltSummary:           "Configured Arguments for Other Executables",
+	SwSetArgsPreviewLabel:         "Command Preview",
+	SwSetPresetsSection:           "Quick Launch Presets (Launch Other Menu)",
+	SwSetPresetsDesc:              "Add named argument presets to appear in the 'Launch Other Program' menu. Temporary environment variables are inherited.",
+	SwSetPresetTargetExe:          "Target Executable",
+	SwSetPresetFollowMainFmt:      "Follow Main (%s)",
+	SwSetPresetNameLabel:          "Preset Name",
+	SwSetPresetArgsLabel:          "Command Arguments",
+	SwSetPresetNamePlaceholder:    "e.g. Dev Mode, Incognito",
+	SwSetPresetArgsPlaceholder:    "e.g. --port 8080 --dev (leave empty for none)",
+	SwSetPresetAddBtn:             "Add Preset",
+	SwSetPresetUpdateBtn:          "Update",
+	SwSetPresetEdit:               "Edit Preset",
+	SwSetPresetMoveUp:             "Move Up",
+	SwSetPresetMoveDown:           "Move Down",
+	SwSetPresetNameRequired:       "Please enter a preset name.",
+	SwSetPresetNoArgs:             "(no arguments)",
+	SwSetPresetEmpty:              "No quick launch presets yet.",
 
 	HelpTitleFmt:        "Program Help — %s",
 	HelpTargetExe:       "Executable",
@@ -1785,6 +1885,7 @@ var enStrings = Strings{
 	DeleteManagedHint:        "Are you sure you want to remove this software from the managed list?",
 	DeleteInstallDir:         "Also delete installation directory",
 	DeleteArchive:            "Also delete archive file",
+	DeletePortableData:       "Also delete portable data isolation folder",
 	DeleteBackupHintMsg:      "Are you sure you want to delete this backup? Its associations will be cleared.",
 	DeletePathCleanupHintFmt: "Removing management will automatically clean up %d registered User Path entry(s).",
 
@@ -2224,6 +2325,7 @@ var enStrings = Strings{
 	BatchDeleteSummaryFmt:          "Selected %d item(s) (%d managed, %d external shortcuts).",
 	BatchDeleteNormalDirCb:         "Also delete install folders for managed apps (%d valid)",
 	BatchDeleteNormalArchCb:        "Also delete archives for managed apps (%d valid)",
+	BatchDeletePortableDataCb:      "Also delete portable data isolation folders (%d valid)",
 	BatchDeleteExternalSafeNoteFmt: "%d external shortcut(s) will only be removed from CarryDock; original files on disk remain untouched.",
 	BatchDeleteDoneFmt:             "Deleted / removed %d item(s)",
 	BatchDeletePartialFmt:          "Succeeded %d, failed %d",
