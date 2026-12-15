@@ -2314,6 +2314,159 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	}
 }
 
+func TestChangelogAllReleasesAndMultiVersionUpdateModal(t *testing.T) {
+	prevEmbedded := version.EmbeddedChangelog()
+	t.Cleanup(func() {
+		version.SetEmbeddedChangelog(prevEmbedded)
+	})
+	version.SetEmbeddedChangelog("## [0.9.7+112] - 2026-12-12\n\n- 内置 112 变更\n\n## [0.9.6+111] - 2026-12-07\n\n- 内置 111 变更\n")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/releases" {
+			_, _ = w.Write([]byte(`[
+				{
+					"tag_name": "v99.3.0+9903",
+					"body": "### 版本 103 亮点\n- 新增 **多版本日志聚合**",
+					"published_at": "2026-12-13T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.3.0%2B9903",
+					"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/103.zip"}]
+				},
+				{
+					"tag_name": "v99.2.0+9902",
+					"body": "### 版本 102 优化\n- 优化渲染性能",
+					"published_at": "2026-12-12T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.2.0%2B9902",
+					"assets": []
+				},
+				{
+					"tag_name": "v99.1.0+9901",
+					"body": "### 版本 101 修复\n- 修复启动问题",
+					"published_at": "2026-12-11T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.1.0%2B9901",
+					"assets": []
+				},
+				{
+					"tag_name": "v0.0.1+1",
+					"body": "远古版本日志条目",
+					"published_at": "2026-01-01T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v0.0.1%2B1",
+					"assets": []
+				},
+				{
+					"tag_name": "v99.9.0+9999-rc1",
+					"body": "预发布隐藏内容",
+					"prerelease": true,
+					"assets": []
+				}
+			]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	swSvc := software.NewService(setSvc)
+	updSvc := updater.NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
+	a.page.Set(pageSettings)
+
+	tt := ui.NewTester(a.View, 1020, 760)
+	clickLabel(t, tt, "日志与关于")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
+	tt.Frame()
+
+	// 1. 点击设置页「全部版本」按钮打开更新日志弹窗并一次性拉取多版本列表
+	clickLabel(t, tt, "全部版本")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.changelogLatestLoading && len(a.remoteReleasesCache) == 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+
+	if a.changelogMode != changelogModeAll || len(a.remoteReleasesCache) != 4 {
+		t.Fatalf("expected changelogModeAll with 4 cached releases, mode=%v len=%d err=%q", a.changelogMode, len(a.remoteReleasesCache), a.changelogLatestErr)
+	}
+	for _, want := range []string{"共 4 个版本", "v99.3.0+9903", "v99.2.0+9902", "v99.1.0+9901", "多版本日志聚合", "优化渲染性能", "修复启动问题"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in all-releases changelog modal, texts: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("预发布隐藏内容") {
+		t.Fatalf("prerelease notes should not appear in changelog modal")
+	}
+
+	// 2. 验证「全部折叠」与「全部展开」交互
+	clickLabel(t, tt, "全部折叠")
+	if tt.HasText("多版本日志聚合") {
+		t.Fatalf("expected release body hidden after collapsing all, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "全部展开")
+	if !tt.HasText("多版本日志聚合") {
+		t.Fatalf("expected release body visible after expanding all, texts: %q", tt.Texts())
+	}
+
+	// 3. 切换到「最新版本」Tab，应显示跨 3 个版本的待更新提示条
+	clickLabel(t, tt, "最新版本")
+	if !tt.HasText("距当前版本共有 3 个待更新版本") {
+		t.Fatalf("expected pending multi-version hint in latest tab, texts: %q", tt.Texts())
+	}
+
+	// 4. 点击「立即更新」进入更新提示弹窗，应一次性显示 9903、9902、9901 三个版本的更新详情，且不含历史旧版本
+	clickLabel(t, tt, "立即更新")
+	if a.changelogModalOpen.Peek() || !a.updateModalOpen.Peek() {
+		t.Fatalf("expected update modal opened from changelog modal, cl=%v upd=%v", a.changelogModalOpen.Peek(), a.updateModalOpen.Peek())
+	}
+	for _, want := range []string{"发现新版本：v99.3.0+9903", "包含 3 个版本的更新", "v99.3.0+9903", "v99.2.0+9902", "v99.1.0+9901", "多版本日志聚合", "优化渲染性能", "修复启动问题"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in multi-version update modal, texts: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("远古版本日志条目") {
+		t.Fatalf("older release notes should not appear in update modal")
+	}
+
+	// 5. 离线/网络失败场景下，「全部版本」应回退展示内置 CHANGELOG.md 的全部历史版本
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message": "upstream unavailable"}`))
+	}))
+	t.Cleanup(errSrv.Close)
+
+	store2 := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	setSvc2 := settings.NewService(store2)
+	swSvc2 := software.NewService(setSvc2)
+	updSvc2 := updater.NewServiceWithEndpoint(errSrv.URL+"/releases/latest", errSrv.Client())
+	offlineApp := New(setSvc2, swSvc2, updSvc2, nil)
+	t.Cleanup(offlineApp.WaitBackground)
+
+	tt2 := ui.NewTester(offlineApp.View, 1020, 760)
+	offlineApp.openChangelogModal(changelogModeAll)
+	deadline2 := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline2) {
+		tt2.Frame()
+		if !offlineApp.changelogLatestLoading && offlineApp.changelogLatestErr != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt2.Frame()
+
+	for _, want := range []string{"以下展示内置历史更新日志", "v0.9.7+112", "内置 112 变更", "v0.9.6+111", "内置 111 变更"} {
+		if !tt2.HasText(want) {
+			t.Fatalf("expected offline fallback %q in all-releases modal, texts: %q", want, tt2.Texts())
+		}
+	}
+}
+
 func TestExternalFolderShortcutsFilterDisplayAndModal(t *testing.T) {
 	a := newTestApp(t)
 	installDir := filepath.Join(t.TempDir(), "Portable")
@@ -2687,5 +2840,114 @@ func TestHomeBatchManagementFlow(t *testing.T) {
 	}
 	if _, err := os.Stat(extExe); err != nil {
 		t.Fatalf("external executable must remain intact: %v", err)
+	}
+}
+
+func TestExternalFolderModalAddAsManaged(t *testing.T) {
+	a := newTestApp(t)
+	tmp := t.TempDir()
+	installDir := filepath.Join(tmp, "Install")
+	srcDir := filepath.Join(tmp, "Downloads", "1111")
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.settingsSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+	srcExe := filepath.Join(srcDir, "SyMenu.exe")
+	if err := os.WriteFile(srcExe, []byte("symenu"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "helper.exe"), []byte("helper"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tt := ui.NewTester(a.View, 1080, 740)
+
+	// 1. 拖放已解压文件夹打开弹窗（默认外部快捷方式模式）
+	a.handleDroppedPaths([]string{srcDir})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if a.extFolderModalOpen.Peek() && !a.extFolderLoading && a.extFolderResult != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if !tt.HasText("添加外部文件夹快捷方式") || !tt.HasText("添加为托管") {
+		t.Fatalf("expected external folder modal with managed toggle, texts=%q", tt.Texts())
+	}
+
+	// 2. 切换顶部「添加为托管」标签，等待目录预扫描完成
+	clickLabel(t, tt, "添加为托管")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if a.extFolderImportMode == extFolderImportManaged && !a.extManagedLoading && a.extManagedPreview != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if !tt.HasText("添加文件夹为托管软件") || !tt.HasText("添加到托管") || !a.extManagedCreateArchive.Peek() {
+		t.Fatalf("expected managed mode UI with archive checked by default, texts=%q", tt.Texts())
+	}
+
+	// 3. 修改名称并点击「添加到托管」
+	a.extManagedName.Set("SyMenuApp")
+	tt.Frame()
+	clickLabel(t, tt, "添加到托管")
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.busyOpen.Peek() && len(a.managed) == 1 && a.managed[0].Name == "SyMenuApp" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if len(a.managed) != 1 || a.managed[0].IsExternal || !a.managed[0].ArchiveExists || !a.managed[0].InstallExists {
+		t.Fatalf("expected managed software SyMenuApp with zip archive, got %+v", a.managed)
+	}
+	if _, err := os.Stat(srcExe); err != nil {
+		t.Fatalf("original source directory must not be deleted: %v", err)
+	}
+
+	// 4. 再次拖入同一文件夹并以相同名称托管，验证弹出重复冲突弹窗
+	a.handleDroppedPaths([]string{srcDir})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if a.extFolderModalOpen.Peek() && !a.extFolderLoading && a.extFolderResult != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	clickLabel(t, tt, "添加为托管")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if a.extFolderImportMode == extFolderImportManaged && !a.extManagedLoading && a.extManagedPreview != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	a.extManagedName.Set("SyMenuApp")
+	tt.Frame()
+	clickLabel(t, tt, "添加到托管")
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.busyOpen.Peek() && a.dupModalOpen.Peek() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !a.dupModalOpen.Peek() || a.dupInfo == nil || a.dupInfo.SourceType != software.SourceDirectory {
+		t.Fatalf("expected duplicate modal for SourceDirectory, open=%v info=%+v", a.dupModalOpen.Peek(), a.dupInfo)
 	}
 }

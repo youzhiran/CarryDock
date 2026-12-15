@@ -100,4 +100,13 @@ func TestChangelogExtraction(t *testing.T) {
 	if !ok || uVer != "Unreleased" || uBody != "- 开发中特性" {
 		t.Fatalf("expected non-empty Unreleased first, got ok=%v ver=%q body=%q", ok, uVer, uBody)
 	}
+
+	// 5. ParseEmbeddedChangelogs 按顺序返回全部非空已发布版本（跳过 Unreleased）
+	all := ParseEmbeddedChangelogs(withUnreleased)
+	if len(all) != 2 {
+		t.Fatalf("expected 2 published changelog entries, got %d: %+v", len(all), all)
+	}
+	if all[0].Version != "0.9.3+108" || all[0].Date != "2026-11-25" || all[1].Version != "0.9.2+107" || all[1].Date != "2026-11-23" {
+		t.Fatalf("unexpected ParseEmbeddedChangelogs result: %+v", all)
+	}
 }

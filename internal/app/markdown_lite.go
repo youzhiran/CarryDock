@@ -435,12 +435,16 @@ func isClickableURL(raw string) bool {
 }
 
 func (a *App) cachedMarkdownBlocks(src string) []mdBlock {
-	if a.mdCacheSrc == src && a.mdCacheBlocks != nil {
-		return a.mdCacheBlocks
+	if a.mdCache != nil {
+		if blocks, ok := a.mdCache[src]; ok {
+			return blocks
+		}
 	}
 	blocks := parseMarkdownBlocks(src)
-	a.mdCacheSrc = src
-	a.mdCacheBlocks = blocks
+	if a.mdCache == nil || len(a.mdCache) >= 64 {
+		a.mdCache = make(map[string][]mdBlock, 16)
+	}
+	a.mdCache[src] = blocks
 	return blocks
 }
 

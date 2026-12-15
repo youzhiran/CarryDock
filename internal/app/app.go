@@ -435,10 +435,11 @@ type App struct {
 
 	// 更新日志弹窗与 Markdown 渲染状态
 	latestReleaseCache          *updater.ReleaseInfo
-	mdCacheSrc                  string
-	mdCacheBlocks               []mdBlock
+	remoteReleasesCache         []updater.ReleaseInfo
+	mdCache                     map[string][]mdBlock
 	changelogModalOpen          *ui.Signal[bool]
 	changelogMode               changelogMode
+	changelogExpanded           map[string]bool
 	changelogCurrentLoading     bool
 	changelogCurrentFetched     bool
 	changelogCurrentVer         string
@@ -504,6 +505,16 @@ type App struct {
 	extFolderGroupName *ui.Signal[string]
 	extFolderScroll    *ui.ScrollState
 	extFolderScanSeq   uint64
+
+	// 外部文件夹弹窗内「添加为托管」模式状态
+	extFolderImportMode     extFolderImportKind
+	extManagedLoading       bool
+	extManagedError         string
+	extManagedPreview       *software.ManagedDirectoryPreview
+	extManagedName          *ui.Signal[string]
+	extManagedExeChoice     string
+	extManagedCreateArchive *ui.Signal[bool]
+	extManagedScanSeq       uint64
 
 	// 启动器分组、磁贴自定义与隐藏管理弹窗
 	launcherGroupModalOpen       *ui.Signal[bool]
@@ -620,7 +631,7 @@ func (a *App) openAvailableUpdateModal() {
 		return
 	}
 	if !a.updateDownloading && !a.updateInstalling {
-		infoCopy := *a.availableUpdate
+		infoCopy := cloneReleaseInfo(*a.availableUpdate)
 		a.updateInfo = &infoCopy
 		a.updateStatus = ""
 		a.updateProgress = 0

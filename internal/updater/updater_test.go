@@ -332,3 +332,111 @@ func TestFetchLatestAndTagReleaseNotes(t *testing.T) {
 		t.Fatalf("unexpected FetchReleaseByTag result: %+v", tagged)
 	}
 }
+
+func TestFilterNewerReleasesAndCompareVersions(t *testing.T) {
+	if !IsSameVersion("0.9.7+112", "v0.9.7+112") {
+		t.Fatalf("expected IsSameVersion to ignore v prefix")
+	}
+	if IsSameVersion("0.9.7+112", "v0.9.6+111") {
+		t.Fatalf("expected different versions not to match")
+	}
+
+	releases := []ReleaseInfo{
+		{Version: "v0.9.1+101", Changelog: "日志 101"},
+		{Version: "v0.9.3+103", Changelog: "日志 103"},
+		{Version: "v0.9.0+100", Changelog: "当前 100"},
+		{Version: "v0.9.2+102", Changelog: "日志 102"},
+		{Version: "v0.8.9+99", Changelog: "更早 99"},
+		{Version: "0.9.2+102", Changelog: "重复 102"},
+	}
+
+	pending := FilterNewerReleases("0.9.0+100", releases)
+	if len(pending) != 3 {
+		t.Fatalf("expected 3 newer releases (103,102,101), got %d: %+v", len(pending), pending)
+	}
+	wantOrder := []string{"v0.9.3+103", "v0.9.2+102", "v0.9.1+101"}
+	for i, want := range wantOrder {
+		if pending[i].Version != want {
+			t.Fatalf("pending[%d] = %q, want %q", i, pending[i].Version, want)
+		}
+	}
+}
+
+func TestFetchReleasesAndMultiVersionCheckForUpdate(t *testing.T) {
+	var hitPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitPaths = append(hitPaths, r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/releases" {
+			_, _ = w.Write([]byte(`[
+				{
+					"tag_name": "v99.4.0+9904-beta",
+					"body": "预发布版本不应包含",
+					"published_at": "2026-12-15T10:00:00Z",
+					"prerelease": true,
+					"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/beta.zip"}]
+				},
+				{
+					"tag_name": "v99.3.0+9903",
+					"body": "### 9903 更新\n- 特性 103",
+					"published_at": "2026-12-13T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.3.0%2B9903",
+					"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/103.zip"}]
+				},
+				{
+					"tag_name": "v99.2.0+9902",
+					"body": "### 9902 更新\n- 特性 102",
+					"published_at": "2026-12-12T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.2.0%2B9902",
+					"assets": []
+				},
+				{
+					"tag_name": "v99.1.0+9901",
+					"body": "### 9901 更新\n- 特性 101",
+					"published_at": "2026-12-11T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.1.0%2B9901",
+					"assets": []
+				},
+				{
+					"tag_name": "v0.0.1+1",
+					"body": "历史旧版本",
+					"published_at": "2026-01-01T10:00:00Z",
+					"assets": []
+				},
+				{
+					"tag_name": "v99.9.0+9999",
+					"body": "草稿版本不应包含",
+					"draft": true,
+					"assets": []
+				}
+			]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	svc := NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+	res, err := svc.CheckForUpdateDetail(context.Background(), false)
+	if err != nil {
+		t.Fatalf("CheckForUpdateDetail failed: %v", err)
+	}
+	if len(hitPaths) != 1 || hitPaths[0] != "/releases?per_page=20" {
+		t.Fatalf("expected single request to /releases?per_page=20, got %v", hitPaths)
+	}
+	if !res.HasUpdate || res.Latest == nil || res.Latest.Version != "v99.3.0+9903" {
+		t.Fatalf("unexpected latest update: %+v", res)
+	}
+	if len(res.Releases) != 4 {
+		t.Fatalf("expected 4 published releases (excluding draft/prerelease), got %d", len(res.Releases))
+	}
+	if len(res.Pending) != 3 || len(res.Latest.IncludedUpdates) != 3 {
+		t.Fatalf("expected 3 pending updates (9903,9902,9901), got pending=%d included=%d", len(res.Pending), len(res.Latest.IncludedUpdates))
+	}
+	wantPending := []string{"v99.3.0+9903", "v99.2.0+9902", "v99.1.0+9901"}
+	for i, want := range wantPending {
+		if res.Latest.IncludedUpdates[i].Version != want {
+			t.Fatalf("IncludedUpdates[%d] = %q, want %q", i, res.Latest.IncludedUpdates[i].Version, want)
+		}
+	}
+}

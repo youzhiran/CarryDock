@@ -160,6 +160,8 @@ func (a *App) initSignals() {
 	a.extFolderSearch = ui.NewSignal("")
 	a.extFolderGroupName = ui.NewSignal("")
 	a.extFolderScroll = ui.NewScrollState()
+	a.extManagedName = ui.NewSignal("")
+	a.extManagedCreateArchive = ui.NewSignal(true)
 
 	a.launcherGroupModalOpen = ui.NewSignal(false)
 	a.launcherGroupNameInput = ui.NewSignal("")

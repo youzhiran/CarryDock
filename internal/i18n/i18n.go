@@ -267,6 +267,7 @@ type Strings struct {
 	DupReplaceTitle       string
 	DupReplaceHelpFmt     string
 	DupIncomingFileFmt    string
+	DupIncomingFolderFmt  string
 	DupOldInstallDirFmt   string
 	DupVersionOlderSuffix string
 	DupKeepBothHint       string
@@ -463,6 +464,7 @@ type Strings struct {
 	SettingsChangelog                string
 	SettingsCurrentChangelog         string
 	SettingsLatestChangelog          string
+	SettingsAllChangelog             string
 	SettingsCheckUpdate              string
 	SettingsCheckUpdateOnStartup     string
 	SettingsCheckUpdateOnStartupMsg  string
@@ -480,30 +482,42 @@ type Strings struct {
 	SettingsUnsavedBadge             string
 
 	// Update Dialog
-	UpdateChecking        string
-	UpdateUpToDate        string
-	UpdateAvailableTitle  string
-	UpdateAvailableBadge  string
-	UpdateAvailableBtnFmt string
-	UpdateNewVersionFmt   string
-	UpdateContent         string
-	UpdateDownloadBtn     string
-	UpdateDownloading     string
-	UpdateInstalling      string
-	UpdateCancelled       string
-	UpdateFailedFmt       string
+	UpdateChecking             string
+	UpdateUpToDate             string
+	UpdateAvailableTitle       string
+	UpdateAvailableBadge       string
+	UpdateAvailableBtnFmt      string
+	UpdateNewVersionFmt        string
+	UpdateVersionSpanFmt       string
+	UpdateMultiVersionBadgeFmt string
+	UpdateContent              string
+	UpdateDownloadBtn          string
+	UpdateDownloading          string
+	UpdateInstalling           string
+	UpdateCancelled            string
+	UpdateFailedFmt            string
 
 	// Changelog Dialog
-	ChangelogModalTitle         string
-	ChangelogTabCurrent         string
-	ChangelogTabLatest          string
-	ChangelogLoading            string
-	ChangelogEmpty              string
-	ChangelogLoadFailedFmt      string
-	ChangelogCurrentFallbackFmt string
-	ChangelogViewOnGitHub       string
-	ChangelogUpdateNow          string
-	ChangelogUpToDateBadge      string
+	ChangelogModalTitle            string
+	ChangelogTabCurrent            string
+	ChangelogTabLatest             string
+	ChangelogTabAll                string
+	ChangelogLoading               string
+	ChangelogEmpty                 string
+	ChangelogLoadFailedFmt         string
+	ChangelogCurrentFallbackFmt    string
+	ChangelogAllOfflineFallbackFmt string
+	ChangelogViewOnGitHub          string
+	ChangelogUpdateNow             string
+	ChangelogUpToDateBadge         string
+	ChangelogCountBadgeFmt         string
+	ChangelogLatestBadge           string
+	ChangelogCurrentBadge          string
+	ChangelogNewBadge              string
+	ChangelogPendingHintFmt        string
+	ChangelogViewAllUpdates        string
+	ChangelogExpandAll             string
+	ChangelogCollapseAll           string
 
 	// Developer Options
 	DevTitle            string
@@ -626,54 +640,74 @@ type Strings struct {
 	SettingsLauncherTestOpen           string
 
 	// External Folder Shortcuts
-	HomeAddSoftwareItem           string
-	HomeAddExternalFolderItem     string
-	HomeAddExternalFolderBtn      string
-	FilterExternal                string
-	FilterAllExternalFolders      string
-	FilterExternalFolderTipFmt    string
-	FilterExternalFolderAllTip    string
-	HomeExternalBadge             string
-	HomeExternalTooltipFmt        string
-	HomeExternalPathMissing       string
-	HomeCannotLaunchMissingExt    string
-	TileRenameExternal            string
-	RemoveShortcut                string
-	DeleteExternalTitleFmt        string
-	DeleteExternalHint            string
-	RenameExternalTitle           string
-	RenameExternalHint            string
-	RenameExternalLabel           string
-	RenameExternalPlaceholder     string
-	RenameExternalSuccess         string
-	RenameExternalFailedFmt       string
-	SwSetExternalBadge            string
-	SwSetExternalRootLabel        string
-	SwSetDangerExternalDesc       string
-	ExtFolderModalTitle           string
-	ExtFolderPickTitle            string
-	ExtFolderChangeDir            string
-	ExtFolderModeByDir            string
-	ExtFolderModeByExe            string
-	ExtFolderDepthFmt             string
-	ExtFolderSearchPlaceholder    string
-	ExtFolderSelectAll            string
-	ExtFolderDeselectAll          string
-	ExtFolderStatsFmt             string
-	ExtFolderScanning             string
-	ExtFolderEmptyTitle           string
-	ExtFolderEmptyHint            string
-	ExtFolderAlreadyAdded         string
-	ExtFolderRootDirLabel         string
-	ExtFolderPlacementLabel       string
-	ExtFolderPlacementNewGroup    string
-	ExtFolderPlacementDefault     string
-	ExtFolderPlacementHidden      string
-	ExtFolderGroupNamePlaceholder string
-	ExtFolderImportBtnFmt         string
-	ExtFolderImportSuccessFmt     string
-	ExtFolderImportSkippedFmt     string
-	LauncherAddExternalFolder     string
+	HomeAddSoftwareItem             string
+	HomeAddExternalFolderItem       string
+	HomeAddExternalFolderBtn        string
+	FilterExternal                  string
+	FilterAllExternalFolders        string
+	FilterExternalFolderTipFmt      string
+	FilterExternalFolderAllTip      string
+	HomeExternalBadge               string
+	HomeExternalTooltipFmt          string
+	HomeExternalPathMissing         string
+	HomeCannotLaunchMissingExt      string
+	TileRenameExternal              string
+	RemoveShortcut                  string
+	DeleteExternalTitleFmt          string
+	DeleteExternalHint              string
+	RenameExternalTitle             string
+	RenameExternalHint              string
+	RenameExternalLabel             string
+	RenameExternalPlaceholder       string
+	RenameExternalSuccess           string
+	RenameExternalFailedFmt         string
+	SwSetExternalBadge              string
+	SwSetExternalRootLabel          string
+	SwSetDangerExternalDesc         string
+	ExtFolderModalTitle             string
+	ExtFolderPickTitle              string
+	ExtFolderChangeDir              string
+	ExtFolderModeByDir              string
+	ExtFolderModeByExe              string
+	ExtFolderDepthFmt               string
+	ExtFolderSearchPlaceholder      string
+	ExtFolderSelectAll              string
+	ExtFolderDeselectAll            string
+	ExtFolderStatsFmt               string
+	ExtFolderScanning               string
+	ExtFolderEmptyTitle             string
+	ExtFolderEmptyHint              string
+	ExtFolderAlreadyAdded           string
+	ExtFolderRootDirLabel           string
+	ExtFolderPlacementLabel         string
+	ExtFolderPlacementNewGroup      string
+	ExtFolderPlacementDefault       string
+	ExtFolderPlacementHidden        string
+	ExtFolderGroupNamePlaceholder   string
+	ExtFolderImportBtnFmt           string
+	ExtFolderImportSuccessFmt       string
+	ExtFolderImportSkippedFmt       string
+	ExtFolderImportModeShortcut     string
+	ExtFolderImportModeManaged      string
+	ExtFolderModeShortcutDesc       string
+	ExtFolderModeManagedDesc        string
+	ExtFolderManagedModalTitle      string
+	ExtFolderManagedScanning        string
+	ExtFolderManagedNameLabel       string
+	ExtFolderManagedNamePlaceholder string
+	ExtFolderManagedExeLabel        string
+	ExtFolderManagedExeCountFmt     string
+	ExtFolderManagedNoExeTitle      string
+	ExtFolderManagedNoExeHint       string
+	ExtFolderManagedFlattenHintFmt  string
+	ExtFolderManagedArchiveCb       string
+	ExtFolderManagedTargetDirFmt    string
+	ExtFolderManagedTargetArchFmt   string
+	ExtFolderManagedCopyNote        string
+	ExtFolderManagedAddBtn          string
+	ExtFolderManagedProcessing      string
+	ExtFolderManagedPacking         string
+	LauncherAddExternalFolder       string
 
 	// Batch Management (Home & Launcher)
 	BatchManage                    string
@@ -991,6 +1025,7 @@ var zhStrings = Strings{
 	DupReplaceTitle:       "检测到已安装软件",
 	DupReplaceHelpFmt:     "待导入文件与已托管软件「%s」属于同一软件，是否替换现有版本？",
 	DupIncomingFileFmt:    "待导入文件：%s",
+	DupIncomingFolderFmt:  "待导入文件夹：%s",
 	DupOldInstallDirFmt:   "原安装目录：%s",
 	DupVersionOlderSuffix: "（低于当前版本）",
 	DupKeepBothHint:       "如需保留旧版本并作为独立软件添加，可修改名称：",
@@ -1182,6 +1217,7 @@ var zhStrings = Strings{
 	SettingsChangelog:                "更新日志",
 	SettingsCurrentChangelog:         "当前版本更新日志",
 	SettingsLatestChangelog:          "最新版本更新日志",
+	SettingsAllChangelog:             "全部版本",
 	SettingsCheckUpdate:              "检查更新",
 	SettingsCheckUpdateOnStartup:     "启动时检查更新",
 	SettingsCheckUpdateOnStartupMsg:  "应用启动时自动在后台静默检查新版本",
@@ -1198,29 +1234,41 @@ var zhStrings = Strings{
 	SettingsDevUnlocked:              "已开启开发者选项",
 	SettingsUnsavedBadge:             "未保存",
 
-	UpdateChecking:        "正在检查更新...",
-	UpdateUpToDate:        "当前已是最新版本。",
-	UpdateAvailableTitle:  "发现新版本",
-	UpdateAvailableBadge:  "有新版本",
-	UpdateAvailableBtnFmt: "更新到 %s",
-	UpdateNewVersionFmt:   "发现新版本：%s",
-	UpdateContent:         "更新内容",
-	UpdateDownloadBtn:     "下载并更新",
-	UpdateDownloading:     "正在下载更新包...",
-	UpdateInstalling:      "正在准备安装更新...",
-	UpdateCancelled:       "下载已取消。",
-	UpdateFailedFmt:       "更新失败：%s",
+	UpdateChecking:             "正在检查更新...",
+	UpdateUpToDate:             "当前已是最新版本。",
+	UpdateAvailableTitle:       "发现新版本",
+	UpdateAvailableBadge:       "有新版本",
+	UpdateAvailableBtnFmt:      "更新到 %s",
+	UpdateNewVersionFmt:        "发现新版本：%s",
+	UpdateVersionSpanFmt:       "当前 %s → 最新 %s",
+	UpdateMultiVersionBadgeFmt: "包含 %d 个版本的更新",
+	UpdateContent:              "更新内容",
+	UpdateDownloadBtn:          "下载并更新",
+	UpdateDownloading:          "正在下载更新包...",
+	UpdateInstalling:           "正在准备安装更新...",
+	UpdateCancelled:            "下载已取消。",
+	UpdateFailedFmt:            "更新失败：%s",
 
-	ChangelogModalTitle:         "更新日志",
-	ChangelogTabCurrent:         "当前版本",
-	ChangelogTabLatest:          "最新版本",
-	ChangelogLoading:            "正在获取更新日志...",
-	ChangelogEmpty:              "暂无更新日志内容。",
-	ChangelogLoadFailedFmt:      "获取更新日志失败：%s",
-	ChangelogCurrentFallbackFmt: "当前版本 %s 暂无独立发版记录，以下展示内置历史更新日志（最近记录：%s）。",
-	ChangelogViewOnGitHub:       "在 GitHub 查看",
-	ChangelogUpdateNow:          "立即更新",
-	ChangelogUpToDateBadge:      "已是最新",
+	ChangelogModalTitle:            "更新日志",
+	ChangelogTabCurrent:            "当前版本",
+	ChangelogTabLatest:             "最新版本",
+	ChangelogTabAll:                "全部版本",
+	ChangelogLoading:               "正在获取更新日志...",
+	ChangelogEmpty:                 "暂无更新日志内容。",
+	ChangelogLoadFailedFmt:         "获取更新日志失败：%s",
+	ChangelogCurrentFallbackFmt:    "当前版本 %s 暂无独立发版记录，以下展示内置历史更新日志（最近记录：%s）。",
+	ChangelogAllOfflineFallbackFmt: "无法连接 GitHub（%s），以下展示内置历史更新日志。",
+	ChangelogViewOnGitHub:          "在 GitHub 查看",
+	ChangelogUpdateNow:             "立即更新",
+	ChangelogUpToDateBadge:         "已是最新",
+	ChangelogCountBadgeFmt:         "共 %d 个版本",
+	ChangelogLatestBadge:           "最新",
+	ChangelogCurrentBadge:          "当前",
+	ChangelogNewBadge:              "待更新",
+	ChangelogPendingHintFmt:        "距当前版本共有 %d 个待更新版本（%s → %s）",
+	ChangelogViewAllUpdates:        "查看待更新详情",
+	ChangelogExpandAll:             "全部展开",
+	ChangelogCollapseAll:           "全部折叠",
 
 	DevTitle:            "开发者选项",
 	DevHint:             "隐藏调试页面，用于测试可执行文件图标和元信息提取。",
@@ -1341,54 +1389,74 @@ var zhStrings = Strings{
 	SettingsLauncherGridColsDesc:       "每个磁贴分组的水平网格列数（6 列或 8 列）",
 	SettingsLauncherTestOpen:           "立即呼出悬浮启动器",
 
-	HomeAddSoftwareItem:           "添加软件（压缩包 / 可执行文件）",
-	HomeAddExternalFolderItem:     "添加外部文件夹快捷方式...",
-	HomeAddExternalFolderBtn:      "添加外部文件夹",
-	FilterExternal:                "外部快捷方式",
-	FilterAllExternalFolders:      "全部外部文件夹",
-	FilterExternalFolderTipFmt:    "当前外部文件夹：%s",
-	FilterExternalFolderAllTip:    "按来源外部文件夹过滤快捷方式",
-	HomeExternalBadge:             "外部",
-	HomeExternalTooltipFmt:        "外部文件夹快捷方式（不复制原文件）\n来源：%s",
-	HomeExternalPathMissing:       "外部路径失效",
-	HomeCannotLaunchMissingExt:    "外部目录或主程序文件已不存在，请检查磁盘原路径或更改主程序。",
-	TileRenameExternal:            "重命名快捷方式",
-	RemoveShortcut:                "移除快捷方式",
-	DeleteExternalTitleFmt:        "移除外部快捷方式 \"%s\"",
-	DeleteExternalHint:            "此操作仅从 CarryDock 列表和启动器中移除该快捷方式记录，绝不会删除或修改磁盘上的原文件夹与任何文件。",
-	RenameExternalTitle:           "重命名快捷方式",
-	RenameExternalHint:            "仅修改在 CarryDock 中的显示名称，不会改动磁盘上的原文件夹。",
-	RenameExternalLabel:           "显示名称：",
-	RenameExternalPlaceholder:     "输入快捷方式显示名称",
-	RenameExternalSuccess:         "快捷方式名称已更新",
-	RenameExternalFailedFmt:       "重命名快捷方式失败：%s",
-	SwSetExternalBadge:            "外部快捷方式",
-	SwSetExternalRootLabel:        "外部源目录",
-	SwSetDangerExternalDesc:       "仅从 CarryDock 移除快捷方式记录（不删除原文件）",
-	ExtFolderModalTitle:           "添加外部文件夹快捷方式",
-	ExtFolderPickTitle:            "选择要扫描添加快捷方式的外部文件夹",
-	ExtFolderChangeDir:            "更换文件夹",
-	ExtFolderModeByDir:            "按目录聚合",
-	ExtFolderModeByExe:            "按文件平铺",
-	ExtFolderDepthFmt:             "深度：%d 层",
-	ExtFolderSearchPlaceholder:    "筛选软件名称、子路径或程序...",
-	ExtFolderSelectAll:            "全选",
-	ExtFolderDeselectAll:          "取消全选",
-	ExtFolderStatsFmt:             "已选 %d / 可导入 %d（已添加 %d）",
-	ExtFolderScanning:             "正在只读扫描文件夹中的软件...",
-	ExtFolderEmptyTitle:           "未识别到可用软件",
-	ExtFolderEmptyHint:            "尝试增大扫描深度，或切换为「按文件平铺」模式。",
-	ExtFolderAlreadyAdded:         "已添加",
-	ExtFolderRootDirLabel:         "根目录",
-	ExtFolderPlacementLabel:       "启动器放置",
-	ExtFolderPlacementNewGroup:    "新建分组（推荐）",
-	ExtFolderPlacementDefault:     "放入默认分组",
-	ExtFolderPlacementHidden:      "暂不显示在启动器",
-	ExtFolderGroupNamePlaceholder: "输入启动器分组名称",
-	ExtFolderImportBtnFmt:         "导入所选 (%d)",
-	ExtFolderImportSuccessFmt:     "已添加 %d 个外部快捷方式",
-	ExtFolderImportSkippedFmt:     "已添加 %d 个外部快捷方式（跳过 %d 个已存在项）",
-	LauncherAddExternalFolder:     "外部文件夹",
+	HomeAddSoftwareItem:             "添加软件（压缩包 / 可执行文件）",
+	HomeAddExternalFolderItem:       "添加外部文件夹快捷方式...",
+	HomeAddExternalFolderBtn:        "添加外部文件夹",
+	FilterExternal:                  "外部快捷方式",
+	FilterAllExternalFolders:        "全部外部文件夹",
+	FilterExternalFolderTipFmt:      "当前外部文件夹：%s",
+	FilterExternalFolderAllTip:      "按来源外部文件夹过滤快捷方式",
+	HomeExternalBadge:               "外部",
+	HomeExternalTooltipFmt:          "外部文件夹快捷方式（不复制原文件）\n来源：%s",
+	HomeExternalPathMissing:         "外部路径失效",
+	HomeCannotLaunchMissingExt:      "外部目录或主程序文件已不存在，请检查磁盘原路径或更改主程序。",
+	TileRenameExternal:              "重命名快捷方式",
+	RemoveShortcut:                  "移除快捷方式",
+	DeleteExternalTitleFmt:          "移除外部快捷方式 \"%s\"",
+	DeleteExternalHint:              "此操作仅从 CarryDock 列表和启动器中移除该快捷方式记录，绝不会删除或修改磁盘上的原文件夹与任何文件。",
+	RenameExternalTitle:             "重命名快捷方式",
+	RenameExternalHint:              "仅修改在 CarryDock 中的显示名称，不会改动磁盘上的原文件夹。",
+	RenameExternalLabel:             "显示名称：",
+	RenameExternalPlaceholder:       "输入快捷方式显示名称",
+	RenameExternalSuccess:           "快捷方式名称已更新",
+	RenameExternalFailedFmt:         "重命名快捷方式失败：%s",
+	SwSetExternalBadge:              "外部快捷方式",
+	SwSetExternalRootLabel:          "外部源目录",
+	SwSetDangerExternalDesc:         "仅从 CarryDock 移除快捷方式记录（不删除原文件）",
+	ExtFolderModalTitle:             "添加外部文件夹快捷方式",
+	ExtFolderPickTitle:              "选择要扫描添加快捷方式的外部文件夹",
+	ExtFolderChangeDir:              "更换文件夹",
+	ExtFolderModeByDir:              "按目录聚合",
+	ExtFolderModeByExe:              "按文件平铺",
+	ExtFolderDepthFmt:               "深度：%d 层",
+	ExtFolderSearchPlaceholder:      "筛选软件名称、子路径或程序...",
+	ExtFolderSelectAll:              "全选",
+	ExtFolderDeselectAll:            "取消全选",
+	ExtFolderStatsFmt:               "已选 %d / 可导入 %d（已添加 %d）",
+	ExtFolderScanning:               "正在只读扫描文件夹中的软件...",
+	ExtFolderEmptyTitle:             "未识别到可用软件",
+	ExtFolderEmptyHint:              "尝试增大扫描深度，或切换为「按文件平铺」模式。",
+	ExtFolderAlreadyAdded:           "已添加",
+	ExtFolderRootDirLabel:           "根目录",
+	ExtFolderPlacementLabel:         "启动器放置",
+	ExtFolderPlacementNewGroup:      "新建分组（推荐）",
+	ExtFolderPlacementDefault:       "放入默认分组",
+	ExtFolderPlacementHidden:        "暂不显示在启动器",
+	ExtFolderGroupNamePlaceholder:   "输入启动器分组名称",
+	ExtFolderImportBtnFmt:           "导入所选 (%d)",
+	ExtFolderImportSuccessFmt:       "已添加 %d 个外部快捷方式",
+	ExtFolderImportSkippedFmt:       "已添加 %d 个外部快捷方式（跳过 %d 个已存在项）",
+	ExtFolderImportModeShortcut:     "外部快捷方式",
+	ExtFolderImportModeManaged:      "添加为托管",
+	ExtFolderModeShortcutDesc:       "只读引用原目录，不复制或修改磁盘文件",
+	ExtFolderModeManagedDesc:        "复制整个文件夹到安装目录统一托管（保留原文件夹）",
+	ExtFolderManagedModalTitle:      "添加文件夹为托管软件",
+	ExtFolderManagedScanning:        "正在分析文件夹结构与可执行程序...",
+	ExtFolderManagedNameLabel:       "软件名称",
+	ExtFolderManagedNamePlaceholder: "输入托管软件名称",
+	ExtFolderManagedExeLabel:        "主程序",
+	ExtFolderManagedExeCountFmt:     "主程序（共 %d 个候选）",
+	ExtFolderManagedNoExeTitle:      "未找到可执行文件",
+	ExtFolderManagedNoExeHint:       "当前文件夹内未检测到受支持的可执行程序，请更换文件夹或在设置中调整扫描深度与扩展名。",
+	ExtFolderManagedFlattenHintFmt:  "检测到单层嵌套目录「%s」，导入时将自动展开",
+	ExtFolderManagedArchiveCb:       "同时打包为 ZIP 归档（存入归档目录，支持随时还原与重托管）",
+	ExtFolderManagedTargetDirFmt:    "目标安装目录：%s",
+	ExtFolderManagedTargetArchFmt:   "归档文件路径：%s",
+	ExtFolderManagedCopyNote:        "仅复制文件，不会修改或删除原文件夹；若与已有软件同名或为新版本，将弹出冲突/更新确认。",
+	ExtFolderManagedAddBtn:          "添加到托管",
+	ExtFolderManagedProcessing:      "正在复制文件夹并添加到托管...",
+	ExtFolderManagedPacking:         "正在复制文件夹并打包 ZIP 归档...",
+	LauncherAddExternalFolder:       "外部文件夹",
 
 	BatchManage:                    "批量管理",
 	BatchSelectedCountFmt:          "已选 %d 项",
@@ -1704,6 +1772,7 @@ var enStrings = Strings{
 	DupReplaceTitle:       "Existing Software Detected",
 	DupReplaceHelpFmt:     "The incoming file matches managed software '%s'. Replace the existing version?",
 	DupIncomingFileFmt:    "Incoming file: %s",
+	DupIncomingFolderFmt:  "Incoming folder: %s",
 	DupOldInstallDirFmt:   "Current install directory: %s",
 	DupVersionOlderSuffix: " (older than current)",
 	DupKeepBothHint:       "To keep the existing version and add separately, edit the name below:",
@@ -1895,6 +1964,7 @@ var enStrings = Strings{
 	SettingsChangelog:                "Changelog",
 	SettingsCurrentChangelog:         "Current Version Changelog",
 	SettingsLatestChangelog:          "Latest Version Changelog",
+	SettingsAllChangelog:             "All Releases",
 	SettingsCheckUpdate:              "Check for Updates",
 	SettingsCheckUpdateOnStartup:     "Check for Updates on Startup",
 	SettingsCheckUpdateOnStartupMsg:  "Automatically check for new versions in the background on startup",
@@ -1911,29 +1981,41 @@ var enStrings = Strings{
 	SettingsDevUnlocked:              "Developer Options enabled",
 	SettingsUnsavedBadge:             "Unsaved",
 
-	UpdateChecking:        "Checking for updates...",
-	UpdateUpToDate:        "You are already on the latest version.",
-	UpdateAvailableTitle:  "Update Available",
-	UpdateAvailableBadge:  "Update",
-	UpdateAvailableBtnFmt: "Update to %s",
-	UpdateNewVersionFmt:   "New Version Available: %s",
-	UpdateContent:         "Release Notes",
-	UpdateDownloadBtn:     "Download & Update",
-	UpdateDownloading:     "Downloading update...",
-	UpdateInstalling:      "Preparing to install update...",
-	UpdateCancelled:       "Download cancelled.",
-	UpdateFailedFmt:       "Update failed: %s",
+	UpdateChecking:             "Checking for updates...",
+	UpdateUpToDate:             "You are already on the latest version.",
+	UpdateAvailableTitle:       "Update Available",
+	UpdateAvailableBadge:       "Update",
+	UpdateAvailableBtnFmt:      "Update to %s",
+	UpdateNewVersionFmt:        "New Version Available: %s",
+	UpdateVersionSpanFmt:       "Current %s → Latest %s",
+	UpdateMultiVersionBadgeFmt: "Includes %d versions",
+	UpdateContent:              "Release Notes",
+	UpdateDownloadBtn:          "Download & Update",
+	UpdateDownloading:          "Downloading update...",
+	UpdateInstalling:           "Preparing to install update...",
+	UpdateCancelled:            "Download cancelled.",
+	UpdateFailedFmt:            "Update failed: %s",
 
-	ChangelogModalTitle:         "Changelog",
-	ChangelogTabCurrent:         "Current",
-	ChangelogTabLatest:          "Latest",
-	ChangelogLoading:            "Loading release notes...",
-	ChangelogEmpty:              "No release notes available.",
-	ChangelogLoadFailedFmt:      "Failed to load release notes: %s",
-	ChangelogCurrentFallbackFmt: "No dedicated release notes for %s yet; showing bundled changelog (latest recorded: %s).",
-	ChangelogViewOnGitHub:       "View on GitHub",
-	ChangelogUpdateNow:          "Update Now",
-	ChangelogUpToDateBadge:      "Up to Date",
+	ChangelogModalTitle:            "Changelog",
+	ChangelogTabCurrent:            "Current",
+	ChangelogTabLatest:             "Latest",
+	ChangelogTabAll:                "All Releases",
+	ChangelogLoading:               "Loading release notes...",
+	ChangelogEmpty:                 "No release notes available.",
+	ChangelogLoadFailedFmt:         "Failed to load release notes: %s",
+	ChangelogCurrentFallbackFmt:    "No dedicated release notes for %s yet; showing bundled changelog (latest recorded: %s).",
+	ChangelogAllOfflineFallbackFmt: "Could not reach GitHub (%s); showing bundled release history.",
+	ChangelogViewOnGitHub:          "View on GitHub",
+	ChangelogUpdateNow:             "Update Now",
+	ChangelogUpToDateBadge:         "Up to Date",
+	ChangelogCountBadgeFmt:         "%d releases",
+	ChangelogLatestBadge:           "Latest",
+	ChangelogCurrentBadge:          "Current",
+	ChangelogNewBadge:              "New",
+	ChangelogPendingHintFmt:        "%d newer versions available since your current version (%s → %s)",
+	ChangelogViewAllUpdates:        "View Pending Updates",
+	ChangelogExpandAll:             "Expand All",
+	ChangelogCollapseAll:           "Collapse All",
 
 	DevTitle:            "Developer Options",
 	DevHint:             "Hidden debug screen for testing executable icon and metadata extraction.",
@@ -2054,54 +2136,74 @@ var enStrings = Strings{
 	SettingsLauncherGridColsDesc:       "Horizontal grid columns per group (6 or 8 columns)",
 	SettingsLauncherTestOpen:           "Open Floating Launcher",
 
-	HomeAddSoftwareItem:           "Add Software (Archive / Executable)",
-	HomeAddExternalFolderItem:     "Add External Folder Shortcuts...",
-	HomeAddExternalFolderBtn:      "Add External Folder",
-	FilterExternal:                "External",
-	FilterAllExternalFolders:      "All External Folders",
-	FilterExternalFolderTipFmt:    "External folder: %s",
-	FilterExternalFolderAllTip:    "Filter shortcuts by source external folder",
-	HomeExternalBadge:             "External",
-	HomeExternalTooltipFmt:        "External folder shortcut (read-only reference)\nSource: %s",
-	HomeExternalPathMissing:       "Path Missing",
-	HomeCannotLaunchMissingExt:    "The external folder or executable no longer exists on disk.",
-	TileRenameExternal:            "Rename Shortcut",
-	RemoveShortcut:                "Remove Shortcut",
-	DeleteExternalTitleFmt:        "Remove External Shortcut \"%s\"",
-	DeleteExternalHint:            "This only removes the shortcut record from CarryDock and the launcher. Original folders and files on disk will never be deleted or modified.",
-	RenameExternalTitle:           "Rename Shortcut",
-	RenameExternalHint:            "Only updates the display name in CarryDock without touching the folder on disk.",
-	RenameExternalLabel:           "Display Name:",
-	RenameExternalPlaceholder:     "Enter display name",
-	RenameExternalSuccess:         "Shortcut name updated.",
-	RenameExternalFailedFmt:       "Failed to rename shortcut: %s",
-	SwSetExternalBadge:            "External Shortcut",
-	SwSetExternalRootLabel:        "External Source Root",
-	SwSetDangerExternalDesc:       "Remove shortcut record from CarryDock only (keeps original files)",
-	ExtFolderModalTitle:           "Add External Folder Shortcuts",
-	ExtFolderPickTitle:            "Select an external folder to scan for software",
-	ExtFolderChangeDir:            "Change Folder",
-	ExtFolderModeByDir:            "By Folder",
-	ExtFolderModeByExe:            "Flat Files",
-	ExtFolderDepthFmt:             "Depth: %d",
-	ExtFolderSearchPlaceholder:    "Filter by name, relative path, or executable...",
-	ExtFolderSelectAll:            "Select All",
-	ExtFolderDeselectAll:          "Deselect All",
-	ExtFolderStatsFmt:             "Selected %d / Available %d (Added %d)",
-	ExtFolderScanning:             "Scanning external folder for software...",
-	ExtFolderEmptyTitle:           "No Software Detected",
-	ExtFolderEmptyHint:            "Try increasing scan depth or switching to Flat Files mode.",
-	ExtFolderAlreadyAdded:         "Added",
-	ExtFolderRootDirLabel:         "Root Folder",
-	ExtFolderPlacementLabel:       "Launcher Placement",
-	ExtFolderPlacementNewGroup:    "New Group (Recommended)",
-	ExtFolderPlacementDefault:     "Default Group",
-	ExtFolderPlacementHidden:      "Hide from Launcher",
-	ExtFolderGroupNamePlaceholder: "Enter launcher group name",
-	ExtFolderImportBtnFmt:         "Import Selected (%d)",
-	ExtFolderImportSuccessFmt:     "Added %d external shortcut(s)",
-	ExtFolderImportSkippedFmt:     "Added %d external shortcut(s) (%d already existed)",
-	LauncherAddExternalFolder:     "External Folder",
+	HomeAddSoftwareItem:             "Add Software (Archive / Executable)",
+	HomeAddExternalFolderItem:       "Add External Folder Shortcuts...",
+	HomeAddExternalFolderBtn:        "Add External Folder",
+	FilterExternal:                  "External",
+	FilterAllExternalFolders:        "All External Folders",
+	FilterExternalFolderTipFmt:      "External folder: %s",
+	FilterExternalFolderAllTip:      "Filter shortcuts by source external folder",
+	HomeExternalBadge:               "External",
+	HomeExternalTooltipFmt:          "External folder shortcut (read-only reference)\nSource: %s",
+	HomeExternalPathMissing:         "Path Missing",
+	HomeCannotLaunchMissingExt:      "The external folder or executable no longer exists on disk.",
+	TileRenameExternal:              "Rename Shortcut",
+	RemoveShortcut:                  "Remove Shortcut",
+	DeleteExternalTitleFmt:          "Remove External Shortcut \"%s\"",
+	DeleteExternalHint:              "This only removes the shortcut record from CarryDock and the launcher. Original folders and files on disk will never be deleted or modified.",
+	RenameExternalTitle:             "Rename Shortcut",
+	RenameExternalHint:              "Only updates the display name in CarryDock without touching the folder on disk.",
+	RenameExternalLabel:             "Display Name:",
+	RenameExternalPlaceholder:       "Enter display name",
+	RenameExternalSuccess:           "Shortcut name updated.",
+	RenameExternalFailedFmt:         "Failed to rename shortcut: %s",
+	SwSetExternalBadge:              "External Shortcut",
+	SwSetExternalRootLabel:          "External Source Root",
+	SwSetDangerExternalDesc:         "Remove shortcut record from CarryDock only (keeps original files)",
+	ExtFolderModalTitle:             "Add External Folder Shortcuts",
+	ExtFolderPickTitle:              "Select an external folder to scan for software",
+	ExtFolderChangeDir:              "Change Folder",
+	ExtFolderModeByDir:              "By Folder",
+	ExtFolderModeByExe:              "Flat Files",
+	ExtFolderDepthFmt:               "Depth: %d",
+	ExtFolderSearchPlaceholder:      "Filter by name, relative path, or executable...",
+	ExtFolderSelectAll:              "Select All",
+	ExtFolderDeselectAll:            "Deselect All",
+	ExtFolderStatsFmt:               "Selected %d / Available %d (Added %d)",
+	ExtFolderScanning:               "Scanning external folder for software...",
+	ExtFolderEmptyTitle:             "No Software Detected",
+	ExtFolderEmptyHint:              "Try increasing scan depth or switching to Flat Files mode.",
+	ExtFolderAlreadyAdded:           "Added",
+	ExtFolderRootDirLabel:           "Root Folder",
+	ExtFolderPlacementLabel:         "Launcher Placement",
+	ExtFolderPlacementNewGroup:      "New Group (Recommended)",
+	ExtFolderPlacementDefault:       "Default Group",
+	ExtFolderPlacementHidden:        "Hide from Launcher",
+	ExtFolderGroupNamePlaceholder:   "Enter launcher group name",
+	ExtFolderImportBtnFmt:           "Import Selected (%d)",
+	ExtFolderImportSuccessFmt:       "Added %d external shortcut(s)",
+	ExtFolderImportSkippedFmt:       "Added %d external shortcut(s) (%d already existed)",
+	ExtFolderImportModeShortcut:     "External Shortcuts",
+	ExtFolderImportModeManaged:      "Add as Managed",
+	ExtFolderModeShortcutDesc:       "Read-only reference; original files stay untouched",
+	ExtFolderModeManagedDesc:        "Copy the entire folder into your install directory (keeps original)",
+	ExtFolderManagedModalTitle:      "Add Folder as Managed Software",
+	ExtFolderManagedScanning:        "Analyzing folder structure and executables...",
+	ExtFolderManagedNameLabel:       "Software Name",
+	ExtFolderManagedNamePlaceholder: "Enter managed software name",
+	ExtFolderManagedExeLabel:        "Main Executable",
+	ExtFolderManagedExeCountFmt:     "Main Executable (%d found)",
+	ExtFolderManagedNoExeTitle:      "No Executables Found",
+	ExtFolderManagedNoExeHint:       "No supported executables were found in this folder. Try another folder or adjust scan depth/extensions in Settings.",
+	ExtFolderManagedFlattenHintFmt:  "Single nested folder \"%s\" detected and will be flattened on import",
+	ExtFolderManagedArchiveCb:       "Also pack as a ZIP archive (enables restore & rehost)",
+	ExtFolderManagedTargetDirFmt:    "Target install folder: %s",
+	ExtFolderManagedTargetArchFmt:   "Target archive file: %s",
+	ExtFolderManagedCopyNote:        "Files are copied without modifying the source folder. Conflicts or updates will prompt for confirmation.",
+	ExtFolderManagedAddBtn:          "Add to Managed",
+	ExtFolderManagedProcessing:      "Copying folder into managed library...",
+	ExtFolderManagedPacking:         "Copying folder and packing ZIP archive...",
+	LauncherAddExternalFolder:       "External Folder",
 
 	BatchManage:                    "Batch Manage",
 	BatchSelectedCountFmt:          "%d selected",

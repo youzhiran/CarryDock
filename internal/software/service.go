@@ -39,6 +39,7 @@ type SourceType int
 const (
 	SourceArchive SourceType = iota
 	SourceExecutable
+	SourceDirectory
 )
 
 // AddResultType 表示添加或重新托管操作的结果类型。
@@ -87,6 +88,27 @@ type DuplicateInfo struct {
 	TargetPathCollides      bool
 	CurrentVersion          string
 	IncomingVersion         string
+	PreferredExecutableRel  string
+	CreateArchive           bool
+}
+
+// ManagedDirectoryPreview 描述将整个文件夹作为单个托管软件导入前的预扫描结果。
+type ManagedDirectoryPreview struct {
+	SourceDir        string
+	EffectiveRoot    string
+	FlattenedRelPath string
+	SuggestedName    string
+	InstallRoot      string
+	ArchiveRoot      string
+	Executables      []string
+	SelectedExe      string
+}
+
+// AddDirectoryOptions 控制将已解压文件夹作为托管软件导入时的行为。
+type AddDirectoryOptions struct {
+	CustomName             string
+	PreferredExecutableRel string
+	CreateArchive          bool
 }
 
 // AddResult 为添加/重新托管操作的统一返回结构。
@@ -821,9 +843,420 @@ func (s *Service) ResolveDuplicateAddition(info DuplicateInfo, overwrite bool, r
 			return AddResult{Type: AddError, Err: errors.New("原始可执行文件已不存在，请重新选择文件")}
 		}
 		return s.addFromExecutableFile(info.SourcePath, info.InstallRootPath, overwrite, renameTo, replaceTarget)
+	case SourceDirectory:
+		if !dirExists(info.SourcePath) {
+			return AddResult{Type: AddError, Err: errors.New("原始文件夹已不存在，请重新选择文件夹")}
+		}
+		nameForAdd := renameTo
+		if overwrite {
+			// 若是替换无版本号的旧软件，交由 addFromDirectory 沿用旧目录名实现原地升级；
+			// 否则保留冲突前的预期名称，避免自定义软件名回退为源文件夹名。
+			keepOldName := replaceTarget != nil && strings.TrimSpace(replaceTarget.Name) != ""
+			if keepOldName {
+				if _, oldHasVer := normalizeSoftwareIdentityName(replaceTarget.Name); oldHasVer {
+					keepOldName = false
+				}
+			}
+			if keepOldName {
+				nameForAdd = ""
+			} else {
+				nameForAdd = info.IntendedName
+			}
+		}
+		opts := AddDirectoryOptions{
+			CustomName:             nameForAdd,
+			PreferredExecutableRel: info.PreferredExecutableRel,
+			CreateArchive:          info.CreateArchive,
+		}
+		return s.addFromDirectory(info.SourcePath, info.InstallRootPath, opts, overwrite, replaceTarget, !overwrite)
 	default:
 		return AddResult{Type: AddError, Err: errors.New("未知来源类型")}
 	}
+}
+
+// PreviewManagedDirectory 只读预扫描目标文件夹，返回建议软件名、模拟展开后的有效目录根及候选主程序列表。
+func (s *Service) PreviewManagedDirectory(sourceDir string) (*ManagedDirectoryPreview, error) {
+	installPath := s.settings.GetInstallPath()
+	if installPath == "" {
+		return nil, ErrInstallPathNotConfigured
+	}
+	archDir, _ := s.resolveArchiveDirectoryPathReadOnly()
+	cleanSource, err := validateManagedSourceDir(sourceDir, installPath, archDir)
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveRoot := cleanSource
+	flattenedRel := ""
+	if s.settings.GetRemoveNestedFoldersEnabled() {
+		effectiveRoot, flattenedRel = simulateFlattenTopDirectory(cleanSource)
+	}
+
+	exes := s.FindExecutablesInDirectory(effectiveRoot)
+	exes = sortExternalExecutables(effectiveRoot, exes)
+	selectedExe := ""
+	if len(exes) > 0 {
+		selectedExe = exes[0]
+	}
+
+	return &ManagedDirectoryPreview{
+		SourceDir:        cleanSource,
+		EffectiveRoot:    effectiveRoot,
+		FlattenedRelPath: flattenedRel,
+		SuggestedName:    SanitizeSoftwareName(filepath.Base(cleanSource)),
+		InstallRoot:      installPath,
+		ArchiveRoot:      archDir,
+		Executables:      exes,
+		SelectedExe:      selectedExe,
+	}, nil
+}
+
+// AddSoftwareFromDirectory 将已解压的本地文件夹复制纳管到安装目录，并可选同步打包 ZIP 归档。
+func (s *Service) AddSoftwareFromDirectory(sourceDir string, opts AddDirectoryOptions) AddResult {
+	logger.Info("开始从文件夹添加托管软件: %s (打包归档=%v)", sourceDir, opts.CreateArchive)
+	installPath := s.settings.GetInstallPath()
+	if installPath == "" {
+		return AddResult{Type: AddError, Err: ErrInstallPathNotConfigured}
+	}
+	return s.addFromDirectory(sourceDir, installPath, opts, false, nil, false)
+}
+
+func (s *Service) addFromDirectory(
+	sourceDir, installPath string,
+	opts AddDirectoryOptions,
+	allowOverride bool,
+	replaceTarget *model.Software,
+	skipVersionMatch bool,
+) AddResult {
+	archDir, err := s.ResolveArchiveDirectoryPath()
+	if err != nil {
+		return AddResult{Type: AddError, Err: err}
+	}
+	cleanSource, err := validateManagedSourceDir(sourceDir, installPath, archDir)
+	if err != nil {
+		return AddResult{Type: AddError, Err: err}
+	}
+
+	nameInput := strings.TrimSpace(opts.CustomName)
+	if nameInput == "" {
+		nameInput = filepath.Base(cleanSource)
+	}
+	softwareName := SanitizeSoftwareName(nameInput)
+	// 若是替换旧版本且旧软件名称本身不含版本号（如 7-Zip、Everything），沿用旧目录名以原地升级。
+	if allowOverride && replaceTarget != nil && strings.TrimSpace(opts.CustomName) == "" {
+		if _, oldHasVer := normalizeSoftwareIdentityName(replaceTarget.Name); !oldHasVer && strings.TrimSpace(replaceTarget.Name) != "" {
+			softwareName = SanitizeSoftwareName(replaceTarget.Name)
+		}
+	}
+
+	effectiveRoot := cleanSource
+	if s.settings.GetRemoveNestedFoldersEnabled() {
+		effectiveRoot, _ = simulateFlattenTopDirectory(cleanSource)
+	}
+	prefRel := normalizePreferredExeRel(opts.PreferredExecutableRel, cleanSource, effectiveRoot)
+
+	destDir := filepath.Join(installPath, softwareName)
+	targetArchivePath := ""
+	if opts.CreateArchive {
+		targetArchivePath = filepath.Join(archDir, softwareName+".zip")
+	}
+
+	installExists := dirExists(destDir)
+	archiveExists := targetArchivePath != "" && fileExists(targetArchivePath)
+	existingManaged, _ := s.findManagedByPaths(destDir, targetArchivePath)
+
+	if !allowOverride && (installExists || archiveExists || existingManaged != nil) {
+		var curVer, inVer string
+		if existingManaged != nil && existingManaged.ExecutablePath != "" {
+			curVer = winutil.GetFileVersion(existingManaged.ExecutablePath)
+		}
+		if prefRel != "" {
+			if candExe := filepath.Join(effectiveRoot, prefRel); fileExists(candExe) {
+				inVer = winutil.GetFileVersion(candExe)
+			}
+		}
+		if inVer == "" {
+			if previewExes := sortExternalExecutables(effectiveRoot, s.FindExecutablesInDirectory(effectiveRoot)); len(previewExes) > 0 {
+				inVer = winutil.GetFileVersion(previewExes[0])
+			}
+		}
+		isUpdate := existingManaged != nil && curVer != "" && inVer != "" && CompareVersions(inVer, curVer) > 0
+		return AddResult{
+			Type: AddDuplicate,
+			DuplicateInfo: &DuplicateInfo{
+				SourceType:              SourceDirectory,
+				SourcePath:              cleanSource,
+				InstallRootPath:         installPath,
+				IntendedName:            softwareName,
+				TargetInstallPath:       destDir,
+				TargetArchivePath:       targetArchivePath,
+				InstallDirExists:        installExists,
+				ArchiveExists:           archiveExists,
+				ExistingManagedSoftware: existingManaged,
+				IsVersionUpdate:         isUpdate,
+				TargetPathCollides:      installExists || archiveExists,
+				CurrentVersion:          curVer,
+				IncomingVersion:         inVer,
+				PreferredExecutableRel:  prefRel,
+				CreateArchive:           opts.CreateArchive,
+			},
+		}
+	}
+
+	// 先复制到临时 staging 目录，验证可执行文件并展开嵌套目录后再替换目标目录，
+	// 防止覆盖/替换模式在复制失败时破坏原有软件。
+	stagingDir, err := os.MkdirTemp(installPath, ".carrydock_staging_")
+	if err != nil {
+		return AddResult{Type: AddError, Err: fmt.Errorf("创建临时目录失败: %w", err)}
+	}
+	cleanupStaging := true
+	defer func() {
+		if cleanupStaging {
+			_ = os.RemoveAll(stagingDir)
+		}
+	}()
+
+	logger.Info("开始复制文件夹到暂存目录: %s -> %s", cleanSource, stagingDir)
+	if err := copyDirectory(cleanSource, stagingDir); err != nil {
+		return AddResult{Type: AddError, Err: fmt.Errorf("复制文件夹失败: %w", err)}
+	}
+
+	if s.settings.GetRemoveNestedFoldersEnabled() {
+		if flattened := FlattenRedundantTopDirectories(stagingDir); flattened {
+			logger.Info("已自动展开嵌套目录: %s", stagingDir)
+		}
+	}
+
+	executables := s.FindExecutablesInDirectory(stagingDir)
+	if len(executables) == 0 {
+		return AddResult{Type: AddError, Err: errors.New("在文件夹中未找到可执行文件")}
+	}
+
+	// 非覆盖且未跳过版本匹配时，检查是否属于已托管旧版本软件的新目录/新版本。
+	if !allowOverride && !skipVersionMatch {
+		if matched, curVer, inVer := s.findMatchingManagedForIncoming(softwareName, executables); matched != nil {
+			return AddResult{
+				Type: AddDuplicate,
+				DuplicateInfo: &DuplicateInfo{
+					SourceType:              SourceDirectory,
+					SourcePath:              cleanSource,
+					InstallRootPath:         installPath,
+					IntendedName:            softwareName,
+					TargetInstallPath:       destDir,
+					TargetArchivePath:       targetArchivePath,
+					InstallDirExists:        dirExists(matched.InstallPath),
+					ArchiveExists:           false,
+					ExistingManagedSoftware: matched,
+					IsVersionUpdate:         true,
+					TargetPathCollides:      false,
+					CurrentVersion:          curVer,
+					IncomingVersion:         inVer,
+					PreferredExecutableRel:  prefRel,
+					CreateArchive:           opts.CreateArchive,
+				},
+			}
+		}
+	}
+
+	// 验证通过后执行覆盖/替换准备。
+	var carryover overrideCarryover
+	if allowOverride {
+		carryover, err = s.prepareForOverride(destDir, targetArchivePath, "", replaceTarget)
+		if err != nil {
+			return AddResult{Type: AddError, Err: err}
+		}
+	}
+
+	// 可选将整理后的目录打包为 ZIP 存入归档根目录，使其具备与压缩包导入完全一致的归档与重托管能力。
+	createdArchive := false
+	if opts.CreateArchive && targetArchivePath != "" {
+		logger.Info("开始打包目录归档: %s -> %s", stagingDir, targetArchivePath)
+		if err := archive.CreateZipFromDirectory(stagingDir, targetArchivePath); err != nil {
+			_ = os.Remove(targetArchivePath)
+			return AddResult{Type: AddError, Err: fmt.Errorf("打包归档文件失败: %w", err)}
+		}
+		createdArchive = true
+	}
+
+	// 将 staging 目录原子移动到目标安装目录。
+	if err := os.Rename(stagingDir, destDir); err != nil {
+		if createdArchive {
+			_ = os.Remove(targetArchivePath)
+		}
+		return AddResult{Type: AddError, Err: fmt.Errorf("移动安装目录失败: %w", err)}
+	}
+	cleanupStaging = false
+
+	// 将找到的可执行路径重映射到最终 destDir。
+	mappedExecs := make([]string, 0, len(executables))
+	for _, ex := range executables {
+		if rel, relErr := filepath.Rel(stagingDir, ex); relErr == nil {
+			mappedExecs = append(mappedExecs, filepath.Join(destDir, rel))
+		}
+	}
+	if len(mappedExecs) == 0 {
+		mappedExecs = s.FindExecutablesInDirectory(destDir)
+	}
+
+	backupPath := ""
+	if replaceTarget != nil && replaceTarget.BackupPath != "" && fileExists(replaceTarget.BackupPath) {
+		backupPath = replaceTarget.BackupPath
+	} else if existingManaged != nil && existingManaged.BackupPath != "" && fileExists(existingManaged.BackupPath) {
+		backupPath = existingManaged.BackupPath
+	}
+
+	selectedExe := matchPreferredExecutable(mappedExecs, destDir, prefRel)
+	if selectedExe == "" && len(mappedExecs) == 1 {
+		selectedExe = mappedExecs[0]
+	}
+	if selectedExe == "" && allowOverride && replaceTarget != nil && replaceTarget.ExecutablePath != "" {
+		selectedExe = matchPreviousExecutable(mappedExecs, destDir, replaceTarget.InstallPath, replaceTarget.ExecutablePath)
+	}
+
+	if selectedExe != "" {
+		if err := s.CompleteSoftwareAddition(PendingAddition{
+			SoftwareName:           softwareName,
+			InstallPath:            destDir,
+			ArchivePath:            targetArchivePath,
+			BackupPath:             backupPath,
+			PreferredSortOrder:     carryover.preferredOrder,
+			CreatedArchive:         createdArchive,
+			PreservedLaunchArgs:    carryover.launchArgs,
+			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedAltLaunchArgs: carryover.altLaunchArgs,
+			PreservedLaunchPresets: carryover.launchPresets,
+			PreservedPathEntries:   carryover.pathEntries,
+			PreservedInstallPath:   carryover.oldInstallPath,
+		}, selectedExe); err != nil {
+			return AddResult{Type: AddError, Err: err}
+		}
+		return AddResult{Type: AddSuccess}
+	}
+
+	return AddResult{
+		Type: AddNeedsSelection,
+		PendingAddition: &PendingAddition{
+			SoftwareName:           softwareName,
+			InstallPath:            destDir,
+			ArchivePath:            targetArchivePath,
+			BackupPath:             backupPath,
+			ExecutablePaths:        mappedExecs,
+			PreferredSortOrder:     carryover.preferredOrder,
+			CreatedArchive:         createdArchive,
+			PreservedLaunchArgs:    carryover.launchArgs,
+			PreservedLaunchEnv:     carryover.launchEnv,
+			PreservedAltLaunchArgs: carryover.altLaunchArgs,
+			PreservedLaunchPresets: carryover.launchPresets,
+			PreservedPathEntries:   carryover.pathEntries,
+			PreservedInstallPath:   carryover.oldInstallPath,
+		},
+	}
+}
+
+func validateManagedSourceDir(sourceDir, installPath, archDir string) (string, error) {
+	trimmed := strings.TrimSpace(sourceDir)
+	if trimmed == "" {
+		return "", errors.New("文件夹路径不能为空")
+	}
+	cleanSource := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(cleanSource); err == nil {
+		cleanSource = abs
+	}
+	if !dirExists(cleanSource) {
+		return "", fmt.Errorf("文件夹不存在或无法访问: %s", cleanSource)
+	}
+	if installPath != "" {
+		if winutil.IsPathUnderOrEqual(cleanSource, installPath) {
+			return "", ErrExternalDirInsideManaged
+		}
+		if winutil.IsPathUnderOrEqual(installPath, cleanSource) {
+			return "", errors.New("所选文件夹包含 CarryDock 安装目录，无法作为托管软件导入")
+		}
+	}
+	if archDir != "" {
+		if winutil.IsPathUnderOrEqual(cleanSource, archDir) {
+			return "", ErrExternalDirInsideManaged
+		}
+		if winutil.IsPathUnderOrEqual(archDir, cleanSource) {
+			return "", errors.New("所选文件夹包含 CarryDock 归档目录，无法作为托管软件导入")
+		}
+	}
+	return cleanSource, nil
+}
+
+// simulateFlattenTopDirectory 只读模拟 FlattenRedundantTopDirectories 的顶层单目录展开行为。
+func simulateFlattenTopDirectory(root string) (effectiveRoot, flattenedRel string) {
+	cur := root
+	for range 8 {
+		entries, err := os.ReadDir(cur)
+		if err != nil || len(entries) == 0 {
+			break
+		}
+		var retained []os.DirEntry
+		for _, ent := range entries {
+			if isIgnorableArchiveArtifact(ent.Name(), ent.IsDir()) {
+				continue
+			}
+			retained = append(retained, ent)
+		}
+		if len(retained) != 1 || !retained[0].IsDir() {
+			break
+		}
+		nestedName := retained[0].Name()
+		if nestedName == "" || nestedName == "." || nestedName == ".." || strings.HasPrefix(nestedName, ".") {
+			break
+		}
+		nestedPath := filepath.Join(cur, nestedName)
+		nestedEntries, err := os.ReadDir(nestedPath)
+		if err != nil || len(nestedEntries) == 0 {
+			break
+		}
+		cur = nestedPath
+	}
+	if cur != root {
+		if rel, err := filepath.Rel(root, cur); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+			flattenedRel = rel
+		}
+	}
+	return cur, flattenedRel
+}
+
+func normalizePreferredExeRel(raw, sourceRoot, effectiveRoot string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if filepath.IsAbs(trimmed) {
+		if effectiveRoot != "" {
+			if rel, err := filepath.Rel(effectiveRoot, trimmed); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+				return filepath.Clean(rel)
+			}
+		}
+		if sourceRoot != "" {
+			if rel, err := filepath.Rel(sourceRoot, trimmed); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+				return filepath.Clean(rel)
+			}
+		}
+		return ""
+	}
+	clean := filepath.Clean(trimmed)
+	if clean == "." || strings.HasPrefix(clean, "..") {
+		return ""
+	}
+	return clean
+}
+
+func matchPreferredExecutable(mappedExecs []string, destDir, prefRel string) string {
+	if prefRel == "" || len(mappedExecs) == 0 {
+		return ""
+	}
+	cleanPref := filepath.Clean(prefRel)
+	for _, ex := range mappedExecs {
+		if rel, err := filepath.Rel(destDir, ex); err == nil && strings.EqualFold(filepath.Clean(rel), cleanPref) {
+			return ex
+		}
+	}
+	return ""
 }
 
 func (s *Service) addFromArchiveFile(
@@ -3211,6 +3644,13 @@ func copyDirectory(src, dst string) error {
 			return err
 		}
 		target := filepath.Join(dst, rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			st, statErr := os.Stat(path)
+			if statErr != nil || st.IsDir() {
+				return nil
+			}
+			return copyFile(path, target)
+		}
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}

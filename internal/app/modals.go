@@ -13,6 +13,8 @@ import (
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
+	"carrydock/internal/updater"
+	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -320,7 +322,11 @@ func (a *App) duplicateModalView() {
 						ui.Text("• " + i18n.Fmt(tr.DupIncomingVersionFmt, formatVersionBadge(newVer))).Style(style.FontSize(12))
 					}
 					if isReplaceFlow && info.SourcePath != "" {
-						ui.Text("• " + i18n.Fmt(tr.DupIncomingFileFmt, filepath.Base(info.SourcePath))).Style(style.FontSize(12))
+						incomingFmt := tr.DupIncomingFileFmt
+						if info.SourceType == software.SourceDirectory {
+							incomingFmt = tr.DupIncomingFolderFmt
+						}
+						ui.Text("• " + i18n.Fmt(incomingFmt, filepath.Base(info.SourcePath))).Style(style.FontSize(12))
 					}
 					if isReplaceFlow && info.ExistingManagedSoftware != nil && info.ExistingManagedSoftware.InstallPath != "" {
 						ui.Text("• " + i18n.Fmt(tr.DupOldInstallDirFmt, info.ExistingManagedSoftware.InstallPath)).Style(style.FontSize(12))
@@ -1034,7 +1040,6 @@ func (a *App) unsavedSettingsModalView() {
 func (a *App) updateModalView() {
 	c := ui.Current()
 	sizeR := c.Size()
-	tr := a.tr()
 
 	ui.Watch(a.updateModalOpen.Get, func(open, prev bool) {
 		if prev && !open && a.updateCancel != nil {
@@ -1044,12 +1049,18 @@ func (a *App) updateModalView() {
 	})
 
 	ui.Dialog(a.updateModalOpen, func(panel ui.Element) {
-		panel.Key("modal-update").Style(style.MaxWidth(760))
+		panel.Key("modal-update").Style(style.MaxWidth(780))
 		if a.updateInfo == nil {
 			return
 		}
 		p := palette()
-		info := *a.updateInfo
+		tr := a.tr()
+		info := cloneReleaseInfo(*a.updateInfo)
+		notesReleases := info.IncludedUpdates
+		if len(notesReleases) == 0 {
+			notesReleases = []updater.ReleaseInfo{info}
+		}
+		isMultiVersion := len(notesReleases) > 1
 
 		ui.Column().Style(
 			style.Gap(12),
@@ -1059,15 +1070,29 @@ func (a *App) updateModalView() {
 					winW = 1020
 				}
 				maxModalW := max(float32(320), winW-72)
-				modalW := min(max(winW*0.54, 480), 680)
+				modalW := min(max(winW*0.58, 500), 720)
 				if modalW > maxModalW {
 					modalW = maxModalW
 				}
 				return style.Width(modalW)
 			}),
 		).Children(func() {
-			ui.Text(i18n.Fmt(tr.UpdateNewVersionFmt, info.Version)).Style(style.FontSize(16), style.FontWeight(style.Bold))
-			ui.Text(tr.UpdateContent).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
+				ui.Text(i18n.Fmt(tr.UpdateNewVersionFmt, info.Version)).Style(style.FontSize(16), style.FontWeight(style.Bold))
+				if isMultiVersion {
+					pillBadge(i18n.Fmt(tr.UpdateMultiVersionBadgeFmt, len(notesReleases)), p.accentTint, style.Palette.Accent)
+				} else if info.PublishedAt != "" {
+					pillBadge(info.PublishedAt, p.subtleBg, style.Palette.TextMuted)
+				}
+			})
+
+			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
+				ui.Text(tr.UpdateContent).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				if isMultiVersion {
+					pillBadge(i18n.Fmt(tr.UpdateVersionSpanFmt, version.FullVersion(), info.Version), p.subtleBg, style.Palette.TextMuted)
+				}
+			})
+
 			ui.ScrollView().Key("update-notes-scroll").Style(
 				style.Width(style.Fill), style.Padding(12), style.Radius(10),
 				style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder),
@@ -1076,10 +1101,45 @@ func (a *App) updateModalView() {
 					if winH <= 0 {
 						winH = 720
 					}
+					if isMultiVersion {
+						return style.Height(min(max(winH-320, 210), 400))
+					}
 					return style.Height(min(max(winH-360, 170), 340))
 				}),
 			).Children(func() {
-				a.renderChangelogBody("update-notes-body", info.Changelog)
+				if !isMultiVersion {
+					a.renderChangelogBody("update-notes-body", info.Changelog)
+					return
+				}
+				ui.Column().Key("update-notes-multi").Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
+					for idx, rel := range notesReleases {
+						isLatest := idx == 0
+						cardKey := fmt.Sprintf("update-notes-v%d", idx)
+						ui.Column().Key(cardKey).Style(
+							style.Width(style.Fill), style.Padding(12), style.Radius(8),
+							style.Background(p.card), style.BorderWidth(1), style.BorderColor(p.cardBorder),
+							style.Gap(8),
+						).Children(func() {
+							ui.Row().Style(style.Align(style.Center), style.Gap(6), style.Wrap(true), style.Width(style.Fill)).Children(func() {
+								verBg := p.subtleBg
+								verFg := style.Palette.Text
+								if isLatest {
+									verBg = p.accentTint
+									verFg = style.Palette.Accent
+								}
+								pillBadge(rel.Version, verBg, verFg)
+								if isLatest {
+									pillBadge(tr.ChangelogLatestBadge, p.accentTint, style.Palette.Accent)
+								}
+								if rel.PublishedAt != "" {
+									pillBadge(rel.PublishedAt, p.subtleBg, style.Palette.TextMuted)
+								}
+							})
+							ui.Box().Style(style.Height(1), style.Width(style.Fill), style.Background(p.cardBorder))
+							a.renderChangelogBody(cardKey+"-body", rel.Changelog)
+						})
+					}
+				})
 			})
 
 			ui.Dynamic(func() {

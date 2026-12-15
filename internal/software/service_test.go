@@ -1035,3 +1035,149 @@ func TestOverridePreservesLaunchConfigAndUpdatesPath(t *testing.T) {
 		t.Fatalf("expected mock user Path updated to %q, got %v", wantV2Dir, mockPath.entries)
 	}
 }
+
+func TestPreviewAndAddSoftwareFromDirectory(t *testing.T) {
+	svc, _, installDir := newTestService(t)
+	tmp := filepath.Dir(installDir)
+
+	// 1. 构造含单层嵌套目录与多可执行文件的已解压软件目录
+	srcDir := filepath.Join(tmp, "Downloads", "1111")
+	nestedDir := filepath.Join(srcDir, "SyMenu-v1")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mainSrcExe := filepath.Join(nestedDir, "SyMenu.exe")
+	helperSrcExe := filepath.Join(nestedDir, "helper.exe")
+	cfgSrc := filepath.Join(nestedDir, "config.ini")
+	for _, f := range []string{mainSrcExe, helperSrcExe, cfgSrc} {
+		if err := os.WriteFile(f, []byte("payload-"+filepath.Base(f)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. 预扫描：校验模拟嵌套展开与安全边界保护
+	preview, err := svc.PreviewManagedDirectory(srcDir)
+	if err != nil {
+		t.Fatalf("PreviewManagedDirectory failed: %v", err)
+	}
+	if preview.FlattenedRelPath != "SyMenu-v1" {
+		t.Fatalf("expected FlattenedRelPath=SyMenu-v1, got %q", preview.FlattenedRelPath)
+	}
+	if len(preview.Executables) != 2 {
+		t.Fatalf("expected 2 executables, got %v", preview.Executables)
+	}
+	if _, err := svc.PreviewManagedDirectory(installDir); err == nil {
+		t.Fatalf("expected error when previewing installDir itself")
+	}
+	if _, err := svc.PreviewManagedDirectory(tmp); err == nil {
+		t.Fatalf("expected error when source directory contains installDir")
+	}
+
+	// 3. 作为托管软件导入（自定义名称 + 指定主程序 + 同步打包 ZIP 归档）
+	res := svc.AddSoftwareFromDirectory(srcDir, AddDirectoryOptions{
+		CustomName:             "SyMenu",
+		PreferredExecutableRel: mainSrcExe,
+		CreateArchive:          true,
+	})
+	if res.Type != AddSuccess {
+		t.Fatalf("expected AddSuccess, got type=%v err=%v", res.Type, res.Err)
+	}
+
+	list, err := svc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("expected 1 managed software, got len=%d err=%v", len(list), err)
+	}
+	sw := list[0]
+	if sw.IsExternal {
+		t.Fatalf("expected managed software (IsExternal=false), got %+v", sw)
+	}
+	if sw.Name != "SyMenu" {
+		t.Fatalf("expected Name=SyMenu, got %q", sw.Name)
+	}
+	wantExe := filepath.Join(installDir, "SyMenu", "SyMenu.exe")
+	if !winutil.SamePath(sw.ExecutablePath, wantExe) || !sw.ExecutableExists {
+		t.Fatalf("expected flattened ExecutablePath=%q, got %q (exists=%v)", wantExe, sw.ExecutablePath, sw.ExecutableExists)
+	}
+	if !sw.ArchiveExists || !strings.HasSuffix(strings.ToLower(sw.ArchivePath), "symenu.zip") {
+		t.Fatalf("expected packed zip archive, got path=%q exists=%v", sw.ArchivePath, sw.ArchiveExists)
+	}
+	// 原文件夹与原文件保持原样不被改动或删除
+	if _, err := os.Stat(mainSrcExe); err != nil {
+		t.Fatalf("source directory must remain intact: %v", err)
+	}
+
+	// 验证生成的 ZIP 归档可正常重托管恢复
+	if err := os.RemoveAll(sw.InstallPath); err != nil {
+		t.Fatal(err)
+	}
+	rehostRes := svc.RehostSoftware(sw)
+	if rehostRes.Type != AddNeedsSelection && rehostRes.Type != AddSuccess {
+		t.Fatalf("expected rehost from packed zip to succeed or prompt exe, got type=%v err=%v", rehostRes.Type, rehostRes.Err)
+	}
+	if rehostRes.Type == AddNeedsSelection {
+		if err := svc.CompleteSoftwareRehost(sw.ID, sw.InstallPath, sw.ArchivePath, wantExe); err != nil {
+			t.Fatalf("CompleteSoftwareRehost failed: %v", err)
+		}
+	}
+
+	// 4. 重复添加同名目录 -> 触发 AddDuplicate，验证重命名与覆盖保留启动配置
+	if err := svc.UpdateSoftwareLaunchConfig(sw.ID, "--portable", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	dupRes := svc.AddSoftwareFromDirectory(srcDir, AddDirectoryOptions{
+		CustomName:             "SyMenu",
+		PreferredExecutableRel: "helper.exe",
+		CreateArchive:          true,
+	})
+	if dupRes.Type != AddDuplicate || dupRes.DuplicateInfo == nil {
+		t.Fatalf("expected AddDuplicate, got type=%v err=%v", dupRes.Type, dupRes.Err)
+	}
+	if dupRes.DuplicateInfo.SourceType != SourceDirectory || !dupRes.DuplicateInfo.CreateArchive || dupRes.DuplicateInfo.PreferredExecutableRel != "helper.exe" {
+		t.Fatalf("unexpected DuplicateInfo: %+v", dupRes.DuplicateInfo)
+	}
+
+	// 4a. 重命名保留两者（不再循环触发冲突）
+	renameRes := svc.ResolveDuplicateAddition(*dupRes.DuplicateInfo, false, "SyMenuCopy")
+	if renameRes.Type != AddSuccess {
+		t.Fatalf("expected rename ResolveDuplicateAddition AddSuccess, got type=%v err=%v", renameRes.Type, renameRes.Err)
+	}
+
+	// 4b. 覆盖原条目并保留 LaunchArgs 与自定义目标名
+	overRes := svc.ResolveDuplicateAddition(*dupRes.DuplicateInfo, true, "")
+	if overRes.Type != AddSuccess {
+		t.Fatalf("expected overwrite ResolveDuplicateAddition AddSuccess, got type=%v err=%v", overRes.Type, overRes.Err)
+	}
+	list, err = svc.LoadManagedSoftware()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 managed entries after rename+overwrite, got %d err=%v", len(list), err)
+	}
+	var foundOverwritten *model.Software
+	for i := range list {
+		if list[i].Name == "SyMenu" {
+			foundOverwritten = &list[i]
+		}
+	}
+	if foundOverwritten == nil || foundOverwritten.LaunchArgs != "--portable" || !strings.EqualFold(filepath.Base(foundOverwritten.ExecutablePath), "helper.exe") {
+		t.Fatalf("expected overwritten SyMenu preserving LaunchArgs and helper.exe, got %+v", foundOverwritten)
+	}
+
+	// 5. 不打包 ZIP 归档的文件夹纳管
+	noArchRes := svc.AddSoftwareFromDirectory(srcDir, AddDirectoryOptions{
+		CustomName:             "SyMenuNoZip",
+		PreferredExecutableRel: "SyMenu.exe",
+		CreateArchive:          false,
+	})
+	if noArchRes.Type != AddSuccess {
+		t.Fatalf("expected AddSuccess without archive, got type=%v err=%v", noArchRes.Type, noArchRes.Err)
+	}
+	list, _ = svc.LoadManagedSoftware()
+	var foundNoZip *model.Software
+	for i := range list {
+		if list[i].Name == "SyMenuNoZip" {
+			foundNoZip = &list[i]
+		}
+	}
+	if foundNoZip == nil || foundNoZip.ArchivePath != "" || foundNoZip.ArchiveExists {
+		t.Fatalf("expected no archive when CreateArchive=false, got %+v", foundNoZip)
+	}
+}

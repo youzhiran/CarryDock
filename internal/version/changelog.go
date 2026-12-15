@@ -26,6 +26,13 @@ func EmbeddedChangelog() string {
 	return md
 }
 
+// ChangelogEntry 表示内置 CHANGELOG.md 中的单条已发布版本记录。
+type ChangelogEntry struct {
+	Version string
+	Date    string
+	Body    string
+}
+
 type changelogSection struct {
 	version string
 	date    string
@@ -126,6 +133,23 @@ func ExtractVersionChangelog(changelogMD, targetVer string) (matchedVer, date, b
 		}
 	}
 	return "", "", "", false
+}
+
+// ParseEmbeddedChangelogs 提取内置 CHANGELOG.md 中所有非空已发布版本记录（按文档顺序，跳过 Unreleased）。
+func ParseEmbeddedChangelogs(changelogMD string) []ChangelogEntry {
+	sections := parseChangelogSections(changelogMD)
+	out := make([]ChangelogEntry, 0, len(sections))
+	for _, s := range sections {
+		if strings.EqualFold(s.version, "Unreleased") || s.body == "" {
+			continue
+		}
+		out = append(out, ChangelogEntry{
+			Version: s.version,
+			Date:    s.date,
+			Body:    s.body,
+		})
+	}
+	return out
 }
 
 // ExtractLatestRecordedChangelog 提取内置更新日志中最近一条非空版本记录（优先取有内容的 Unreleased）。

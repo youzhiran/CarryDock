@@ -15,6 +15,7 @@ import (
 	"carrydock/internal/launcher"
 	"carrydock/internal/logger"
 	"carrydock/internal/settings"
+	"carrydock/internal/updater"
 	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
@@ -958,6 +959,12 @@ func (a *App) settingsAboutCardView(c *ui.Context) {
 			}).OnClick(func() {
 				a.openChangelogModal(changelogModeLatest)
 			})
+			ui.Button("").Key("set-changelog-all").Label(tr.SettingsAllChangelog).Children(func() {
+				ui.Icon(iconList).Style(style.FontSize(14), style.NoShrink(true))
+				ui.Text(tr.SettingsAllChangelog).Style(style.SingleLine(true))
+			}).OnClick(func() {
+				a.openChangelogModal(changelogModeAll)
+			})
 		})
 
 		ui.Divider().Style(style.Background(p.cardBorder))
@@ -1663,7 +1670,7 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		hasUpdate, info, err := a.updaterSvc.CheckForUpdate(ctx, forceReinstall)
+		res, err := a.updaterSvc.CheckForUpdateDetail(ctx, forceReinstall)
 		a.update(func() {
 			defer func() {
 				a.bumpUpdate()
@@ -1681,8 +1688,17 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				a.toast(tr.Error, err.Error())
 				return
 			}
+			if res != nil && len(res.Releases) > 0 {
+				a.applyRemoteReleases(res.Releases)
+			}
+			var info *updater.ReleaseInfo
+			hasUpdate := false
+			if res != nil {
+				hasUpdate = res.HasUpdate
+				info = res.Latest
+			}
 			if info != nil {
-				cachedCopy := *info
+				cachedCopy := cloneReleaseInfo(*info)
 				a.latestReleaseCache = &cachedCopy
 			}
 			if !hasUpdate || info == nil {
@@ -1695,9 +1711,10 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				return
 			}
 
-			infoCopy := *info
+			infoCopy := cloneReleaseInfo(*info)
 			if !forceReinstall {
-				a.availableUpdate = &infoCopy
+				availCopy := cloneReleaseInfo(infoCopy)
+				a.availableUpdate = &availCopy
 			}
 			if silent && a.anyModalOpen() {
 				a.toast(tr.UpdateAvailableTitle, i18n.Fmt(tr.UpdateNewVersionFmt, info.Version))

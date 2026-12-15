@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,16 +22,30 @@ import (
 	"github.com/egoist/mygo/netproxy"
 )
 
-const defaultGitHubReleaseURL = "https://api.github.com/repos/youzhiran/CarryDock/releases/latest"
+const (
+	defaultGitHubReleaseURL = "https://api.github.com/repos/youzhiran/CarryDock/releases/latest"
+	defaultReleasesPerPage  = 20
+	maxReleasesPerPage      = 100
+)
 
 // ReleaseInfo 描述远程发行版信息。
 type ReleaseInfo struct {
-	Version     string
-	Changelog   string
-	PublishedAt string
-	HTMLURL     string
-	DownloadURL string
-	AssetName   string
+	Version         string
+	Name            string
+	Changelog       string
+	PublishedAt     string
+	HTMLURL         string
+	DownloadURL     string
+	AssetName       string
+	IncludedUpdates []ReleaseInfo // 跨版本更新时包含的各待更新版本详情（按版本从新到旧排列）
+}
+
+// UpdateCheckResult 描述一次更新检查的完整结果，包含最新版本、跨越的待更新版本列表及近期正式发行版列表。
+type UpdateCheckResult struct {
+	HasUpdate bool
+	Latest    *ReleaseInfo
+	Pending   []ReleaseInfo
+	Releases  []ReleaseInfo
 }
 
 // Service 负责 GitHub Release 版本检查、更新包下载（支持取消与系统代理）及安全替换安装。
@@ -63,26 +78,90 @@ func NewServiceWithEndpoint(repoURL string, client *http.Client) *Service {
 }
 
 // CheckForUpdate 仅发起一次网络请求获取远程版本并与当前版本比对。
-// 修复了原版一次检查请求两次 GitHub API、以及无 +buildNumber 后缀时无法判断更新的问题。
+// 命中跨版本更新时会在返回的 ReleaseInfo.IncludedUpdates 中附带所有待更新版本详情。
 func (s *Service) CheckForUpdate(ctx context.Context, forceReinstall bool) (hasUpdate bool, info *ReleaseInfo, err error) {
-	logger.Info("开始检查应用更新: 当前版本=%s (强制重装=%v)", version.FullVersion(), forceReinstall)
-	info, err = s.fetchReleaseFromURL(ctx, s.repoURL, true)
+	res, err := s.CheckForUpdateDetail(ctx, forceReinstall)
 	if err != nil {
-		logger.Warn("检查应用更新失败: %v", err)
 		return false, nil, err
 	}
-	if forceReinstall {
-		logger.Info("准备重新安装最新版本: %s (%s)", info.Version, info.AssetName)
-		return true, info, nil
+	return res.HasUpdate, res.Latest, nil
+}
+
+// CheckForUpdateDetail 一次性拉取近期发行版列表，返回最新版本、跨版本待更新日志以及完整近期版本列表。
+func (s *Service) CheckForUpdateDetail(ctx context.Context, forceReinstall bool) (*UpdateCheckResult, error) {
+	curVer := version.FullVersion()
+	logger.Info("开始检查应用更新: 当前版本=%s (强制重装=%v)", curVer, forceReinstall)
+
+	releases, err := s.FetchReleases(ctx, defaultReleasesPerPage)
+	if err != nil {
+		logger.Warn("检查应用更新失败: %v", err)
+		return nil, err
 	}
-	hasUpdate = IsNewerVersion(version.FullVersion(), info.Version)
-	logger.Info("检查应用更新完成: 远程版本=%s, 是否有更新=%v", info.Version, hasUpdate)
-	return hasUpdate, info, nil
+	if len(releases) == 0 {
+		err = fmt.Errorf("未找到可用的 GitHub Release 版本")
+		logger.Warn("检查应用更新失败: %v", err)
+		return nil, err
+	}
+
+	latest := pickLatestRelease(releases)
+	if latest.DownloadURL == "" {
+		err = fmt.Errorf("GitHub Release (%s) 中未找到 Windows 更新包", latest.Version)
+		logger.Warn("检查应用更新失败: %v", err)
+		return nil, err
+	}
+
+	pending := FilterNewerReleases(curVer, releases)
+	latestIsNewer := IsNewerVersion(curVer, latest.Version)
+	if latestIsNewer && len(pending) == 0 {
+		pending = []ReleaseInfo{stripIncludedUpdates(latest)}
+	}
+
+	latestCopy := stripIncludedUpdates(latest)
+	if len(pending) > 0 {
+		latestCopy.IncludedUpdates = cloneReleaseSlice(pending)
+	}
+
+	hasUpdate := forceReinstall || latestIsNewer
+	if forceReinstall {
+		logger.Info("准备重新安装最新版本: %s (%s)", latestCopy.Version, latestCopy.AssetName)
+	} else {
+		logger.Info("检查应用更新完成: 远程版本=%s, 是否有更新=%v, 跨越版本数=%d", latestCopy.Version, hasUpdate, len(pending))
+	}
+
+	return &UpdateCheckResult{
+		HasUpdate: hasUpdate,
+		Latest:    &latestCopy,
+		Pending:   pending,
+		Releases:  releases,
+	}, nil
 }
 
 // FetchLatestRelease 获取最新发行版元数据与更新日志（不强制要求包含 Windows 安装包附件）。
 func (s *Service) FetchLatestRelease(ctx context.Context) (*ReleaseInfo, error) {
 	return s.fetchReleaseFromURL(ctx, s.repoURL, false)
+}
+
+// FetchReleases 一次性从 GitHub Releases 列表 API 获取近期多个正式发行版（自动跳过草稿与预发布版本）。
+// 若自定义端点仅支持 /releases/latest 单条接口，会在遇到 404 时自动回退。
+func (s *Service) FetchReleases(ctx context.Context, limit int) ([]ReleaseInfo, error) {
+	listURL, canFallbackLatest := buildReleasesListURL(s.repoURL, limit)
+	releases, statusCode, err := s.fetchReleasesFromURL(ctx, listURL)
+	if err != nil {
+		if canFallbackLatest && statusCode == http.StatusNotFound {
+			info, fallbackErr := s.fetchReleaseFromURL(ctx, s.repoURL, false)
+			if fallbackErr != nil {
+				return nil, fallbackErr
+			}
+			return []ReleaseInfo{*info}, nil
+		}
+		return nil, err
+	}
+	if len(releases) == 0 && canFallbackLatest {
+		if info, fallbackErr := s.fetchReleaseFromURL(ctx, s.repoURL, false); fallbackErr == nil && info != nil {
+			return []ReleaseInfo{*info}, nil
+		}
+	}
+	return releases, nil
 }
 
 // FetchReleaseByTag 按版本号获取对应 GitHub Release Tag 的发行版信息与更新日志。
@@ -109,6 +188,43 @@ func (s *Service) FetchReleaseByTag(ctx context.Context, targetVersion string) (
 	return nil, lastErr
 }
 
+func buildReleasesListURL(repoURL string, perPage int) (listURL string, canFallbackLatest bool) {
+	if perPage <= 0 {
+		perPage = defaultReleasesPerPage
+	}
+	if perPage > maxReleasesPerPage {
+		perPage = maxReleasesPerPage
+	}
+	trimmed := strings.TrimSpace(repoURL)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		noSlash := strings.TrimRight(trimmed, "/")
+		if strings.HasSuffix(noSlash, "/latest") {
+			return fmt.Sprintf("%s?per_page=%d", strings.TrimSuffix(noSlash, "/latest"), perPage), true
+		}
+		return trimmed, false
+	}
+
+	cleanPath := strings.TrimRight(u.Path, "/")
+	if strings.HasSuffix(cleanPath, "/latest") {
+		u.Path = strings.TrimSuffix(cleanPath, "/latest")
+		q := u.Query()
+		q.Set("per_page", strconv.Itoa(perPage))
+		u.RawQuery = q.Encode()
+		return u.String(), true
+	}
+	if strings.HasSuffix(cleanPath, "/releases") {
+		u.Path = cleanPath
+		q := u.Query()
+		if q.Get("per_page") == "" {
+			q.Set("per_page", strconv.Itoa(perPage))
+			u.RawQuery = q.Encode()
+		}
+		return u.String(), false
+	}
+	return trimmed, false
+}
+
 func buildTagReleaseURL(repoURL, tag string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(repoURL), "/")
 	escaped := url.PathEscape(tag)
@@ -118,12 +234,143 @@ func buildTagReleaseURL(repoURL, tag string) string {
 	return trimmed + "/tags/" + escaped
 }
 
-func (s *Service) fetchReleaseFromURL(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, error) {
-	info, _, err := s.fetchReleaseWithStatus(ctx, rawURL, requireAsset)
-	return info, err
+type githubReleasePayload struct {
+	TagName     string `json:"tag_name"`
+	Name        string `json:"name"`
+	Body        string `json:"body"`
+	PublishedAt string `json:"published_at"`
+	HTMLURL     string `json:"html_url"`
+	Draft       bool   `json:"draft"`
+	Prerelease  bool   `json:"prerelease"`
+	Assets      []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
 }
 
-func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, int, error) {
+func releaseInfoFromPayload(rel githubReleasePayload) ReleaseInfo {
+	publishedDate := strings.TrimSpace(rel.PublishedAt)
+	if parsed, err := time.Parse(time.RFC3339, publishedDate); err == nil {
+		publishedDate = parsed.In(time.Local).Format("2006-01-02")
+	}
+	ver := strings.TrimSpace(rel.TagName)
+	if ver == "" {
+		ver = strings.TrimSpace(rel.Name)
+	}
+	info := ReleaseInfo{
+		Version:     ver,
+		Name:        strings.TrimSpace(rel.Name),
+		Changelog:   rel.Body,
+		PublishedAt: publishedDate,
+		HTMLURL:     strings.TrimSpace(rel.HTMLURL),
+	}
+	for _, asset := range rel.Assets {
+		lower := strings.ToLower(asset.Name)
+		if strings.HasSuffix(lower, ".zip") || strings.Contains(lower, "windows") {
+			info.DownloadURL = asset.BrowserDownloadURL
+			info.AssetName = asset.Name
+			break
+		}
+	}
+	return info
+}
+
+func parseReleasesJSON(body []byte) ([]ReleaseInfo, error) {
+	trimmed := strings.TrimSpace(string(body))
+	if trimmed == "" {
+		return nil, fmt.Errorf("GitHub Release 响应为空")
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var payloads []githubReleasePayload
+		if err := json.Unmarshal([]byte(trimmed), &payloads); err != nil {
+			return nil, fmt.Errorf("解析 GitHub Releases 列表响应失败: %w", err)
+		}
+		out := make([]ReleaseInfo, 0, len(payloads))
+		for _, rel := range payloads {
+			if rel.Draft || rel.Prerelease {
+				continue
+			}
+			info := releaseInfoFromPayload(rel)
+			if info.Version == "" {
+				continue
+			}
+			out = append(out, info)
+		}
+		sortReleasesDescending(out)
+		return out, nil
+	}
+
+	var single githubReleasePayload
+	if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
+		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
+	}
+	if single.Draft || single.Prerelease {
+		return nil, nil
+	}
+	info := releaseInfoFromPayload(single)
+	if info.Version == "" {
+		return nil, nil
+	}
+	return []ReleaseInfo{info}, nil
+}
+
+func stripIncludedUpdates(r ReleaseInfo) ReleaseInfo {
+	r.IncludedUpdates = nil
+	return r
+}
+
+func cloneReleaseSlice(in []ReleaseInfo) []ReleaseInfo {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ReleaseInfo, len(in))
+	for i, r := range in {
+		out[i] = stripIncludedUpdates(r)
+	}
+	return out
+}
+
+func sortReleasesDescending(releases []ReleaseInfo) {
+	sort.SliceStable(releases, func(i, j int) bool {
+		return CompareVersions(releases[i].Version, releases[j].Version) > 0
+	})
+}
+
+func pickLatestRelease(releases []ReleaseInfo) ReleaseInfo {
+	best := releases[0]
+	for _, r := range releases[1:] {
+		if CompareVersions(r.Version, best.Version) > 0 {
+			best = r
+		}
+	}
+	return best
+}
+
+// FilterNewerReleases 从发行版列表中筛选出严格高于 localVer 的版本，去重并按版本号从新到旧排序。
+// 例如当前为 0.9.0+100，列表包含 103/102/101/100/99，将返回 [103, 102, 101]。
+func FilterNewerReleases(localVer string, releases []ReleaseInfo) []ReleaseInfo {
+	if len(releases) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(releases))
+	out := make([]ReleaseInfo, 0, len(releases))
+	for _, r := range releases {
+		ver := strings.TrimSpace(r.Version)
+		if ver == "" || !IsNewerVersion(localVer, ver) {
+			continue
+		}
+		key := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(ver, "v"), "V"))
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, stripIncludedUpdates(r))
+	}
+	sortReleasesDescending(out)
+	return out
+}
+
+func (s *Service) doGitHubGet(ctx context.Context, rawURL string, maxBytes int64) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, 0, err
@@ -137,7 +384,7 @@ func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, req
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
@@ -150,60 +397,75 @@ func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, req
 		}
 		return nil, resp.StatusCode, fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
 	}
+	return body, resp.StatusCode, nil
+}
 
-	var release struct {
-		TagName     string `json:"tag_name"`
-		Body        string `json:"body"`
-		PublishedAt string `json:"published_at"`
-		HTMLURL     string `json:"html_url"`
-		Assets      []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
+func (s *Service) fetchReleasesFromURL(ctx context.Context, rawURL string) ([]ReleaseInfo, int, error) {
+	body, statusCode, err := s.doGitHubGet(ctx, rawURL, 4<<20)
+	if err != nil {
+		return nil, statusCode, err
 	}
+	releases, err := parseReleasesJSON(body)
+	if err != nil {
+		return nil, statusCode, err
+	}
+	return releases, statusCode, nil
+}
+
+func (s *Service) fetchReleaseFromURL(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, error) {
+	info, _, err := s.fetchReleaseWithStatus(ctx, rawURL, requireAsset)
+	return info, err
+}
+
+func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, requireAsset bool) (*ReleaseInfo, int, error) {
+	body, statusCode, err := s.doGitHubGet(ctx, rawURL, 2<<20)
+	if err != nil {
+		return nil, statusCode, err
+	}
+
+	var release githubReleasePayload
 	if err := json.Unmarshal(body, &release); err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
+		return nil, statusCode, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
 	}
 
-	publishedDate := strings.TrimSpace(release.PublishedAt)
-	if parsed, err := time.Parse(time.RFC3339, publishedDate); err == nil {
-		publishedDate = parsed.In(time.Local).Format("2006-01-02")
+	info := releaseInfoFromPayload(release)
+	if requireAsset && info.DownloadURL == "" {
+		return nil, statusCode, fmt.Errorf("GitHub Release (%s) 中未找到 Windows 更新包", release.TagName)
 	}
-
-	info := &ReleaseInfo{
-		Version:     release.TagName,
-		Changelog:   release.Body,
-		PublishedAt: publishedDate,
-		HTMLURL:     strings.TrimSpace(release.HTMLURL),
-	}
-	for _, asset := range release.Assets {
-		lower := strings.ToLower(asset.Name)
-		if strings.HasSuffix(lower, ".zip") || strings.Contains(lower, "windows") {
-			info.DownloadURL = asset.BrowserDownloadURL
-			info.AssetName = asset.Name
-			return info, resp.StatusCode, nil
-		}
-	}
-	if requireAsset {
-		return nil, resp.StatusCode, fmt.Errorf("GitHub Release (%s) 中未找到 Windows 更新包", release.TagName)
-	}
-	return info, resp.StatusCode, nil
+	return &info, statusCode, nil
 }
 
 var buildNumberRe = regexp.MustCompile(`\+(\d+)$`)
 
-// IsNewerVersion 比较本地与远程版本号；同时支持 +buildNumber 及 SemVer (x.y.z)。
-func IsNewerVersion(localVer, remoteVer string) bool {
-	lm := buildNumberRe.FindStringSubmatch(strings.TrimSpace(localVer))
-	rm := buildNumberRe.FindStringSubmatch(strings.TrimSpace(remoteVer))
-	if len(lm) == 2 && len(rm) == 2 {
-		lb, _ := strconv.Atoi(lm[1])
-		rb, _ := strconv.Atoi(rm[1])
-		if rb != lb {
-			return rb > lb
+// CompareVersions 比较两个版本号大小；返回 >0 表示 a > b，<0 表示 a < b，0 表示相等。
+// 当双方均携带 +buildNumber 时优先比较构建号，否则回退比较 SemVer (x.y.z)。
+func CompareVersions(a, b string) int {
+	am := buildNumberRe.FindStringSubmatch(strings.TrimSpace(a))
+	bm := buildNumberRe.FindStringSubmatch(strings.TrimSpace(b))
+	if len(am) == 2 && len(bm) == 2 {
+		ab, _ := strconv.Atoi(am[1])
+		bb, _ := strconv.Atoi(bm[1])
+		if ab != bb {
+			if ab > bb {
+				return 1
+			}
+			return -1
 		}
 	}
-	return compareSemver(remoteVer, localVer) > 0
+	return compareSemver(a, b)
+}
+
+// IsNewerVersion 比较本地与远程版本号；同时支持 +buildNumber 及 SemVer (x.y.z)。
+func IsNewerVersion(localVer, remoteVer string) bool {
+	return CompareVersions(remoteVer, localVer) > 0
+}
+
+// IsSameVersion 判断两个版本号是否等价（忽略 v 前缀差异）。
+func IsSameVersion(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	return CompareVersions(a, b) == 0
 }
 
 func parseSemver(v string) [3]int {
