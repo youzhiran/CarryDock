@@ -21,6 +21,17 @@ func TestIsNewerVersion(t *testing.T) {
 		{"0.8.4", "v0.9.0", true},
 		{"0.9.0", "v0.8.9", false},
 		{"1.0.0", "v1.0.1", true},
+		{"0.9.7+112", "v0.9.8-beta.1+113", true},
+		{"0.9.7+112", "v0.9.7+113-beta", true},
+		{"0.9.8+113-beta.1", "v0.9.8+113-beta.2", true},
+		{"0.9.8+113-beta.2", "v0.9.8+113", true},
+		{"0.9.8+113", "v0.9.8+113-beta.2", false},
+		{"0.9.8-beta.2", "v0.9.8-beta.10", true},
+		{"0.9.8-rc2", "v0.9.8-rc10", true},
+		{"0.9.8-alpha.1", "v0.9.8-beta.1", true},
+		{"0.9.8-beta.1", "v0.9.8-rc.1", true},
+		{"0.9.8-rc.1", "v0.9.8", true},
+		{"0.9.8", "v0.9.8-rc.1", false},
 	}
 	for _, tc := range cases {
 		if got := IsNewerVersion(tc.local, tc.remote); got != tc.want {
@@ -438,5 +449,107 @@ func TestFetchReleasesAndMultiVersionCheckForUpdate(t *testing.T) {
 		if res.Latest.IncludedUpdates[i].Version != want {
 			t.Fatalf("IncludedUpdates[%d] = %q, want %q", i, res.Latest.IncludedUpdates[i].Version, want)
 		}
+	}
+}
+
+func TestCheckForUpdateWithPrereleaseOptions(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/releases" {
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	svc := NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+
+	// 场景 1：同时存在更新的测试版与更新的正式版，以及草稿
+	body = `[
+		{
+			"tag_name": "v99.4.0+9904-beta",
+			"body": "### 9904 测试版\n- 实验特性",
+			"published_at": "2026-12-15T10:00:00Z",
+			"prerelease": true,
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/beta.zip"}]
+		},
+		{
+			"tag_name": "v99.3.0+9903",
+			"body": "### 9903 正式版",
+			"published_at": "2026-12-13T10:00:00Z",
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/103.zip"}]
+		},
+		{
+			"tag_name": "v0.0.1+1",
+			"body": "旧版本",
+			"published_at": "2026-01-01T10:00:00Z",
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/old.zip"}]
+		},
+		{
+			"tag_name": "v99.9.0+9999",
+			"body": "草稿不应出现",
+			"draft": true,
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/draft.zip"}]
+		}
+	]`
+
+	stableRes, err := svc.CheckForUpdateWithOptions(context.Background(), CheckOptions{IncludePrerelease: false})
+	if err != nil {
+		t.Fatalf("CheckForUpdateWithOptions(stable) failed: %v", err)
+	}
+	if !stableRes.HasUpdate || stableRes.Latest == nil || stableRes.Latest.Version != "v99.3.0+9903" || stableRes.Latest.Prerelease {
+		t.Fatalf("expected stable v99.3.0+9903 when prerelease disabled, got %+v", stableRes)
+	}
+	if len(stableRes.Releases) != 2 {
+		t.Fatalf("expected 2 stable releases, got %d", len(stableRes.Releases))
+	}
+
+	betaRes, err := svc.CheckForUpdateWithOptions(context.Background(), CheckOptions{IncludePrerelease: true})
+	if err != nil {
+		t.Fatalf("CheckForUpdateWithOptions(prerelease) failed: %v", err)
+	}
+	if !betaRes.HasUpdate || betaRes.Latest == nil || betaRes.Latest.Version != "v99.4.0+9904-beta" || !betaRes.Latest.Prerelease {
+		t.Fatalf("expected prerelease v99.4.0+9904-beta when prerelease enabled, got %+v", betaRes)
+	}
+	if len(betaRes.Releases) != 3 {
+		t.Fatalf("expected 3 non-draft releases (including prerelease), got %d", len(betaRes.Releases))
+	}
+	if len(betaRes.Pending) != 2 || betaRes.Pending[0].Version != "v99.4.0+9904-beta" || betaRes.Pending[1].Version != "v99.3.0+9903" {
+		t.Fatalf("unexpected pending list with prerelease enabled: %+v", betaRes.Pending)
+	}
+
+	// 场景 2：仅测试版高于当前版本时，默认不提示更新，开启后提示更新
+	body = `[
+		{
+			"tag_name": "v99.5.0-beta.1+9905",
+			"body": "### 9905 测试版",
+			"published_at": "2026-12-16T10:00:00Z",
+			"prerelease": true,
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/9905.zip"}]
+		},
+		{
+			"tag_name": "v0.0.1+1",
+			"body": "旧正式版",
+			"published_at": "2026-01-01T10:00:00Z",
+			"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/1.zip"}]
+		}
+	]`
+
+	stableOnly, err := svc.CheckForUpdateWithOptions(context.Background(), CheckOptions{IncludePrerelease: false})
+	if err != nil {
+		t.Fatalf("CheckForUpdateWithOptions(stable-only) failed: %v", err)
+	}
+	if stableOnly.HasUpdate {
+		t.Fatalf("expected HasUpdate=false when only prerelease is newer and prerelease check is disabled, got %+v", stableOnly)
+	}
+
+	withBeta, err := svc.CheckForUpdateWithOptions(context.Background(), CheckOptions{IncludePrerelease: true})
+	if err != nil {
+		t.Fatalf("CheckForUpdateWithOptions(with-beta) failed: %v", err)
+	}
+	if !withBeta.HasUpdate || withBeta.Latest == nil || withBeta.Latest.Version != "v99.5.0-beta.1+9905" || !withBeta.Latest.Prerelease {
+		t.Fatalf("expected prerelease update detected when enabled, got %+v", withBeta)
 	}
 }

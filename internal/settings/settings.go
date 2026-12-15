@@ -26,6 +26,7 @@ const (
 	KeyThemeMode               = "theme_mode"
 	KeyThemeColor              = "theme_color"
 	KeyCheckUpdateOnStartup    = "check_update_on_startup"
+	KeyCheckPrereleaseUpdates  = "check_prerelease_updates"
 	KeyUseRelativePaths        = "use_relative_paths"
 	KeyLauncherEnabled         = "launcher_enabled"
 	KeyLauncherHotkey          = "launcher_hotkey"
@@ -44,6 +45,7 @@ const (
 	DefaultLanguage                 = "zh_CN"
 	DefaultFontFamily               = ""
 	DefaultCheckUpdateOnStartup     = true
+	DefaultCheckPrereleaseUpdates   = false
 	DefaultUseRelativePaths         = false
 	DefaultLauncherEnabled          = true
 	DefaultLauncherHotkey           = "Alt+Space"
@@ -715,6 +717,18 @@ func (s *Service) GetCheckUpdateOnStartup() bool {
 
 func (s *Service) SaveCheckUpdateOnStartup(enabled bool) error {
 	return s.store.Set(KeyCheckUpdateOnStartup, enabled)
+}
+
+func (s *Service) GetCheckPrereleaseUpdates() bool {
+	v, ok := s.store.GetBool(KeyCheckPrereleaseUpdates)
+	if !ok {
+		return DefaultCheckPrereleaseUpdates
+	}
+	return v
+}
+
+func (s *Service) SaveCheckPrereleaseUpdates(enabled bool) error {
+	return s.store.Set(KeyCheckPrereleaseUpdates, enabled)
 }
 
 func (s *Service) GetLauncherEnabled() bool {

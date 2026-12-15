@@ -1090,7 +1090,14 @@ func (a *App) updateModalView() {
 			}),
 		).Children(func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Wrap(true)).Children(func() {
-				ui.Text(i18n.Fmt(tr.UpdateNewVersionFmt, info.Version)).Style(style.FontSize(16), style.FontWeight(style.Bold))
+				titleFmt := tr.UpdateNewVersionFmt
+				if info.Prerelease {
+					titleFmt = tr.UpdateNewPrereleaseVersionFmt
+				}
+				ui.Text(i18n.Fmt(titleFmt, info.Version)).Style(style.FontSize(16), style.FontWeight(style.Bold))
+				if info.Prerelease {
+					pillBadge(tr.UpdatePrereleaseBadge, p.warningTint, style.Palette.Warning)
+				}
 				if isMultiVersion {
 					pillBadge(i18n.Fmt(tr.UpdateMultiVersionBadgeFmt, len(notesReleases)), p.accentTint, style.Palette.Accent)
 				} else if info.PublishedAt != "" {
@@ -1140,6 +1147,9 @@ func (a *App) updateModalView() {
 									verFg = style.Palette.Accent
 								}
 								pillBadge(rel.Version, verBg, verFg)
+								if rel.Prerelease {
+									pillBadge(tr.UpdatePrereleaseBadge, p.warningTint, style.Palette.Warning)
+								}
 								if isLatest {
 									pillBadge(tr.ChangelogLatestBadge, p.accentTint, style.Palette.Accent)
 								}

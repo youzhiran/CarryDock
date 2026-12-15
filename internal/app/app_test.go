@@ -3139,3 +3139,146 @@ func TestSoftwareSettingsPortableDataIsolation(t *testing.T) {
 		t.Fatalf("expected isolated data dir %q deleted along with software, stat err=%v", wantDir, err)
 	}
 }
+
+func TestPrereleaseUpdateSettingAndFlow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/releases" {
+			_, _ = w.Write([]byte(`[
+				{
+					"tag_name": "v99.5.0-beta.1+9905",
+					"body": "### 测试版亮点\n- 新增实验功能",
+					"published_at": "2026-12-16T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v99.5.0-beta.1%2B9905",
+					"prerelease": true,
+					"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/beta9905.zip"}]
+				},
+				{
+					"tag_name": "v0.0.1+1",
+					"body": "旧正式版",
+					"published_at": "2026-01-01T10:00:00Z",
+					"html_url": "https://github.com/youzhiran/CarryDock/releases/tag/v0.0.1%2B1",
+					"assets": [{"name": "CarryDock-windows-amd64.zip", "browser_download_url": "https://example.com/1.zip"}]
+				}
+			]`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	setSvc := settings.NewService(store)
+	swSvc := software.NewService(setSvc)
+	updSvc := updater.NewServiceWithEndpoint(srv.URL+"/releases/latest", srv.Client())
+	a := New(setSvc, swSvc, updSvc, nil)
+	t.Cleanup(a.WaitBackground)
+
+	// 1. 默认关闭检测测试版更新，启动检查不应提示测试版
+	if a.setCheckPrerelease.Peek() || setSvc.GetCheckPrereleaseUpdates() {
+		t.Fatalf("expected prerelease update check disabled by default")
+	}
+
+	var tt *ui.Tester
+	doneCh := make(chan struct{}, 4)
+	a.onUpdateCheckDone = func() { doneCh <- struct{}{} }
+	waitCheck := func() {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if tt != nil {
+				tt.Frame()
+			}
+			select {
+			case <-doneCh:
+				return
+			default:
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		t.Fatal("timed out waiting for update check")
+	}
+
+	a.checkUpdateOnStartupIfEnabled()
+	waitCheck()
+	if a.availableUpdate != nil || a.updateModalOpen.Peek() {
+		t.Fatalf("expected prerelease ignored by default, avail=%+v modal=%v", a.availableUpdate, a.updateModalOpen.Peek())
+	}
+
+	// 2. 在设置页「日志与关于」中开启「检测测试版更新」开关并持久化
+	a.page.Set(pageSettings)
+	tt = ui.NewTester(a.View, 1020, 760)
+	clickLabel(t, tt, "日志与关于")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 720)
+	tt.Frame()
+
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "检测测试版更新")
+	if !ok {
+		t.Fatalf("expected RoleSwitch '检测测试版更新' in Settings view, texts: %q", tt.Texts())
+	}
+	waitPersisted := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if setSvc.GetCheckPrereleaseUpdates() == want {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for persisted CheckPrereleaseUpdates=%v, got %v", want, setSvc.GetCheckPrereleaseUpdates())
+	}
+
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	tt.Frame()
+	if !a.setCheckPrerelease.Peek() {
+		t.Fatalf("expected setCheckPrerelease toggled on")
+	}
+	waitPersisted(true)
+
+	// 3. 开启后手动检查更新应检测到测试版，更新弹窗与侧边栏均显示测试版标识
+	a.startCheckForUpdate(false, false)
+	waitCheck()
+	tt.Frame()
+
+	if a.availableUpdate == nil || a.availableUpdate.Version != "v99.5.0-beta.1+9905" || !a.availableUpdate.Prerelease {
+		t.Fatalf("expected prerelease availableUpdate detected, got %+v", a.availableUpdate)
+	}
+	if !a.updateModalOpen.Peek() {
+		t.Fatalf("expected update modal opened for prerelease")
+	}
+	for _, want := range []string{"发现新测试版：v99.5.0-beta.1+9905", "测试版", "新增实验功能"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in prerelease update modal, texts: %q", want, tt.Texts())
+		}
+	}
+
+	clickLabel(t, tt, "取消")
+	if !tt.HasText("有测试版") {
+		t.Fatalf("expected sidebar prerelease badge '有测试版', texts: %q", tt.Texts())
+	}
+
+	// 4. 在更新日志「全部版本」中也应展示测试版徽标
+	a.openChangelogModal(changelogModeAll)
+	tt.Frame()
+	if !tt.HasText("v99.5.0-beta.1+9905") || !tt.HasText("测试版") {
+		t.Fatalf("expected prerelease entry and badge in changelog modal, texts: %q", tt.Texts())
+	}
+	clickLabel(t, tt, "关闭")
+
+	// 5. 关闭「检测测试版更新」后，测试版待更新缓存与侧边栏徽标应立即清除
+	sw, ok = tt.AccessByRole(ui.RoleSwitch, "检测测试版更新")
+	if !ok {
+		t.Fatalf("expected RoleSwitch '检测测试版更新' to still exist")
+	}
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	tt.Frame()
+	waitPersisted(false)
+
+	if a.availableUpdate != nil || a.latestReleaseCache != nil || len(a.remoteReleasesCache) != 0 {
+		t.Fatalf("expected prerelease caches cleared after toggling off, avail=%+v latest=%+v remote=%d",
+			a.availableUpdate, a.latestReleaseCache, len(a.remoteReleasesCache))
+	}
+	if tt.HasText("有测试版") {
+		t.Fatalf("expected sidebar prerelease badge removed after toggling off, texts: %q", tt.Texts())
+	}
+}

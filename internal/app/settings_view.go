@@ -71,6 +71,7 @@ func (a *App) loadSettingsSnapshot() {
 	a.setLogLevel = a.settingsSvc.GetLogLevel()
 	logger.SetLevel(a.setLogLevel)
 	a.setCheckUpdateOnStartup.Set(a.settingsSvc.GetCheckUpdateOnStartup())
+	a.setCheckPrerelease.Set(a.settingsSvc.GetCheckPrereleaseUpdates())
 
 	a.devEnabled.Set(a.settingsSvc.GetDeveloperOptionsEnabled())
 	a.useGrid = a.settingsSvc.GetUseGridLayout()
@@ -995,6 +996,33 @@ func (a *App) settingsAboutCardView(c *ui.Context) {
 
 		ui.Divider().Style(style.Background(p.cardBorder))
 
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsCheckPrereleaseUpdates).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsCheckPrereleaseUpdatesMsg).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setCheckPrerelease, "").Key("set-check-prerelease").
+				Label(tr.SettingsCheckPrereleaseUpdates).
+				OnChange(func() {
+					enabled := a.setCheckPrerelease.Peek()
+					a.invalidateRemoteReleaseCaches(enabled)
+					a.runAsync(func() {
+						if err := a.settingsSvc.SaveCheckPrereleaseUpdates(enabled); err != nil {
+							a.update(func() {
+								a.logAndToastError(a.tr().Error, err)
+							})
+							return
+						}
+						logger.Info("检测测试版更新开关变更: enabled=%v", enabled)
+						a.update(func() {
+							a.toast(a.tr().Success, a.tr().SettingsUpdateSettingsSaved)
+						})
+					})
+				})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
 		ui.Dynamic(func() {
 			_ = a.updateRev.Get()
 			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
@@ -1652,10 +1680,36 @@ func (a *App) handleVersionTap() {
 	}
 }
 
+func releaseHasPrerelease(r updater.ReleaseInfo) bool {
+	if r.Prerelease {
+		return true
+	}
+	for _, item := range r.IncludedUpdates {
+		if item.Prerelease {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) invalidateRemoteReleaseCaches(includePrerelease bool) {
+	a.remoteReleasesCache = nil
+	a.latestReleaseCache = nil
+	a.changelogLatestErr = ""
+	if !includePrerelease && a.availableUpdate != nil && releaseHasPrerelease(*a.availableUpdate) {
+		a.availableUpdate = nil
+		if a.updateInfo != nil && releaseHasPrerelease(*a.updateInfo) && !a.updateDownloading && !a.updateInstalling && !a.updateModalOpen.Peek() {
+			a.updateInfo = nil
+		}
+	}
+	a.bumpUpdate()
+}
+
 func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 	if a.updateChecking || a.updateDownloading || a.updateInstalling || a.updaterSvc == nil {
 		return
 	}
+	includePrerelease := a.setCheckPrerelease.Peek()
 	a.updateChecking = true
 	if !silent {
 		a.updateFailed = false
@@ -1670,7 +1724,10 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		res, err := a.updaterSvc.CheckForUpdateDetail(ctx, forceReinstall)
+		res, err := a.updaterSvc.CheckForUpdateWithOptions(ctx, updater.CheckOptions{
+			ForceReinstall:    forceReinstall,
+			IncludePrerelease: includePrerelease,
+		})
 		a.update(func() {
 			defer func() {
 				a.bumpUpdate()
@@ -1679,6 +1736,9 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				}
 			}()
 			a.updateChecking = false
+			if a.setCheckPrerelease.Peek() != includePrerelease {
+				return
+			}
 			tr := a.tr()
 			if err != nil {
 				if silent {
@@ -1717,7 +1777,11 @@ func (a *App) startCheckForUpdate(forceReinstall, silent bool) {
 				a.availableUpdate = &availCopy
 			}
 			if silent && a.anyModalOpen() {
-				a.toast(tr.UpdateAvailableTitle, i18n.Fmt(tr.UpdateNewVersionFmt, info.Version))
+				msgFmt := tr.UpdateNewVersionFmt
+				if info.Prerelease {
+					msgFmt = tr.UpdateNewPrereleaseVersionFmt
+				}
+				a.toast(tr.UpdateAvailableTitle, i18n.Fmt(msgFmt, info.Version))
 				return
 			}
 

@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,10 +36,17 @@ type ReleaseInfo struct {
 	HTMLURL         string
 	DownloadURL     string
 	AssetName       string
+	Prerelease      bool
 	IncludedUpdates []ReleaseInfo // 跨版本更新时包含的各待更新版本详情（按版本从新到旧排列）
 }
 
-// UpdateCheckResult 描述一次更新检查的完整结果，包含最新版本、跨越的待更新版本列表及近期正式发行版列表。
+// CheckOptions 控制更新检查策略。
+type CheckOptions struct {
+	ForceReinstall    bool
+	IncludePrerelease bool
+}
+
+// UpdateCheckResult 描述一次更新检查的完整结果，包含最新版本、跨越的待更新版本列表及近期发行版列表。
 type UpdateCheckResult struct {
 	HasUpdate bool
 	Latest    *ReleaseInfo
@@ -87,12 +93,19 @@ func (s *Service) CheckForUpdate(ctx context.Context, forceReinstall bool) (hasU
 	return res.HasUpdate, res.Latest, nil
 }
 
-// CheckForUpdateDetail 一次性拉取近期发行版列表，返回最新版本、跨版本待更新日志以及完整近期版本列表。
+// CheckForUpdateDetail 一次性拉取近期正式发行版列表，返回最新版本、跨版本待更新日志以及完整近期版本列表。
 func (s *Service) CheckForUpdateDetail(ctx context.Context, forceReinstall bool) (*UpdateCheckResult, error) {
-	curVer := version.FullVersion()
-	logger.Info("开始检查应用更新: 当前版本=%s (强制重装=%v)", curVer, forceReinstall)
+	return s.CheckForUpdateWithOptions(ctx, CheckOptions{
+		ForceReinstall: forceReinstall,
+	})
+}
 
-	releases, err := s.FetchReleases(ctx, defaultReleasesPerPage)
+// CheckForUpdateWithOptions 按指定选项一次性拉取近期发行版列表，支持可选包含测试版（预发布版）。
+func (s *Service) CheckForUpdateWithOptions(ctx context.Context, opts CheckOptions) (*UpdateCheckResult, error) {
+	curVer := version.FullVersion()
+	logger.Info("开始检查应用更新: 当前版本=%s (强制重装=%v, 包含测试版=%v)", curVer, opts.ForceReinstall, opts.IncludePrerelease)
+
+	releases, err := s.FetchReleasesWithPrerelease(ctx, defaultReleasesPerPage, opts.IncludePrerelease)
 	if err != nil {
 		logger.Warn("检查应用更新失败: %v", err)
 		return nil, err
@@ -121,11 +134,11 @@ func (s *Service) CheckForUpdateDetail(ctx context.Context, forceReinstall bool)
 		latestCopy.IncludedUpdates = cloneReleaseSlice(pending)
 	}
 
-	hasUpdate := forceReinstall || latestIsNewer
-	if forceReinstall {
-		logger.Info("准备重新安装最新版本: %s (%s)", latestCopy.Version, latestCopy.AssetName)
+	hasUpdate := opts.ForceReinstall || latestIsNewer
+	if opts.ForceReinstall {
+		logger.Info("准备重新安装最新版本: %s (%s, 预发布=%v)", latestCopy.Version, latestCopy.AssetName, latestCopy.Prerelease)
 	} else {
-		logger.Info("检查应用更新完成: 远程版本=%s, 是否有更新=%v, 跨越版本数=%d", latestCopy.Version, hasUpdate, len(pending))
+		logger.Info("检查应用更新完成: 远程版本=%s (预发布=%v), 是否有更新=%v, 跨越版本数=%d", latestCopy.Version, latestCopy.Prerelease, hasUpdate, len(pending))
 	}
 
 	return &UpdateCheckResult{
@@ -144,13 +157,22 @@ func (s *Service) FetchLatestRelease(ctx context.Context) (*ReleaseInfo, error) 
 // FetchReleases 一次性从 GitHub Releases 列表 API 获取近期多个正式发行版（自动跳过草稿与预发布版本）。
 // 若自定义端点仅支持 /releases/latest 单条接口，会在遇到 404 时自动回退。
 func (s *Service) FetchReleases(ctx context.Context, limit int) ([]ReleaseInfo, error) {
+	return s.FetchReleasesWithPrerelease(ctx, limit, false)
+}
+
+// FetchReleasesWithPrerelease 一次性从 GitHub Releases 列表 API 获取近期发行版（始终跳过草稿，按需包含预发布版本）。
+// 若自定义端点仅支持 /releases/latest 单条接口，会在遇到 404 时自动回退。
+func (s *Service) FetchReleasesWithPrerelease(ctx context.Context, limit int, includePrerelease bool) ([]ReleaseInfo, error) {
 	listURL, canFallbackLatest := buildReleasesListURL(s.repoURL, limit)
-	releases, statusCode, err := s.fetchReleasesFromURL(ctx, listURL)
+	releases, statusCode, err := s.fetchReleasesFromURL(ctx, listURL, includePrerelease)
 	if err != nil {
 		if canFallbackLatest && statusCode == http.StatusNotFound {
 			info, fallbackErr := s.fetchReleaseFromURL(ctx, s.repoURL, false)
 			if fallbackErr != nil {
 				return nil, fallbackErr
+			}
+			if info == nil || (!includePrerelease && info.Prerelease) {
+				return nil, nil
 			}
 			return []ReleaseInfo{*info}, nil
 		}
@@ -158,7 +180,9 @@ func (s *Service) FetchReleases(ctx context.Context, limit int) ([]ReleaseInfo, 
 	}
 	if len(releases) == 0 && canFallbackLatest {
 		if info, fallbackErr := s.fetchReleaseFromURL(ctx, s.repoURL, false); fallbackErr == nil && info != nil {
-			return []ReleaseInfo{*info}, nil
+			if includePrerelease || !info.Prerelease {
+				return []ReleaseInfo{*info}, nil
+			}
 		}
 	}
 	return releases, nil
@@ -263,6 +287,7 @@ func releaseInfoFromPayload(rel githubReleasePayload) ReleaseInfo {
 		Changelog:   rel.Body,
 		PublishedAt: publishedDate,
 		HTMLURL:     strings.TrimSpace(rel.HTMLURL),
+		Prerelease:  rel.Prerelease,
 	}
 	for _, asset := range rel.Assets {
 		lower := strings.ToLower(asset.Name)
@@ -275,7 +300,7 @@ func releaseInfoFromPayload(rel githubReleasePayload) ReleaseInfo {
 	return info
 }
 
-func parseReleasesJSON(body []byte) ([]ReleaseInfo, error) {
+func parseReleasesJSON(body []byte, includePrerelease bool) ([]ReleaseInfo, error) {
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
 		return nil, fmt.Errorf("GitHub Release 响应为空")
@@ -287,7 +312,7 @@ func parseReleasesJSON(body []byte) ([]ReleaseInfo, error) {
 		}
 		out := make([]ReleaseInfo, 0, len(payloads))
 		for _, rel := range payloads {
-			if rel.Draft || rel.Prerelease {
+			if rel.Draft || (!includePrerelease && rel.Prerelease) {
 				continue
 			}
 			info := releaseInfoFromPayload(rel)
@@ -304,7 +329,7 @@ func parseReleasesJSON(body []byte) ([]ReleaseInfo, error) {
 	if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
 		return nil, fmt.Errorf("解析 GitHub Release 响应失败: %w", err)
 	}
-	if single.Draft || single.Prerelease {
+	if single.Draft || (!includePrerelease && single.Prerelease) {
 		return nil, nil
 	}
 	info := releaseInfoFromPayload(single)
@@ -400,12 +425,12 @@ func (s *Service) doGitHubGet(ctx context.Context, rawURL string, maxBytes int64
 	return body, resp.StatusCode, nil
 }
 
-func (s *Service) fetchReleasesFromURL(ctx context.Context, rawURL string) ([]ReleaseInfo, int, error) {
+func (s *Service) fetchReleasesFromURL(ctx context.Context, rawURL string, includePrerelease bool) ([]ReleaseInfo, int, error) {
 	body, statusCode, err := s.doGitHubGet(ctx, rawURL, 4<<20)
 	if err != nil {
 		return nil, statusCode, err
 	}
-	releases, err := parseReleasesJSON(body)
+	releases, err := parseReleasesJSON(body, includePrerelease)
 	if err != nil {
 		return nil, statusCode, err
 	}
@@ -435,27 +460,93 @@ func (s *Service) fetchReleaseWithStatus(ctx context.Context, rawURL string, req
 	return &info, statusCode, nil
 }
 
-var buildNumberRe = regexp.MustCompile(`\+(\d+)$`)
+type parsedVersion struct {
+	core       [3]int
+	prerelease string
+	buildNum   int
+	hasBuild   bool
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parseVersion 解析版本号，兼容标准 SemVer（v0.9.8-beta.1+113）及构建号前置写法（v0.9.8+113-beta.1）。
+func parseVersion(raw string) parsedVersion {
+	v := strings.TrimSpace(raw)
+	if len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
+		v = v[1:]
+	}
+	var pv parsedVersion
+	coreStr := v
+	var buildStr string
+
+	plusIdx := strings.IndexByte(v, '+')
+	dashIdx := strings.IndexByte(v, '-')
+	switch {
+	case plusIdx >= 0 && dashIdx >= 0:
+		if dashIdx < plusIdx {
+			coreStr = v[:dashIdx]
+			pv.prerelease = strings.TrimSpace(v[dashIdx+1 : plusIdx])
+			buildStr = strings.TrimSpace(v[plusIdx+1:])
+		} else {
+			coreStr = v[:plusIdx]
+			buildStr = strings.TrimSpace(v[plusIdx+1 : dashIdx])
+			pv.prerelease = strings.TrimSpace(v[dashIdx+1:])
+		}
+	case dashIdx >= 0:
+		coreStr = v[:dashIdx]
+		pv.prerelease = strings.TrimSpace(v[dashIdx+1:])
+	case plusIdx >= 0:
+		coreStr = v[:plusIdx]
+		buildStr = strings.TrimSpace(v[plusIdx+1:])
+	}
+
+	if isAllDigits(buildStr) {
+		if n, err := strconv.Atoi(buildStr); err == nil {
+			pv.buildNum = n
+			pv.hasBuild = true
+		}
+	}
+
+	parts := strings.Split(coreStr, ".")
+	for i := 0; i < 3 && i < len(parts); i++ {
+		pv.core[i], _ = strconv.Atoi(parts[i])
+	}
+	return pv
+}
 
 // CompareVersions 比较两个版本号大小；返回 >0 表示 a > b，<0 表示 a < b，0 表示相等。
-// 当双方均携带 +buildNumber 时优先比较构建号，否则回退比较 SemVer (x.y.z)。
+// 当双方均携带 +buildNumber 且构建号不同时优先比较构建号；
+// 否则按 SemVer (x.y.z) 与预发布标识（正式版 > 预发布版，如 1.0.0 > 1.0.0-rc.1 > 1.0.0-beta.2 > 1.0.0-beta.1）比较。
 func CompareVersions(a, b string) int {
-	am := buildNumberRe.FindStringSubmatch(strings.TrimSpace(a))
-	bm := buildNumberRe.FindStringSubmatch(strings.TrimSpace(b))
-	if len(am) == 2 && len(bm) == 2 {
-		ab, _ := strconv.Atoi(am[1])
-		bb, _ := strconv.Atoi(bm[1])
-		if ab != bb {
-			if ab > bb {
+	pa, pb := parseVersion(a), parseVersion(b)
+	if pa.hasBuild && pb.hasBuild && pa.buildNum != pb.buildNum {
+		if pa.buildNum > pb.buildNum {
+			return 1
+		}
+		return -1
+	}
+	for i := range 3 {
+		if pa.core[i] != pb.core[i] {
+			if pa.core[i] > pb.core[i] {
 				return 1
 			}
 			return -1
 		}
 	}
-	return compareSemver(a, b)
+	return comparePrerelease(pa.prerelease, pb.prerelease)
 }
 
-// IsNewerVersion 比较本地与远程版本号；同时支持 +buildNumber 及 SemVer (x.y.z)。
+// IsNewerVersion 比较本地与远程版本号；同时支持 +buildNumber、SemVer (x.y.z) 及预发布版本标识。
 func IsNewerVersion(localVer, remoteVer string) bool {
 	return CompareVersions(remoteVer, localVer) > 0
 }
@@ -468,28 +559,97 @@ func IsSameVersion(a, b string) bool {
 	return CompareVersions(a, b) == 0
 }
 
-func parseSemver(v string) [3]int {
-	v = strings.TrimSpace(strings.TrimPrefix(strings.ToLower(v), "v"))
-	if idx := strings.IndexAny(v, "+-"); idx >= 0 {
-		v = v[:idx]
+func comparePrerelease(a, b string) int {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	switch {
+	case a == "" && b == "":
+		return 0
+	case a == "":
+		return 1
+	case b == "":
+		return -1
 	}
-	parts := strings.Split(v, ".")
-	var out [3]int
-	for i := 0; i < 3 && i < len(parts); i++ {
-		out[i], _ = strconv.Atoi(parts[i])
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+	limit := min(len(pa), len(pb))
+	for i := range limit {
+		if c := comparePrereleaseIdent(pa[i], pb[i]); c != 0 {
+			return c
+		}
 	}
-	return out
+	if len(pa) != len(pb) {
+		if len(pa) > len(pb) {
+			return 1
+		}
+		return -1
+	}
+	return 0
 }
 
-func compareSemver(a, b string) int {
-	pa, pb := parseSemver(a), parseSemver(b)
-	for i := range 3 {
-		if pa[i] != pb[i] {
-			if pa[i] > pb[i] {
+func comparePrereleaseIdent(a, b string) int {
+	la := strings.ToLower(strings.TrimSpace(a))
+	lb := strings.ToLower(strings.TrimSpace(b))
+	if la == lb {
+		return 0
+	}
+	aNum := isAllDigits(la)
+	bNum := isAllDigits(lb)
+	switch {
+	case aNum && bNum:
+		na, _ := strconv.Atoi(la)
+		nb, _ := strconv.Atoi(lb)
+		if na > nb {
+			return 1
+		}
+		if na < nb {
+			return -1
+		}
+		return 0
+	case aNum:
+		return -1
+	case bNum:
+		return 1
+	}
+	// 对类似 beta2 / beta10 或 rc1 / rc10 的字母数字混合标识进行自然排序比较
+	ia, ib := 0, 0
+	for ia < len(la) && ib < len(lb) {
+		da := la[ia] >= '0' && la[ia] <= '9'
+		db := lb[ib] >= '0' && lb[ib] <= '9'
+		if da && db {
+			ja := ia
+			for ja < len(la) && la[ja] >= '0' && la[ja] <= '9' {
+				ja++
+			}
+			jb := ib
+			for jb < len(lb) && lb[jb] >= '0' && lb[jb] <= '9' {
+				jb++
+			}
+			na, _ := strconv.Atoi(la[ia:ja])
+			nb, _ := strconv.Atoi(lb[ib:jb])
+			if na != nb {
+				if na > nb {
+					return 1
+				}
+				return -1
+			}
+			ia, ib = ja, jb
+			continue
+		}
+		if la[ia] != lb[ib] {
+			if la[ia] > lb[ib] {
 				return 1
 			}
 			return -1
 		}
+		ia++
+		ib++
+	}
+	if len(la) > len(lb) {
+		return 1
+	}
+	if len(la) < len(lb) {
+		return -1
 	}
 	return 0
 }

@@ -228,6 +228,7 @@ func (a *App) fetchLatestVersionChangelog(force bool) {
 	if !force && (len(a.remoteReleasesCache) > 0 || a.latestReleaseCache != nil) {
 		return
 	}
+	includePrerelease := a.setCheckPrerelease.Peek()
 	a.changelogLatestLoading = true
 	a.changelogLatestErr = ""
 	a.bumpUpdate()
@@ -235,10 +236,13 @@ func (a *App) fetchLatestVersionChangelog(force bool) {
 	a.runAsync(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		releases, err := a.updaterSvc.FetchReleases(ctx, defaultChangelogReleasesLimit)
+		releases, err := a.updaterSvc.FetchReleasesWithPrerelease(ctx, defaultChangelogReleasesLimit, includePrerelease)
 		a.update(func() {
 			defer a.bumpUpdate()
 			a.changelogLatestLoading = false
+			if a.setCheckPrerelease.Peek() != includePrerelease {
+				return
+			}
 			if err != nil {
 				a.changelogLatestErr = err.Error()
 				return
@@ -408,6 +412,9 @@ func (a *App) changelogModalView() {
 							pillBadge(dateLabel, p.subtleBg, s.Palette.TextMuted)
 						}
 						if isLatest && a.latestReleaseCache != nil {
+							if a.latestReleaseCache.Prerelease {
+								pillBadge(tr.UpdatePrereleaseBadge, p.warningTint, s.Palette.Warning)
+							}
 							if hasNewerUpdate {
 								pillBadge(tr.UpdateAvailableBadge, p.accentTint, s.Palette.Accent)
 							} else {
@@ -641,6 +648,9 @@ func (a *App) renderAllReleasesTimeline(c *ui.Context, curVer string, releases [
 						}
 						pillBadge(relCopy.Version, verBg, verFg)
 
+						if relCopy.Prerelease {
+							pillBadge(tr.UpdatePrereleaseBadge, p.warningTint, s.Palette.Warning)
+						}
 						if relCopy.PublishedAt != "" {
 							pillBadge(relCopy.PublishedAt, p.subtleBg, s.Palette.TextMuted)
 						}

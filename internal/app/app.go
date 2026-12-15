@@ -286,6 +286,7 @@ type App struct {
 	setLogFilePath          string
 	setLogLevel             string
 	setCheckUpdateOnStartup *ui.Signal[bool]
+	setCheckPrerelease      *ui.Signal[bool]
 	settingsSection         *ui.Signal[settingsSectionID]
 	settingsPrevPage        pageID
 	setScrollState          *ui.ScrollState
@@ -1282,29 +1283,46 @@ func (a *App) sidebarView(c *ui.Context) {
 				ui.Row().Style(s.Padding(6, 12, 2, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
 					ui.Text(version.Version).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted.Alpha(0.75)), s.SingleLine(true))
 					if a.availableUpdate != nil {
+						badgeLabel := tr.UpdateAvailableBadge
+						badgeBg := p.accentTint
+						badgeHover := s.Palette.Accent.Alpha(0.22)
+						badgeFg := s.Palette.Accent
+						tipFmt := tr.UpdateNewVersionFmt
+						if a.availableUpdate.Prerelease {
+							badgeLabel = tr.UpdatePrereleaseAvailableBadge
+							badgeBg = p.warningTint
+							badgeHover = s.Palette.Warning.Alpha(0.22)
+							badgeFg = s.Palette.Warning
+							tipFmt = tr.UpdateNewPrereleaseVersionFmt
+						}
 						ui.Spacer()
 						ui.ButtonBase().Key("sidebar-update-badge").
 							Style(
 								s.Padding(2, 7), s.Radius(999),
-								s.Background(p.accentTint),
-								s.Hover(s.Background(s.Palette.Accent.Alpha(0.22))),
+								s.Background(badgeBg),
+								s.Hover(s.Background(badgeHover)),
 								s.Cursor(s.CursorPointer),
 							).
-							Label(tr.UpdateAvailableBadge).
-							Tooltip(i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version)).
+							Label(badgeLabel).
+							Tooltip(i18n.Fmt(tipFmt, a.availableUpdate.Version)).
 							OnClick(func() {
 								a.openAvailableUpdateModal()
 							}).
 							Children(func() {
-								ui.Text(tr.UpdateAvailableBadge).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent), s.SingleLine(true))
+								ui.Text(badgeLabel).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(badgeFg), s.SingleLine(true))
 							})
 					}
 				})
 			} else if a.availableUpdate != nil {
-				accent := s.Palette.Accent
+				iconColor := s.Palette.Accent
+				tipFmt := tr.UpdateNewVersionFmt
+				if a.availableUpdate.Prerelease {
+					iconColor = s.Palette.Warning
+					tipFmt = tr.UpdateNewPrereleaseVersionFmt
+				}
 				ui.Row().Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					iconButton("sidebar-update-icon", iconDownload,
-						i18n.Fmt(tr.UpdateNewVersionFmt, a.availableUpdate.Version), false, false, &accent).
+						i18n.Fmt(tipFmt, a.availableUpdate.Version), false, false, &iconColor).
 						OnClick(func() {
 							a.openAvailableUpdateModal()
 						})

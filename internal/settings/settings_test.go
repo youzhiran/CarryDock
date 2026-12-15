@@ -253,6 +253,29 @@ func TestCheckUpdateOnStartupSetting(t *testing.T) {
 	}
 }
 
+func TestCheckPrereleaseUpdatesSetting(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	if svc.GetCheckPrereleaseUpdates() {
+		t.Fatalf("expected default CheckPrereleaseUpdates to be false")
+	}
+
+	if err := svc.SaveCheckPrereleaseUpdates(true); err != nil {
+		t.Fatalf("SaveCheckPrereleaseUpdates(true) failed: %v", err)
+	}
+	if !svc.GetCheckPrereleaseUpdates() {
+		t.Fatalf("expected CheckPrereleaseUpdates to be true after saving true")
+	}
+
+	if err := svc.SaveCheckPrereleaseUpdates(false); err != nil {
+		t.Fatalf("SaveCheckPrereleaseUpdates(false) failed: %v", err)
+	}
+	if svc.GetCheckPrereleaseUpdates() {
+		t.Fatalf("expected CheckPrereleaseUpdates to be false after saving false")
+	}
+}
+
 func TestPortablePathHelpers(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "CarryDock")
 	sub := filepath.Join(base, "Apps", "7-Zip")
