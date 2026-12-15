@@ -1,47 +1,57 @@
-<div>
+<div align="center">
 
-[**English**](README.md)
-
-</div>
+<img src="assets/icon.png" alt="CarryDock" width="96" height="96"/>
 
 # CarryDock (绿驿管家)
 
 [![Release](https://img.shields.io/github/v/release/youzhiran/CarryDock)](https://github.com/youzhiran/CarryDock/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white)](https://github.com/youzhiran/CarryDock/releases)
 
-CarryDock（绿驿管家）是一款专为 Windows 平台设计的绿色软件（便携软件）管理器。现已使用 **Go + [MyGo](https://mygo.run/zh/docs/ui) 原生 UI** 全面重写：单文件纯 Go（无需 CGO、无需 WebView2），Direct3D 11 GPU 直接绘制界面，秒开低占用，并与原版配置文件和数据格式完全兼容。
+一站式管理你的 Windows 便携软件，支持压缩包归档托管、外部目录只读纳管、健康巡检与便携数据隔离。内置类磁贴悬浮启动器与开发者环境配置，让便携应用随手启动、随身带走。
 
-[官方网站](https://carrydock.devyi.com) · [GitHub Releases](https://github.com/youzhiran/CarryDock/releases) · [更新日志](CHANGELOG.md)
+[官方网站](https://carrydock.devyi.com) · [GitHub Releases](https://github.com/youzhiran/CarryDock/releases) · [更新日志](CHANGELOG.md) · [**English**](README.md)
+
+</div>
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="snapshots/home.png" alt="Home Page" width="100%"/>
+      <img src="snapshots/home.png" alt="主页" width="100%"/>
       <br/><sub><b>主页</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="snapshots/setting.png" alt="Settings Page" width="100%"/>
-      <br/><sub><b>设置</b></sub>
+      <img src="snapshots/launcher.png" alt="启动器" width="100%"/>
+      <br/><sub><b>启动器</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="snapshots/launcher.png" alt="Launcher Page" width="100%"/>
-      <br/><sub><b>启动器</b></sub>
+      <img src="snapshots/setting.png" alt="设置" width="100%"/>
+      <br/><sub><b>设置</b></sub>
     </td>
   </tr>
 </table>
 
 ## 核心功能
 
-- **软件集中管理**：自动扫描安装目录，支持实时搜索、列表/网格视图一键切换、拖拽与上下微调排序、原生版本号与归档/备份状态徽章展示，以及新版覆盖替换。
-- **拖拽添加与安全解压**：拖入压缩包（`ZIP` / `TAR` / `TAR.GZ` / `TAR.BZ2` / `TAR.XZ` / `GZ` / `BZ2` / `XZ` / `RAR` / `7Z`）或可执行文件即可导入；流式解压并保留原始归档，支持 GBK/GB18030 中文文件名、Zip-Slip 路径穿越防护与多层冗余目录自动展开。
-- **主程序智能识别与备选启动**：单一可执行文件自动设为主程序，多个文件时弹窗展示图标与文件说明供选择；支持一键启动目录内其他备选可执行程序。
-- **面向开发者的软件设置与用户 `Path` 集成**：支持在「软件设置」中配置自定义命令行启动参数（同步应用到开始菜单 `.lnk` 快捷方式）、临时注入进程级环境变量（`KEY=VALUE` 多行配置，支持 `#` 注释及 `%INSTALL_DIR%`、`%EXE_DIR%`、`%PATH%` 展开），以及一键将软件目录注册/移除到系统用户 `Path`（自动识别根目录及 `bin`、`cmd`、`Scripts`、`usr\bin`、`tools` 等开发子目录并支持自定义子目录；移除托管、重命名或覆盖更新时自动清理迁移）。
-- **相对路径（便携 / U 盘）模式**：支持一键在相对路径与绝对路径之间原子迁移配置与软件列表路径。
-- **归档管理与重新托管**：集中查看、手动关联与取消关联、创建带时间戳的 ZIP 备份、还原与删除；支持未托管文件夹识别、丢失目录从归档/备份一键重新托管，以及批量扫描与统一关联。
-- **Windows 深度集成与个性化**：原生提取高 DPI 图标、文件说明与版本号、`ShellExecuteW` 启动（支持 UAC 提权与特殊路径）、开始菜单快捷方式、Windows 11 Mica 材质、浅色/深色/跟随系统主题、预设配色与自定义取色器、自定义字体及中英文双语界面。
-- **日志、自动更新与开发者选项**：支持 `DEBUG` / `INFO` / `WARN` / `ERROR` 分级文件日志、启动后台静默检查更新与支持系统代理的 GitHub Releases 自更新；设置页连续点击「版本」5 次可开启开发者选项测试图标与文件说明提取。
+- **归档托管与外部目录纳管**：
+  - 拖拽压缩包（`ZIP` / `TAR` / `TAR.GZ` / `TAR.BZ2` / `TAR.XZ` / `GZ` / `BZ2` / `XZ` / `RAR` / `7Z`）、可执行文件或本地文件夹即可导入托管，支持安全流式解压（Zip-Slip 防护、GB18030 中文文件名兼容、冗余嵌套目录自动展开）、可选打包 ZIP 归档与新版覆盖更新。
+  - 支持对任意外部目录进行只读扫描并导入为「外部快捷方式」（按目录聚合或按文件平铺，不改动原文件），主页提供实时搜索、列表/网格视图、拖拽排序及完整批量管理。
+- **类磁贴启动器与悬浮面板**：
+  - 支持小 / 中 / 宽 / 大四种磁贴尺寸、多分组、磁贴文件夹合并、自定义底色、快捷启动方式固定及批量调整。
+  - 配套独立悬浮启动器窗口与系统托盘，支持全局快捷键一键呼出、实时检索与键盘导航、悬浮置顶以及启动/失焦自动隐藏。
+- **健康巡检与一键恢复**：
+  - 刷新列表时自动巡检失效目录、缺失主程序与外部源目录新增软件，支持推荐替代主程序一键修复、从归档或备份快速重新托管恢复，以及记住各外部目录扫描偏好与忽略列表。
+- **便携数据隔离与相对路径模式**：
+  - 支持按软件开启便携数据隔离，启动时将 `APPDATA`、`LOCALAPPDATA`、`USERPROFILE` 与 `HOME` 重定向至独立隔离目录，并内置后台残留进程检测提醒与删除软件时同步清理。
+  - 支持相对路径与绝对路径一键原子切换，配合移动硬盘 / U 盘实现配置与软件随身带走。
+- **开发者启动与环境配置**：
+  - 支持自定义命令行启动参数（同步写入开始菜单 `.lnk` 快捷方式）、多可执行程序「快捷启动方式」预设、进程级临时环境变量注入（支持 `%INSTALL_DIR%`、`%EXE_DIR%`、`%PORTABLE_DATA_DIR%`、`%PATH%` 展开）以及无黑框查看程序 `--help` 输出。
+  - 支持一键将软件根目录或常见开发子目录（`bin`、`cmd`、`Scripts`、`usr\bin`、`tools` 等）注册或移除到系统用户 `Path`，移除、重命名或更新时自动维护清理。
+- **归档与备份管理**：
+  - 集中管理原始压缩包与带时间戳的 ZIP 备份，支持手动关联/取消关联、备份还原、重新托管以及批量扫描整理。
+- **个性化与自动更新**：
+  - 支持浅色 / 深色 / 跟随系统主题、预设与自定义强调色、自定义字体及中英文双语切换。
+  - 内置「当前版本 / 最新版本 / 全部版本」更新日志浏览（支持跨版本更新汇总与离线回退）、启动后台静默检查更新、可选「检测测试版更新」开关（默认关闭）以及支持系统代理的自更新。
 
 ## 开发与构建
 
@@ -58,7 +68,7 @@ go run -tags mygo_nowebview .
 # 或带热重载：
 go tool mygo dev
 
-# 构建单文件 Windows GUI 可执行程序（无 WebView2 依赖，自动内嵌图标与版本信息）
+# 构建单文件 Windows 可执行程序
 $now = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 $env:CGO_ENABLED="0"
 $env:GOFLAGS="-tags=mygo_nowebview"
@@ -67,11 +77,11 @@ go tool mygo build -platform windows/amd64 -skip-installer
 # 产物位于 build/windows-amd64/CarryDock.exe
 ```
 
-## 数据兼容性
+## 数据文件
 
-- **应用配置**：`可执行文件目录/data/app_data.json`（配套 `app_data.lock` 独占锁与原子替换写入）
+- **应用配置**：`可执行文件目录/data/app_data.json`（配套 `app_data.lock` 独占锁与原子写入）
 - **托管列表**：`归档目录/software_list.json`（配套 `software_list.lock`）
-- 支持相对路径便携模式，并与原版 Flutter 版本数据格式 100% 兼容，可直接平滑替换运行。
+- 支持相对路径便携模式，方便跨设备迁移与备份。
 
 ## 更新日志
 
