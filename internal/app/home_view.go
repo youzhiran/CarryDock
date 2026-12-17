@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"carrydock/internal/archive"
+	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
 	"carrydock/internal/logger"
 	"carrydock/internal/model"
@@ -1733,50 +1734,64 @@ func (a *App) startAddSoftwarePicker() {
 }
 
 func (a *App) handleDroppedPaths(paths []string) {
-	// 优先识别拖入的 CarryDock 清单（.cdpkg.json）、Scoop .json、SyMenu .sps 或离线软件库包
-	for _, p := range paths {
-		if a.handleCatalogFilePath(p) {
-			return
-		}
-	}
-	if a.settingsSvc.GetInstallPath() == "" {
-		a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
+	if len(paths) == 0 {
 		return
 	}
+	dropped := append([]string(nil), paths...)
 	allowedExecs := a.settingsSvc.GetExecutableExtensions()
-	var valid []string
-	var dirs []string
-	seen := make(map[string]bool)
 
-	for _, p := range paths {
-		info, err := os.Stat(p)
-		if err != nil {
-			continue
+	a.runAsync(func() {
+		// 在后台线程优先识别拖入的 CarryDock 清单（.cdpkg.json）、Scoop .json、SyMenu .sps 或离线软件库包，避免阻塞 UI
+		for _, p := range dropped {
+			det := catalog.DetectLocalFile(p)
+			if det.Kind != catalog.DetectedNone {
+				a.update(func() {
+					a.applyDetectedCatalogFile(det)
+				})
+				return
+			}
 		}
-		key := strings.ToLower(filepath.Clean(p))
-		if seen[key] {
-			continue
+
+		var valid []string
+		var dirs []string
+		seen := make(map[string]bool)
+		for _, p := range dropped {
+			info, err := os.Stat(p)
+			if err != nil {
+				continue
+			}
+			key := strings.ToLower(filepath.Clean(p))
+			if seen[key] {
+				continue
+			}
+			if info.IsDir() {
+				seen[key] = true
+				dirs = append(dirs, p)
+				continue
+			}
+			ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
+			if archive.DetectFormat(p) != archive.FormatUnknown || slices.Contains(allowedExecs, ext) {
+				seen[key] = true
+				valid = append(valid, p)
+			}
 		}
-		if info.IsDir() {
-			seen[key] = true
-			dirs = append(dirs, p)
-			continue
-		}
-		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
-		if archive.DetectFormat(p) != archive.FormatUnknown || slices.Contains(allowedExecs, ext) {
-			seen[key] = true
-			valid = append(valid, p)
-		}
-	}
-	if len(valid) > 0 {
-		a.addFilesSequentially(valid)
-		return
-	}
-	if len(dirs) > 0 {
-		a.openExternalFolderScanModal(dirs[0])
-		return
-	}
-	a.showInfo(a.tr().HomeUnrecognizedDropTitle, a.tr().HomeUnrecognizedDropMsg)
+
+		a.update(func() {
+			if a.settingsSvc.GetInstallPath() == "" {
+				a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
+				return
+			}
+			if len(valid) > 0 {
+				a.addFilesSequentially(valid)
+				return
+			}
+			if len(dirs) > 0 {
+				a.openExternalFolderScanModal(dirs[0])
+				return
+			}
+			a.showInfo(a.tr().HomeUnrecognizedDropTitle, a.tr().HomeUnrecognizedDropMsg)
+		})
+	})
 }
 
 func (a *App) addFilesSequentially(paths []string) {
@@ -1811,6 +1826,9 @@ func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
 		} else {
 			a.reloadHome()
 		}
+		if a.catalogSvc != nil {
+			a.reloadCatalog()
+		}
 	case software.AddNeedsSelection:
 		if res.PendingAddition == nil {
 			return
@@ -1830,6 +1848,7 @@ func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
 		if res.DuplicateInfo.SourceType == software.SourceExecutable && res.DuplicateInfo.SourcePath != "" {
 			delete(a.exeCache, strings.ToLower(filepath.Clean(res.DuplicateInfo.SourcePath)))
 		}
+		a.dupInfo.CleanupTempDir()
 		a.dupInfo = res.DuplicateInfo
 		if res.DuplicateInfo.IsVersionUpdate && !res.DuplicateInfo.TargetPathCollides {
 			a.dupRename.Set(res.DuplicateInfo.IntendedName)

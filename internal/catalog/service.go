@@ -306,6 +306,10 @@ func (s *Service) ListCatalogItems(managed []model.Software) ([]CatalogListItem,
 	byName := make(map[string]*model.Software, len(managed))
 	for i := range managed {
 		sw := &managed[i]
+		// 外部快捷方式不由软件库托管，避免按同名误判为已安装并走覆盖升级链路
+		if sw.IsExternal {
+			continue
+		}
 		if sw.CatalogPackageID != "" {
 			pkgKey := strings.ToLower(sw.CatalogPackageID)
 			if sw.CatalogSourceID != "" {

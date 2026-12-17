@@ -132,6 +132,14 @@ func ValidateNativePackage(pkg *PackageManifest) error {
 		}
 		pkg.FirstInstall[i].Kind = kind
 	}
+	if pkg.Launch.PortableData != nil && strings.TrimSpace(pkg.Launch.PortableData.Dir) != "" {
+		rawDir := strings.TrimSpace(pkg.Launch.PortableData.Dir)
+		clean, ok := cleanRelativeManifestPath(rawDir)
+		if !ok || strings.ContainsRune(rawDir, '%') {
+			return fmt.Errorf("非法的 launch.portableData.dir 相对路径: %q", pkg.Launch.PortableData.Dir)
+		}
+		pkg.Launch.PortableData.Dir = clean
+	}
 	return nil
 }
 

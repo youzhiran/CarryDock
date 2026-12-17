@@ -157,15 +157,15 @@ func (a *App) openCatalogImportPicker() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
+		det := catalog.DetectLocalFile(paths[0])
 		a.update(func() {
-			a.handleCatalogFilePath(paths[0])
+			a.applyDetectedCatalogFile(det)
 		})
 	})
 }
 
-// handleCatalogFilePath 识别单个本地清单或软件库包并拉起对应弹窗；若非软件库文件返回 false。
-func (a *App) handleCatalogFilePath(filePath string) bool {
-	det := catalog.DetectLocalFile(filePath)
+// applyDetectedCatalogFile 在主线程处理已完成的本地清单/软件库包识别结果；若非软件库文件返回 false。
+func (a *App) applyDetectedCatalogFile(det catalog.DetectedResult) bool {
 	if det.Kind == catalog.DetectedNone {
 		return false
 	}
@@ -244,9 +244,6 @@ func (a *App) catalogView() {
 	ui.Column().Key("page-catalog").
 		Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16, 20), s.Gap(12)).
 		OnFileDrop(func(files []string) {
-			if len(files) > 0 && a.handleCatalogFilePath(files[0]) {
-				return
-			}
 			a.handleDroppedPaths(files)
 		}).
 		Children(func() {

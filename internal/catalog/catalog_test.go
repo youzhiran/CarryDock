@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -461,5 +462,232 @@ func TestListCatalogItemsFourPartVersionAndManualNameMatch(t *testing.T) {
 	mt := byID["manual-tool"]
 	if mt.Installed == nil || !mt.MatchedByName || !mt.MissingVersionMeta || mt.UpdateAvailable {
 		t.Fatalf("expected ManualTool matched by name with MissingVersionMeta=true, got %+v", mt)
+	}
+}
+
+func TestValidateNativePackagePortableDataDir(t *testing.T) {
+	badDirs := []string{
+		`C:\Windows\System32`,
+		`/abs/path`,
+		`\\server\share`,
+		`../escape`,
+		`sub/../../escape`,
+		`%USERPROFILE%/data`,
+		`bad:name`,
+	}
+	for _, dir := range badDirs {
+		pkg := &PackageManifest{
+			SchemaVersion: 1,
+			ID:            "demo",
+			Name:          "Demo",
+			Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: "https://example.com/a.zip"}}}},
+			Launch:        LaunchSpec{PortableData: &PortableDataSpec{Enabled: true, Dir: dir}},
+		}
+		if err := ValidateNativePackage(pkg); err == nil {
+			t.Fatalf("expected ValidateNativePackage to reject portableData.dir=%q", dir)
+		}
+	}
+
+	good := &PackageManifest{
+		SchemaVersion: 1,
+		ID:            "demo",
+		Name:          "Demo",
+		Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: "https://example.com/a.zip"}}}},
+		Launch:        LaunchSpec{PortableData: &PortableDataSpec{Enabled: true, Dir: `.\data\profile\`}},
+	}
+	if err := ValidateNativePackage(good); err != nil {
+		t.Fatalf("expected valid relative portableData.dir, got err=%v", err)
+	}
+	if good.Launch.PortableData.Dir != "data/profile" {
+		t.Fatalf("expected normalized dir data/profile, got %q", good.Launch.PortableData.Dir)
+	}
+
+	// 验证 InstallFromPackageArtifacts 将相对 portableData.dir 锚定到软件安装目录内，而非 CarryDock 根目录
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	installDir := filepath.Join(tmp, "apps")
+	_ = setSvc.SaveInstallPath(installDir)
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+
+	zipPath := filepath.Join(tmp, "demo.zip")
+	createZipFile(t, zipPath, map[string]string{"demo.exe": "bin"})
+	if bad := swSvc.InstallFromPackageArtifacts(software.PackageInstallRequest{
+		SoftwareName:    "BadDemo",
+		Artifacts:       []software.PackageInstallArtifact{{LocalPath: zipPath, OriginalFilename: "demo.zip"}},
+		PortableData:    true,
+		PortableDataDir: "../outside",
+	}); bad.Type != software.AddError {
+		t.Fatalf("expected AddError for unsafe PortableDataDir, got %+v", bad)
+	}
+
+	okRes := swSvc.InstallFromPackageArtifacts(software.PackageInstallRequest{
+		SoftwareName:    "GoodDemo",
+		Artifacts:       []software.PackageInstallArtifact{{LocalPath: zipPath, OriginalFilename: "demo.zip"}},
+		PortableData:    true,
+		PortableDataDir: "profile",
+	})
+	if okRes.Type != software.AddSuccess {
+		t.Fatalf("expected AddSuccess, got %+v", okRes)
+	}
+	managed, _ := swSvc.LoadManagedSoftware()
+	wantPD := filepath.Join(installDir, "GoodDemo", "profile")
+	if len(managed) != 1 || filepath.Clean(managed[0].PortableDataDir) != wantPD {
+		t.Fatalf("expected PortableDataDir anchored to %q, got %+v", wantPD, managed)
+	}
+}
+
+func TestListCatalogItemsIgnoresExternalShortcut(t *testing.T) {
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"schemaVersion":1,"id":"ext-demo","name":"ExtDemo","version":"1.0.0","artifacts":{"any":{"files":[{"url":"https://example.com/e.zip"}]}}}`
+	if err := os.WriteFile(filepath.Join(repoDir, "ext-demo.cdpkg.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src, err := catSvc.SaveSource(SourceConfig{Name: "Local", Kind: SourceKindNative, Location: repoDir, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := catSvc.ListCatalogItems([]model.Software{
+		{Name: "ExtDemo", IsExternal: true},
+		{Name: "Other", CatalogPackageID: "ext-demo", IsExternal: true},
+	})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("unexpected items: %+v err=%v", items, err)
+	}
+	if items[0].Installed != nil {
+		t.Fatalf("expected external shortcut to be ignored, got %+v", items[0].Installed)
+	}
+}
+
+func TestInstallPackageDuplicatePreservesTempAndCleansUp(t *testing.T) {
+	mainZip := createZipBytes(t, map[string]string{"app.exe": "bin"})
+	pluginZip := createZipBytes(t, map[string]string{"plugin.txt": "ok"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/main.zip":
+			_, _ = w.Write(mainZip)
+		case "/plugin.zip":
+			_, _ = w.Write(pluginZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	installDir := filepath.Join(tmp, "apps")
+	_ = setSvc.SaveInstallPath(installDir)
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+
+	pkg := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "dup-app",
+		Name:          "DupApp",
+		Version:       "1.2.3",
+		Artifacts: map[string]ArtifactGroup{
+			"any": {Files: []ArtifactFile{
+				{URL: srv.URL + "/main.zip"},
+				{URL: srv.URL + "/plugin.zip", ExtractTo: "plugins"},
+			}},
+		},
+		Executables: ExecutablesSpec{Main: "app.exe"},
+	}
+
+	if res := catSvc.InstallPackage(context.Background(), pkg, InstallOptions{SourceID: "s1"}, nil); res.Type != software.AddSuccess {
+		t.Fatalf("first install failed: %+v", res)
+	}
+
+	dupRes := catSvc.InstallPackage(context.Background(), pkg, InstallOptions{SourceID: "s1", AllowOverride: false}, nil)
+	if dupRes.Type != software.AddDuplicate || dupRes.DuplicateInfo == nil {
+		t.Fatalf("expected AddDuplicate, got %+v", dupRes)
+	}
+	info := dupRes.DuplicateInfo
+	if info.SourceType != software.SourcePackage || info.PackageRequest == nil || len(info.PackageRequest.Artifacts) != 2 {
+		t.Fatalf("expected SourcePackage with 2 artifacts, got %+v", info)
+	}
+	if info.TempCleanupDir == "" {
+		t.Fatalf("expected TempCleanupDir preserved on AddDuplicate")
+	}
+	for _, art := range info.PackageRequest.Artifacts {
+		if _, err := os.Stat(art.LocalPath); err != nil {
+			t.Fatalf("expected downloaded artifact kept at %q: %v", art.LocalPath, err)
+		}
+	}
+
+	// 重命名安装应完整保留多构建物与清单元数据，并在完成后清理临时目录
+	tempDir := info.TempCleanupDir
+	resolved := swSvc.ResolveDuplicateAddition(*info, false, "DupApp2")
+	if resolved.Type != software.AddSuccess {
+		t.Fatalf("ResolveDuplicateAddition rename failed: %+v", resolved)
+	}
+	if _, err := os.Stat(filepath.Join(installDir, "DupApp2", "plugins", "plugin.txt")); err != nil {
+		t.Fatalf("expected second artifact extracted for DupApp2: %v", err)
+	}
+	if _, err := os.Stat(tempDir); !os.IsNotExist(err) {
+		t.Fatalf("expected temp dir %q cleaned up after resolve, err=%v", tempDir, err)
+	}
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 2 || managed[1].CatalogPackageID != "dup-app" {
+		t.Fatalf("expected CatalogPackageID preserved on renamed install, got %+v", managed)
+	}
+
+	// 取消时 CleanupTempDir 也能正确清理
+	dupRes2 := catSvc.InstallPackage(context.Background(), pkg, InstallOptions{SourceID: "s1", AllowOverride: false}, nil)
+	if dupRes2.Type != software.AddDuplicate || dupRes2.DuplicateInfo == nil {
+		t.Fatalf("expected second AddDuplicate, got %+v", dupRes2)
+	}
+	tempDir2 := dupRes2.DuplicateInfo.TempCleanupDir
+	dupRes2.DuplicateInfo.CleanupTempDir()
+	if _, err := os.Stat(tempDir2); !os.IsNotExist(err) {
+		t.Fatalf("expected temp dir %q cleaned up on cancel, err=%v", tempDir2, err)
+	}
+}
+
+func TestDownloadFileWithHashThrottlesProgress(t *testing.T) {
+	payload := make([]byte, 4*1024*1024)
+	for i := range payload {
+		payload[i] = byte(i % 251)
+	}
+	sum := sha256.Sum256(payload)
+	wantHash := "sha256:" + hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	var calls int
+	var lastGot, lastTotal int64
+	dst := filepath.Join(t.TempDir(), "big.bin")
+	err := DownloadFileWithHash(context.Background(), srv.Client(), srv.URL, dst, wantHash, func(got, total int64) {
+		calls++
+		lastGot = got
+		lastTotal = total
+	})
+	if err != nil {
+		t.Fatalf("DownloadFileWithHash failed: %v", err)
+	}
+	if calls == 0 || calls >= 64 {
+		t.Fatalf("expected throttled progress callbacks (1..63), got %d", calls)
+	}
+	if lastGot != int64(len(payload)) || lastTotal != int64(len(payload)) {
+		t.Fatalf("expected final progress %d/%d, got %d/%d", len(payload), len(payload), lastGot, lastTotal)
 	}
 }

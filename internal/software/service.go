@@ -41,6 +41,7 @@ const (
 	SourceArchive SourceType = iota
 	SourceExecutable
 	SourceDirectory
+	SourcePackage
 )
 
 // AddResultType 表示添加或重新托管操作的结果类型。
@@ -97,6 +98,17 @@ type DuplicateInfo struct {
 	IncomingVersion         string
 	PreferredExecutableRel  string
 	CreateArchive           bool
+	PackageRequest          *PackageInstallRequest
+	TempCleanupDir          string
+}
+
+// CleanupTempDir 清理与该冲突记录绑定的临时下载目录（如软件库下载冲突放弃或处理完成后）。
+func (d *DuplicateInfo) CleanupTempDir() {
+	if d == nil || strings.TrimSpace(d.TempCleanupDir) == "" {
+		return
+	}
+	_ = os.RemoveAll(d.TempCleanupDir)
+	d.TempCleanupDir = ""
 }
 
 // ManagedDirectoryPreview 描述将整个文件夹作为单个托管软件导入前的预扫描结果。
@@ -885,6 +897,38 @@ func (s *Service) ResolveDuplicateAddition(info DuplicateInfo, overwrite bool, r
 			CreateArchive:          info.CreateArchive,
 		}
 		return s.addFromDirectory(info.SourcePath, info.InstallRootPath, opts, overwrite, replaceTarget, !overwrite)
+	case SourcePackage:
+		if info.PackageRequest == nil {
+			info.CleanupTempDir()
+			return AddResult{Type: AddError, Err: errors.New("缺少软件包安装请求，请重新下载")}
+		}
+		req := *info.PackageRequest
+		req.Artifacts = append([]PackageInstallArtifact(nil), info.PackageRequest.Artifacts...)
+		for _, art := range req.Artifacts {
+			if !fileExists(art.LocalPath) {
+				info.CleanupTempDir()
+				return AddResult{Type: AddError, Err: errors.New("临时下载的软件包文件已不存在，请重新下载")}
+			}
+		}
+		req.AllowOverride = overwrite
+		req.ReplaceTarget = replaceTarget
+		if overwrite {
+			if replaceTarget == nil || strings.TrimSpace(replaceTarget.Name) == "" {
+				req.CustomName = info.IntendedName
+			} else {
+				req.CustomName = ""
+			}
+		} else {
+			req.CustomName = renameTo
+		}
+		res := s.InstallFromPackageArtifacts(req)
+		if res.Type == AddDuplicate && res.DuplicateInfo != nil {
+			// 重命名后仍发生冲突时继续保留临时下载目录，供用户再次选择
+			res.DuplicateInfo.TempCleanupDir = info.TempCleanupDir
+		} else {
+			info.CleanupTempDir()
+		}
+		return res
 	default:
 		return AddResult{Type: AddError, Err: errors.New("未知来源类型")}
 	}

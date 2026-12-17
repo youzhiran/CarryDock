@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"carrydock/internal/model"
 	"carrydock/internal/software"
@@ -217,8 +218,11 @@ func DownloadFileWithHash(
 		writer = io.MultiWriter(out, h)
 	}
 
+	const progressEmitInterval = 60 * time.Millisecond
 	buf := make([]byte, 32*1024)
 	var received int64
+	var lastEmittedBytes int64
+	var lastEmit time.Time
 	total := resp.ContentLength
 	for {
 		if err := ctx.Err(); err != nil {
@@ -235,10 +239,18 @@ func DownloadFileWithHash(
 			}
 			received += int64(n)
 			if onProgress != nil {
-				onProgress(received, total)
+				now := time.Now()
+				if lastEmit.IsZero() || now.Sub(lastEmit) >= progressEmitInterval || (total > 0 && received >= total) {
+					onProgress(received, total)
+					lastEmit = now
+					lastEmittedBytes = received
+				}
 			}
 		}
 		if readErr == io.EOF {
+			if onProgress != nil && received > lastEmittedBytes {
+				onProgress(received, total)
+			}
 			break
 		}
 		if readErr != nil {
@@ -293,7 +305,12 @@ func (s *Service) InstallPackage(
 	if err != nil {
 		return software.AddResult{Type: software.AddError, Err: fmt.Errorf("创建临时下载目录失败: %w", err)}
 	}
-	defer os.RemoveAll(dlDir)
+	keepDLDir := false
+	defer func() {
+		if !keepDLDir {
+			_ = os.RemoveAll(dlDir)
+		}
+	}()
 
 	mirror := s.settings.GetCatalogGitHubMirror()
 	localArtifacts := make([]software.PackageInstallArtifact, 0, len(grp.Files))
@@ -422,6 +439,12 @@ func (s *Service) InstallPackage(
 		CatalogPackageID:       pkg.ID,
 		CatalogVersion:         pkg.Version,
 	})
+
+	if res.Type == software.AddDuplicate && res.DuplicateInfo != nil {
+		// 发生重名冲突时将临时下载目录所有权移交给 DuplicateInfo，避免用户确认覆盖/重命名时文件已被删除
+		res.DuplicateInfo.TempCleanupDir = dlDir
+		keepDLDir = true
+	}
 
 	if res.Type == software.AddSuccess && onProgress != nil {
 		onProgress(InstallProgress{

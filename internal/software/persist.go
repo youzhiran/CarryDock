@@ -451,6 +451,16 @@ func (s *Service) InstallFromPackageArtifacts(req PackageInstallRequest) AddResu
 	if len(req.Artifacts) == 0 {
 		return AddResult{Type: AddError, Err: errors.New("软件包未提供任何可安装文件")}
 	}
+	// 若清单提供了自定义便携数据隔离目录，必须在进入解压/覆盖前校验为安装目录内的安全相对路径
+	var validatedManifestPortableDir string
+	if rawPD := strings.TrimSpace(req.PortableDataDir); rawPD != "" {
+		relPD, ok := normalizeSafeRelativePath(rawPD)
+		if !ok || strings.ContainsRune(rawPD, '%') {
+			return AddResult{Type: AddError, Err: fmt.Errorf("非法的便携数据隔离目录路径: %s", req.PortableDataDir)}
+		}
+		validatedManifestPortableDir = relPD
+	}
+
 	if err := os.MkdirAll(installPath, 0o755); err != nil {
 		return AddResult{Type: AddError, Err: err}
 	}
@@ -506,10 +516,12 @@ func (s *Service) InstallFromPackageArtifacts(req PackageInstallRequest) AddResu
 		if curVer == "" && existingManaged != nil {
 			curVer = existingManaged.CatalogVersion
 		}
+		reqCopy := req
+		reqCopy.Artifacts = append([]PackageInstallArtifact(nil), req.Artifacts...)
 		return AddResult{
 			Type: AddDuplicate,
 			DuplicateInfo: &DuplicateInfo{
-				SourceType:              SourceArchive,
+				SourceType:              SourcePackage,
 				SourcePath:              req.Artifacts[0].LocalPath,
 				InstallRootPath:         installPath,
 				IntendedName:            softwareName,
@@ -521,6 +533,7 @@ func (s *Service) InstallFromPackageArtifacts(req PackageInstallRequest) AddResu
 				TargetPathCollides:      installExists || archiveExists,
 				CurrentVersion:          curVer,
 				IncomingVersion:         req.CatalogVersion,
+				PackageRequest:          &reqCopy,
 			},
 		}
 	}
@@ -698,8 +711,10 @@ func (s *Service) InstallFromPackageArtifacts(req PackageInstallRequest) AddResu
 	}
 	portableData := carryover.portableData || req.PortableData
 	portableDataDir := carryover.portableDataDir
-	if portableDataDir == "" {
-		portableDataDir = strings.TrimSpace(req.PortableDataDir)
+	if portableDataDir == "" && validatedManifestPortableDir != "" {
+		if joined, safe := archive.SafeJoin(destDir, validatedManifestPortableDir); safe {
+			portableDataDir = joined
+		}
 	}
 	launchPresets := carryover.launchPresets
 	if len(launchPresets) == 0 && len(req.LaunchPresets) > 0 {

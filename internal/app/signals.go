@@ -196,6 +196,7 @@ func (a *App) initSignals() {
 	a.catalogScrollState = ui.NewScrollState()
 	a.catalogFilter = catalogFilterAll
 	a.catalogDetailModalOpen = ui.NewSignal(false)
+	a.catalogInstallStatus = ui.NewSignal("")
 	a.catalogInstallProgress = ui.NewSignal(0.0)
 	a.catalogSourcesModalOpen = ui.NewSignal(false)
 	a.catalogNewSourceKind = ui.NewSignal("native")

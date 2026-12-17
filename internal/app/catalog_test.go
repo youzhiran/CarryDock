@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"carrydock/internal/catalog"
+	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
 	"carrydock/internal/storage"
@@ -111,6 +112,7 @@ func TestCatalogViewNavigationAndDropImport(t *testing.T) {
 	}
 
 	a.handleDroppedPaths([]string{cdpkgPath})
+	a.WaitBackground()
 	tt.Frame()
 	if !a.catalogDetailModalOpen.Peek() {
 		t.Fatalf("expected catalog detail modal opened for .cdpkg.json")
@@ -142,6 +144,7 @@ func TestCatalogViewNavigationAndDropImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.handleDroppedPaths([]string{scoopPath})
+	a.WaitBackground()
 	tt.Frame()
 	if !a.catalogDetailModalOpen.Peek() || !tt.HasText("检测到 Scoop 脚本") {
 		t.Fatalf("expected Scoop script warning in detail modal, got texts: %q", tt.Texts())
@@ -163,6 +166,7 @@ func TestCatalogViewNavigationAndDropImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.handleDroppedPaths([]string{spsPath})
+	a.WaitBackground()
 	tt.Frame()
 	if !a.catalogDetailModalOpen.Peek() || !tt.HasText("SPS Utility") || !tt.HasText("settings.ini") {
 		t.Fatalf("expected SPS detail with persist settings.ini, got texts: %q", tt.Texts())
@@ -352,4 +356,110 @@ func TestCatalogModalsStayWithinPanelBounds(t *testing.T) {
 		"已安装但未记录软件库版本元数据",
 		"原地升级（保护数据）",
 	)
+}
+
+func TestCatalogDetailRaceExternalAndSyncAdd(t *testing.T) {
+	releaseSlow := make(chan struct{})
+	slowStarted := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog.json":
+			_, _ = w.Write([]byte(`{
+				"schemaVersion": 1,
+				"id": "remote",
+				"name": "Remote",
+				"packages": [
+					{"id": "slow", "name": "SlowApp", "manifest": "slow.cdpkg.json"},
+					{"id": "fast", "name": "FastApp", "manifest": "fast.cdpkg.json"}
+				]
+			}`))
+		case "/slow.cdpkg.json":
+			close(slowStarted)
+			select {
+			case <-releaseSlow:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"slow","name":"SlowApp","artifacts":{"any":{"files":[{"url":"https://example.com/slow.zip"}]}}}`))
+		case "/fast.cdpkg.json":
+			_, _ = w.Write([]byte(`{"schemaVersion":1,"id":"fast","name":"FastApp","artifacts":{"any":{"files":[{"url":"https://example.com/fast.zip"}]}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.catalogSvc.SetHTTPClient(srv.Client())
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1020, 680)
+	tt.Frame()
+
+	// 1. 外部快捷方式不应被 openCatalogPackageDetail 误判为已安装
+	a.managed = []model.Software{{Name: "ExtApp", IsExternal: true}}
+	a.openCatalogPackageDetail("s1", "Src", catalog.PackageManifest{
+		SchemaVersion: 1,
+		ID:            "ext-app",
+		Name:          "ExtApp",
+		Artifacts:     map[string]catalog.ArtifactGroup{"any": {Files: []catalog.ArtifactFile{{URL: "https://example.com/ext.zip"}}}},
+	}, nil)
+	if a.catalogDetailInstalled != nil {
+		t.Fatalf("expected external shortcut ignored in detail modal, got %+v", a.catalogDetailInstalled)
+	}
+	a.catalogDetailModalOpen.Set(false)
+	tt.Frame()
+
+	// 2. 快速切换远程条目时，后返回的旧请求不能覆盖当前弹窗
+	src, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+		Name:     "Remote",
+		Kind:     catalog.SourceKindNative,
+		Location: srv.URL + "/catalog.json",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.catalogSvc.SyncSource(context.Background(), src.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.openCatalogItemDetail(catalog.CatalogListItem{
+		SourceID: src.ID,
+		Entry:    catalog.CatalogEntry{ID: "slow", Name: "SlowApp", Manifest: "slow.cdpkg.json"},
+	})
+	<-slowStarted
+	a.openCatalogItemDetail(catalog.CatalogListItem{
+		SourceID: src.ID,
+		Entry:    catalog.CatalogEntry{ID: "fast", Name: "FastApp", Manifest: "fast.cdpkg.json"},
+	})
+	close(releaseSlow)
+	a.WaitBackground()
+	tt.Frame()
+	if a.catalogDetailPkg == nil || a.catalogDetailPkg.ID != "fast" {
+		t.Fatalf("expected fast package in detail modal after race, got %+v", a.catalogDetailPkg)
+	}
+
+	// 3. 正在同步其他源时新增自定义源，应立即刷新 catalogSources 列表
+	a.catalogSyncing = true
+	a.catalogNewSourceKind.Set(catalog.SourceKindNative)
+	a.catalogNewSourceName.Set("AddedWhileSyncing")
+	a.catalogNewSourceLoc.Set(srv.URL + "/catalog.json")
+	a.addCustomCatalogSource()
+	a.WaitBackground()
+	tt.Frame()
+	found := false
+	for _, s := range a.catalogSources {
+		if s.Name == "AddedWhileSyncing" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected newly added source visible while catalogSyncing=true, got %+v", a.catalogSources)
+	}
 }

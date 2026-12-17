@@ -253,6 +253,13 @@ func (a *App) selectExecutableModalView() {
 func (a *App) duplicateModalView() {
 	tr := a.tr()
 
+	ui.Watch(a.dupModalOpen.Get, func(open, prev bool) {
+		if prev && !open && a.dupInfo != nil {
+			a.dupInfo.CleanupTempDir()
+			a.dupInfo = nil
+		}
+	})
+
 	ui.Dialog(a.dupModalOpen, func(panel ui.Element) {
 		panel.Key("modal-dup")
 		ui.Dynamic(func() {
@@ -347,6 +354,7 @@ func (a *App) duplicateModalView() {
 
 				ui.Row().Style(style.Gap(8), style.Justify(style.End), style.Wrap(true)).Children(func() {
 					ui.Button(tr.Cancel).Key("dup-cancel").OnClick(func() {
+						a.dupInfo.CleanupTempDir()
 						a.dupModalOpen.Set(false)
 						a.dupInfo = nil
 					})
@@ -386,6 +394,7 @@ func (a *App) duplicateModalView() {
 									createdBackup, err = a.softwareSvc.CreateBackupFromDirectory(infoCopy.TargetInstallPath, filepath.Base(infoCopy.TargetInstallPath))
 								}
 								if err != nil {
+									infoCopy.CleanupTempDir()
 									a.update(func() {
 										a.busyOpen.Set(false)
 										a.showInfo(a.tr().Error, err.Error())

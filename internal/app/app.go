@@ -622,8 +622,10 @@ type App struct {
 	catalogDetailPkg           *catalog.PackageManifest
 	catalogDetailLoading       bool
 	catalogDetailErr           string
+	catalogDetailReqSeq        uint64
+	catalogDetailCancel        context.CancelFunc
 	catalogInstalling          bool
-	catalogInstallStatus       string
+	catalogInstallStatus       *ui.Signal[string]
 	catalogInstallProgress     *ui.Signal[float64]
 	catalogInstallCancel       context.CancelFunc
 	catalogSourcesModalOpen    *ui.Signal[bool]
