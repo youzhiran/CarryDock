@@ -84,6 +84,7 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 	// 提取主程序与快捷方式名称
 	var allBins []string
 	var mainExe string
+	var launchArgs string
 	var presets []LaunchPresetSpec
 
 	parseScoopExecutables := func(shortcutsRaw, binRaw json.RawMessage) {
@@ -102,6 +103,9 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 				mainExe = exeRel
 				if len(sc) >= 2 && strings.TrimSpace(sc[1]) != "" {
 					displayName = strings.TrimSpace(sc[1])
+				}
+				if len(sc) >= 3 && strings.TrimSpace(sc[2]) != "" && launchArgs == "" {
+					launchArgs = strings.TrimSpace(sc[2])
 				}
 			} else if len(sc) >= 2 && strings.TrimSpace(sc[1]) != "" {
 				preset := LaunchPresetSpec{
@@ -200,6 +204,17 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			"32bit": "386",
 			"arm64": "arm64",
 		}
+		preferredArchKeys := preferredScoopArchOrder(HostArch())
+		for _, scoopKey := range preferredArchKeys {
+			ov, exists := raw.Architecture[scoopKey]
+			if !exists {
+				continue
+			}
+			if len(ov.Shortcuts) > 0 || len(ov.Bin) > 0 {
+				parseScoopExecutables(ov.Shortcuts, ov.Bin)
+				break
+			}
+		}
 		for _, scoopKey := range []string{"64bit", "arm64", "32bit"} {
 			ov, exists := raw.Architecture[scoopKey]
 			if !exists {
@@ -207,7 +222,6 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			}
 			targetKey := archMap[scoopKey]
 			collectScoopScripts(compat, scoopKey+".", ov.PreInstall, ov.PostInstall, ov.Installer, ov.Uninstaller)
-			parseScoopExecutables(ov.Shortcuts, ov.Bin)
 
 			urls := ov.URL
 			if len(urls) == 0 {
@@ -291,6 +305,7 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			Bin:  allBins,
 		},
 		Launch: LaunchSpec{
+			Args:        launchArgs,
 			Env:         raw.EnvSet,
 			Presets:     presets,
 			PathEntries: pathEntries,
@@ -299,6 +314,17 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 		Compat:  compat,
 	}
 	return pkg, nil
+}
+
+func preferredScoopArchOrder(hostArch string) []string {
+	switch strings.ToLower(strings.TrimSpace(hostArch)) {
+	case "arm64":
+		return []string{"arm64", "64bit", "32bit"}
+	case "386":
+		return []string{"32bit", "64bit", "arm64"}
+	default:
+		return []string{"64bit", "32bit", "arm64"}
+	}
 }
 
 // LoadScoopBucketFromDir 从本地 Scoop Bucket 目录（根或 bucket/ 子目录）扫描编译软件库索引。

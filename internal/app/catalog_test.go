@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"carrydock/internal/catalog"
+	"carrydock/internal/i18n"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
@@ -461,5 +463,89 @@ func TestCatalogDetailRaceExternalAndSyncAdd(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected newly added source visible while catalogSyncing=true, got %+v", a.catalogSources)
+	}
+}
+
+func TestCatalogQueueUpdateAllAndSearchIndexAndFormatBytes(t *testing.T) {
+	if got := formatBytes(1536 * 1024); got != "1.5 MB" {
+		t.Fatalf("formatBytes got %q", got)
+	}
+	tr := i18n.Strings{
+		CatalogInstallingFmt:   "正在下载 (%d/%d) %s",
+		CatalogInstallingStage: "正在解压并安装...",
+	}
+	st := formatCatalogProgressStatus(tr, catalog.InstallProgress{
+		Stage:           catalog.StageDownloading,
+		FileIndex:       1,
+		FileCount:       2,
+		FileName:        "app.zip",
+		BytesDownloaded: 512 * 1024,
+		BytesTotal:      1024 * 1024,
+	}, 256*1024)
+	if !strings.Contains(st, "50%") || !strings.Contains(st, "KB/s") {
+		t.Fatalf("expected percent and speed in status, got %q", st)
+	}
+	if inst := formatCatalogProgressStatus(tr, catalog.InstallProgress{Stage: catalog.StageInstalling}, 0); inst != tr.CatalogInstallingStage {
+		t.Fatalf("expected installing stage label, got %q", inst)
+	}
+
+	zipBytes := buildCatalogTestZip(t, map[string]string{"app.exe": "bin-v2"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(zipBytes)
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.catalogSvc.SetHTTPClient(srv.Client())
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1020, 680)
+	tt.Frame()
+
+	pkgA := catalog.PackageManifest{
+		SchemaVersion: 1, ID: "app-a", Name: "AppA", Version: "1.0.0",
+		Artifacts: map[string]catalog.ArtifactGroup{"any": {Files: []catalog.ArtifactFile{{URL: srv.URL + "/a.zip"}}}},
+	}
+	pkgB := catalog.PackageManifest{
+		SchemaVersion: 1, ID: "app-b", Name: "AppB", Version: "1.0.0",
+		Artifacts: map[string]catalog.ArtifactGroup{"any": {Files: []catalog.ArtifactFile{{URL: srv.URL + "/b.zip"}}}},
+	}
+	a.catalogSvc.InstallPackage(context.Background(), pkgA, catalog.InstallOptions{SourceID: "s1"}, nil)
+	a.catalogSvc.InstallPackage(context.Background(), pkgB, catalog.InstallOptions{SourceID: "s1"}, nil)
+	managed, _ := swSvc.LoadManagedSoftware()
+
+	pkgAV2 := pkgA
+	pkgAV2.Version = "2.0.0"
+	pkgBV2 := pkgB
+	pkgBV2.Version = "2.0.0"
+	a.setCatalogItems([]catalog.CatalogListItem{
+		{SourceID: "s1", Entry: pkgAV2.ToCatalogEntry(true), Installed: &managed[0], InstalledVersion: "1.0.0", UpdateAvailable: true},
+		{SourceID: "s1", Entry: pkgBV2.ToCatalogEntry(true), Installed: &managed[1], InstalledVersion: "1.0.0", UpdateAvailable: true},
+	})
+
+	// 预构建小写索引过滤
+	if got := a.filteredCatalogItems("APPA"); len(got) != 1 || got[0].Entry.ID != "app-a" {
+		t.Fatalf("expected filteredCatalogItems match AppA, got %+v", got)
+	}
+
+	// 一键全部更新（串行队列每次完成会经 a.update -> tt.Frame 启动下一项，需循环等待队列清空）
+	a.enqueueCatalogUpdates()
+	for i := 0; i < 20 && (a.catalogInstalling || len(a.catalogQueue) > 0); i++ {
+		a.WaitBackground()
+		tt.Frame()
+	}
+	a.WaitBackground()
+	tt.Frame()
+
+	after, _ := swSvc.LoadManagedSoftware()
+	for _, sw := range after {
+		if sw.CatalogVersion != "2.0.0" {
+			t.Fatalf("expected %s upgraded to 2.0.0, got %+v", sw.Name, sw)
+		}
 	}
 }

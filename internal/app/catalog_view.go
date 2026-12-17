@@ -2,18 +2,59 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
+	"time"
 
 	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
+	"carrydock/internal/logger"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-const catalogRenderLimit = 120
+const catalogSearchDebounce = 120 * time.Millisecond
+
+type catalogSearchEntry struct {
+	name       string
+	id         string
+	summary    string
+	tags       []string
+	categories []string
+}
+
+func (a *App) setCatalogItems(items []catalog.CatalogListItem) {
+	a.catalogItems = items
+	idx := make([]catalogSearchEntry, len(items))
+	for i, it := range items {
+		tags := make([]string, len(it.Entry.Tags))
+		for j, t := range it.Entry.Tags {
+			tags[j] = strings.ToLower(t)
+		}
+		cats := make([]string, len(it.Entry.Categories))
+		for j, c := range it.Entry.Categories {
+			cats[j] = strings.ToLower(c)
+		}
+		idx[i] = catalogSearchEntry{
+			name:       strings.ToLower(it.Entry.Name),
+			id:         strings.ToLower(it.Entry.ID),
+			summary:    strings.ToLower(it.Entry.Summary),
+			tags:       tags,
+			categories: cats,
+		}
+	}
+	a.catalogSearchIndex = idx
+}
+
+func (a *App) cancelCatalogSync() {
+	if a.catalogSyncCancel != nil {
+		a.catalogSyncCancel()
+	}
+}
 
 func (a *App) catalogUpdateCount() int {
 	n := 0
@@ -51,7 +92,7 @@ func (a *App) reloadCatalog() {
 				a.catalogSources = sources
 			}
 			if itemErr == nil {
-				a.catalogItems = items
+				a.setCatalogItems(items)
 			}
 			a.bumpCatalog()
 		})
@@ -62,22 +103,27 @@ func (a *App) syncCatalogSource(sourceID string) {
 	if a.catalogSvc == nil || a.catalogSyncing {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.catalogSyncCancel = cancel
 	a.catalogSyncing = true
 	a.bumpCatalog()
 	tr := a.tr()
 
 	a.runAsync(func() {
-		cached, err := a.catalogSvc.SyncSource(context.Background(), sourceID)
+		cached, err := a.catalogSvc.SyncSource(ctx, sourceID)
 		sources, _ := a.catalogSvc.ListSources()
 		managed, _ := a.softwareSvc.LoadManagedSoftware()
 		items, _ := a.catalogSvc.ListCatalogItems(managed)
 		a.update(func() {
 			a.catalogSyncing = false
+			a.catalogSyncCancel = nil
 			a.catalogSources = sources
-			a.catalogItems = items
+			a.setCatalogItems(items)
 			a.bumpCatalog()
 			if err != nil {
-				a.logAndToastError(tr.Error, err)
+				if !errors.Is(err, context.Canceled) {
+					a.logAndToastError(tr.Error, err)
+				}
 				return
 			}
 			a.toast(tr.Success, i18n.Fmt(tr.CatalogSourceSyncDoneFmt, cached.SourceName, len(cached.Packages)))
@@ -89,27 +135,53 @@ func (a *App) syncAllCatalogSources() {
 	if a.catalogSvc == nil || a.catalogSyncing {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.catalogSyncCancel = cancel
 	a.catalogSyncing = true
 	a.bumpCatalog()
 	tr := a.tr()
 
 	a.runAsync(func() {
-		errs := a.catalogSvc.SyncAllEnabled(context.Background())
+		errs := a.catalogSvc.SyncAllEnabled(ctx)
 		sources, _ := a.catalogSvc.ListSources()
 		managed, _ := a.softwareSvc.LoadManagedSoftware()
 		items, _ := a.catalogSvc.ListCatalogItems(managed)
 		a.update(func() {
 			a.catalogSyncing = false
+			a.catalogSyncCancel = nil
 			a.catalogSources = sources
-			a.catalogItems = items
+			a.setCatalogItems(items)
 			a.bumpCatalog()
 			if len(errs) > 0 {
-				var firstErr error
-				for _, e := range errs {
-					firstErr = e
-					break
+				nameByID := make(map[string]string, len(sources))
+				for _, src := range sources {
+					nameByID[src.ID] = src.Name
 				}
-				a.logAndToastError(tr.Error, firstErr)
+				ids := make([]string, 0, len(errs))
+				for id, e := range errs {
+					if errors.Is(e, context.Canceled) {
+						continue
+					}
+					ids = append(ids, id)
+				}
+				if len(ids) == 0 {
+					return
+				}
+				sort.Strings(ids)
+				if len(ids) == 1 {
+					a.logAndToastError(tr.Error, errs[ids[0]])
+					return
+				}
+				lines := make([]string, 0, len(ids))
+				for _, id := range ids {
+					label := nameByID[id]
+					if label == "" {
+						label = id
+					}
+					logger.Warn("同步软件库源失败 (%s): %v", label, errs[id])
+					lines = append(lines, fmt.Sprintf("• %s: %v", label, errs[id]))
+				}
+				a.showInfo(tr.CatalogSyncMultiFailTitle, strings.Join(lines, "\n"))
 				return
 			}
 			a.toast(tr.Success, i18n.Fmt(tr.CatalogSourceSyncDoneFmt, tr.CatalogTitle, len(items)))
@@ -132,7 +204,7 @@ func (a *App) toggleCatalogSource(sourceID string, enabled bool, autoSync bool) 
 				return
 			}
 			a.catalogSources = sources
-			a.catalogItems = items
+			a.setCatalogItems(items)
 			a.bumpCatalog()
 			if enabled && autoSync {
 				a.syncCatalogSource(sourceID)
@@ -189,8 +261,9 @@ func (a *App) applyDetectedCatalogFile(det catalog.DetectedResult) bool {
 
 func (a *App) filteredCatalogItems(query string) []catalog.CatalogListItem {
 	q := strings.ToLower(strings.TrimSpace(query))
+	hasIdx := len(a.catalogSearchIndex) == len(a.catalogItems)
 	out := make([]catalog.CatalogListItem, 0, len(a.catalogItems))
-	for _, it := range a.catalogItems {
+	for i, it := range a.catalogItems {
 		if a.catalogSourceFilter != "" && it.SourceID != a.catalogSourceFilter {
 			continue
 		}
@@ -209,24 +282,30 @@ func (a *App) filteredCatalogItems(query string) []catalog.CatalogListItem {
 			}
 		}
 		if q != "" {
-			matched := strings.Contains(strings.ToLower(it.Entry.Name), q) ||
-				strings.Contains(strings.ToLower(it.Entry.ID), q) ||
-				strings.Contains(strings.ToLower(it.Entry.Summary), q)
-			if !matched {
-				for _, tag := range it.Entry.Tags {
-					if strings.Contains(strings.ToLower(tag), q) {
-						matched = true
-						break
+			var matched bool
+			if hasIdx {
+				se := a.catalogSearchIndex[i]
+				matched = strings.Contains(se.name, q) || strings.Contains(se.id, q) || strings.Contains(se.summary, q)
+				if !matched {
+					for _, tag := range se.tags {
+						if strings.Contains(tag, q) {
+							matched = true
+							break
+						}
 					}
 				}
-			}
-			if !matched {
-				for _, cat := range it.Entry.Categories {
-					if strings.Contains(strings.ToLower(cat), q) {
-						matched = true
-						break
+				if !matched {
+					for _, cat := range se.categories {
+						if strings.Contains(cat, q) {
+							matched = true
+							break
+						}
 					}
 				}
+			} else {
+				matched = strings.Contains(strings.ToLower(it.Entry.Name), q) ||
+					strings.Contains(strings.ToLower(it.Entry.ID), q) ||
+					strings.Contains(strings.ToLower(it.Entry.Summary), q)
 			}
 			if !matched {
 				continue
@@ -262,12 +341,15 @@ func (a *App) catalogView() {
 				})
 				ui.Dynamic(func() {
 					_ = a.catalogRev.Get()
-					label := tr.CatalogSyncBtn
 					if a.catalogSyncing {
-						label = tr.CatalogSyncing
+						ui.Button(tr.CatalogCancelSyncBtn).Key("cat-sync-cancel-btn").
+							OnClick(func() {
+								a.cancelCatalogSync()
+							})
+						return
 					}
-					ui.PrimaryButton(label).Key("cat-sync-btn").
-						Disabled(a.catalogSyncing || !a.hasEnabledCatalogSources()).
+					ui.PrimaryButton(tr.CatalogSyncBtn).Key("cat-sync-btn").
+						Disabled(!a.hasEnabledCatalogSources()).
 						OnClick(func() {
 							a.syncAllCatalogSources()
 						})
@@ -286,6 +368,24 @@ func (a *App) catalogView() {
 					if v > 0 {
 						sfEl.Focus()
 					}
+				})
+				ui.Watch(a.catalogSearch.Get, func(raw, _ string) {
+					if a.catalogSearchTimer != nil {
+						a.catalogSearchTimer.Stop()
+						a.catalogSearchTimer = nil
+					}
+					if strings.TrimSpace(raw) == "" {
+						a.catalogAppliedQuery.Set("")
+						return
+					}
+					val := raw
+					a.catalogSearchTimer = time.AfterFunc(catalogSearchDebounce, func() {
+						a.update(func() {
+							if a.catalogSearch.Peek() == val {
+								a.catalogAppliedQuery.Set(val)
+							}
+						})
+					})
 				})
 			})
 
@@ -332,12 +432,27 @@ func (a *App) catalogView() {
 						a.bumpCatalog()
 					})
 
-					// 源切换下拉（有多个启用源时显示）
+					if updatesCnt > 0 {
+						ui.Button(i18n.Fmt(tr.CatalogUpdateAllFmt, updatesCnt)).Key("cat-update-all-btn").OnClick(func() {
+							a.enqueueCatalogUpdates()
+						})
+					}
+
+					// 源切换下拉（有多个启用源时显示；同名源追加 ID 消歧）
 					var enabledSources []catalog.SourceConfig
+					nameCounts := make(map[string]int, len(a.catalogSources))
+					filterStillEnabled := a.catalogSourceFilter == ""
 					for _, src := range a.catalogSources {
 						if src.Enabled {
 							enabledSources = append(enabledSources, src)
+							nameCounts[src.Name]++
+							if src.ID == a.catalogSourceFilter {
+								filterStillEnabled = true
+							}
 						}
+					}
+					if !filterStillEnabled {
+						a.catalogSourceFilter = ""
 					}
 					if len(enabledSources) > 1 {
 						ui.Spacer()
@@ -347,14 +462,18 @@ func (a *App) catalogView() {
 						ids = append(ids, "")
 						curLabel := tr.CatalogSourceAll
 						for _, src := range enabledSources {
-							labels = append(labels, src.Name)
+							label := src.Name
+							if nameCounts[src.Name] > 1 {
+								label = fmt.Sprintf("%s (%s)", src.Name, src.ID)
+							}
+							labels = append(labels, label)
 							ids = append(ids, src.ID)
 							if src.ID == a.catalogSourceFilter {
-								curLabel = src.Name
+								curLabel = label
 							}
 						}
 						selSig := ui.NewSignal(curLabel)
-						ui.Select(selSig, labels).Key("cat-source-sel").Style(s.Width(180)).OnChange(func() {
+						ui.Select(selSig, labels).Key("cat-source-sel").Style(s.Width(200)).OnChange(func() {
 							chosen := selSig.Peek()
 							if idx := slices.Index(labels, chosen); idx >= 0 {
 								a.catalogSourceFilter = ids[idx]
@@ -365,68 +484,65 @@ func (a *App) catalogView() {
 				})
 			})
 
-			// 主列表区
-			ui.ScrollView().Key("cat-scroll").TrackScroll(a.catalogScrollState).
-				Style(s.Grow(1), s.MinHeight(0)).
-				Children(func() {
-					ui.Dynamic(func() {
-						_ = a.catalogRev.Get()
-						query := a.catalogSearch.Get()
+			// 后台下载/安装队列状态条
+			a.catalogQueueBannerView()
 
-						if !a.hasEnabledCatalogSources() && len(a.catalogItems) == 0 {
-							ui.Column().Style(
-								s.Width(s.Fill), s.Padding(36, 24), s.Gap(12),
-								s.Align(s.Center), s.Justify(s.Center),
-								s.Background(p.card), s.Radius(12),
-								s.BorderWidth(1), s.BorderColor(p.cardBorder),
-							).Children(func() {
-								ui.Icon(iconPackage).Style(s.FontSize(36), s.TextColor(s.Palette.Accent))
-								ui.Text(tr.CatalogEmptyTitle).Style(s.FontSize(16), s.FontWeight(s.Bold))
-								ui.Text(tr.CatalogEmptyDesc).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-								ui.Row().Style(s.Gap(10), s.Padding(6, 0, 0, 0)).Children(func() {
-									ui.PrimaryButton(tr.CatalogEnableScoopMain).Key("cat-empty-enable-scoop").OnClick(func() {
-										a.toggleCatalogSource(catalog.PresetScoopMainID, true, true)
-									})
-									ui.Button(tr.CatalogManageSources).Key("cat-empty-sources").OnClick(func() {
-										a.catalogSourcesModalOpen.Set(true)
-										a.bumpModal()
-									})
-									ui.Button(tr.CatalogImportFile).Key("cat-empty-import").OnClick(func() {
-										a.openCatalogImportPicker()
-									})
-								})
+			// 主列表区（复用 MyGo 虚拟滚动 ui.List，支持数千条目流畅渲染）
+			ui.Dynamic(func() {
+				_ = a.catalogRev.Get()
+				query := a.catalogAppliedQuery.Get()
+
+				if !a.hasEnabledCatalogSources() && len(a.catalogItems) == 0 {
+					ui.Column().Style(
+						s.Width(s.Fill), s.Padding(36, 24), s.Gap(12),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Background(p.card), s.Radius(12),
+						s.BorderWidth(1), s.BorderColor(p.cardBorder),
+					).Children(func() {
+						ui.Icon(iconPackage).Style(s.FontSize(36), s.TextColor(s.Palette.Accent))
+						ui.Text(tr.CatalogEmptyTitle).Style(s.FontSize(16), s.FontWeight(s.Bold))
+						ui.Text(tr.CatalogEmptyDesc).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Gap(10), s.Padding(6, 0, 0, 0)).Children(func() {
+							ui.PrimaryButton(tr.CatalogEnableScoopMain).Key("cat-empty-enable-scoop").OnClick(func() {
+								a.toggleCatalogSource(catalog.PresetScoopMainID, true, true)
 							})
-							return
-						}
-
-						items := a.filteredCatalogItems(query)
-						if len(items) == 0 {
-							ui.Column().Style(
-								s.Width(s.Fill), s.Padding(32, 20), s.Gap(8),
-								s.Align(s.Center), s.Justify(s.Center),
-							).Children(func() {
-								ui.Text(tr.CatalogNoMatch).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+							ui.Button(tr.CatalogManageSources).Key("cat-empty-sources").OnClick(func() {
+								a.catalogSourcesModalOpen.Set(true)
+								a.bumpModal()
 							})
-							return
-						}
-
-						total := len(items)
-						if len(items) > catalogRenderLimit {
-							items = items[:catalogRenderLimit]
-						}
-
-						ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(0, 0, 12, 0)).Children(func() {
-							for _, item := range items {
-								it := item
-								a.catalogItemRowView(it)
-							}
-							if total > catalogRenderLimit {
-								ui.Text(fmt.Sprintf("已显示前 %d / %d 条结果，请输入更精确的关键词缩小范围", catalogRenderLimit, total)).
-									Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(6, 4))
-							}
+							ui.Button(tr.CatalogImportFile).Key("cat-empty-import").OnClick(func() {
+								a.openCatalogImportPicker()
+							})
 						})
 					})
+					return
+				}
+
+				if len(a.filteredCatalogItems(query)) == 0 {
+					ui.Column().Style(
+						s.Width(s.Fill), s.Padding(32, 20), s.Gap(8),
+						s.Align(s.Center), s.Justify(s.Center),
+					).Children(func() {
+						ui.Text(tr.CatalogNoMatch).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+					})
+					return
+				}
+
+				list := ui.List(func() []catalog.CatalogListItem {
+					_ = a.catalogRev.Get()
+					return a.filteredCatalogItems(a.catalogAppliedQuery.Get())
+				}, func(it catalog.CatalogListItem) string {
+					return it.SourceID + "/" + it.Entry.ID
+				}, func(it catalog.CatalogListItem, _ ui.ListRow) {
+					a.catalogItemRowView(it)
 				})
+				list.EstimatedRowHeight(66).
+					Overscan(5).
+					RowStyle(s.Of(s.Padding(0, 4, 8, 0), s.Background(s.Transparent))).
+					Style(s.Grow(1), s.MinHeight(0)).
+					Key("cat-scroll").
+					TrackScroll(a.catalogScrollState)
+			})
 		})
 }
 

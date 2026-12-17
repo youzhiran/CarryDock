@@ -10,6 +10,26 @@ import (
 	"testing"
 )
 
+func TestDownloadUpdateAppliesGitHubMirror(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.RequestURI
+		_, _ = w.Write([]byte("zipdata"))
+	}))
+	defer srv.Close()
+
+	svc := NewService()
+	svc.SetGitHubMirrorFunc(func() string { return srv.URL + "/" })
+	dst := filepath.Join(t.TempDir(), "upd.zip")
+	origURL := "https://github.com/youzhiran/CarryDock/releases/download/v1.0.0/CarryDock.zip"
+	if err := svc.DownloadUpdate(context.Background(), origURL, dst, nil); err != nil {
+		t.Fatalf("DownloadUpdate with mirror failed: %v", err)
+	}
+	if !strings.Contains(gotPath, origURL) {
+		t.Fatalf("expected mirror to receive original GitHub URL %q, got %q", origURL, gotPath)
+	}
+}
+
 func TestIsNewerVersion(t *testing.T) {
 	cases := []struct {
 		local, remote string

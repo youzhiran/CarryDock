@@ -16,6 +16,7 @@ import (
 
 	"carrydock/internal/archive"
 	"carrydock/internal/logger"
+	"carrydock/internal/settings"
 	"carrydock/internal/version"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo/netproxy"
@@ -56,8 +57,17 @@ type UpdateCheckResult struct {
 
 // Service 负责 GitHub Release 版本检查、更新包下载（支持取消与系统代理）及安全替换安装。
 type Service struct {
-	client  *http.Client
-	repoURL string
+	client   *http.Client
+	repoURL  string
+	mirrorFn func() string
+}
+
+// SetGitHubMirrorFunc 注入动态获取 GitHub 下载镜像前缀的回调（自更新下载时复用软件库镜像配置）。
+func (s *Service) SetGitHubMirrorFunc(fn func() string) {
+	if s == nil {
+		return
+	}
+	s.mirrorFn = fn
 }
 
 // NewService 创建一个自动跟随系统代理的更新服务实例。
@@ -668,7 +678,11 @@ func (s *Service) DownloadUpdate(ctx context.Context, downloadURL, savePath stri
 	dlClient := &http.Client{
 		Transport: netproxy.Transport(),
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	effectiveURL := downloadURL
+	if s.mirrorFn != nil {
+		effectiveURL = settings.ApplyGitHubMirror(downloadURL, s.mirrorFn())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, effectiveURL, nil)
 	if err != nil {
 		return err
 	}

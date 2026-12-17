@@ -498,6 +498,22 @@ type Strings struct {
 	CatalogDropSourceTitle            string
 	CatalogDropSourceMsgFmt           string
 	CatalogDropSourceAddBtn           string
+	CatalogCancelSyncBtn              string
+	CatalogSyncMultiFailTitle         string
+	CatalogUpdateAllFmt               string
+	CatalogQueueBannerFmt             string
+	CatalogQueueCancelAll             string
+	CatalogQueueDoneFmt               string
+	CatalogQueuePartialFailTitle      string
+	CatalogQueuePartialFailFmt        string
+	CatalogQueueEnqueuedFmt           string
+	CatalogInstallingStage            string
+	CatalogCheckUpdateBtn             string
+	CatalogCheckingUpdate             string
+	CatalogUpToDate                   string
+	CatalogUpdateFoundFmt             string
+	CatalogBrowseFolder               string
+	CatalogHideToBackground           string
 	SettingsRetainCatalogArchives     string
 	SettingsRetainCatalogArchivesDesc string
 	SettingsExecRecognition           string
@@ -1358,6 +1374,22 @@ var zhStrings = Strings{
 	CatalogDropSourceTitle:            "检测到软件库源",
 	CatalogDropSourceMsgFmt:           "文件「%s」识别为 %s 软件库包，是否添加为本地软件库源并立即同步浏览？",
 	CatalogDropSourceAddBtn:           "添加为软件库源",
+	CatalogCancelSyncBtn:              "取消同步",
+	CatalogSyncMultiFailTitle:         "部分软件库源同步失败",
+	CatalogUpdateAllFmt:               "全部更新 (%d)",
+	CatalogQueueBannerFmt:             "后台任务 (%d/%d)：%s",
+	CatalogQueueCancelAll:             "取消全部",
+	CatalogQueueDoneFmt:               "已完成 %d 个软件包的安装/更新",
+	CatalogQueuePartialFailTitle:      "部分软件包安装/更新失败",
+	CatalogQueuePartialFailFmt:        "成功 %d 个，失败 %d 个：\n%s",
+	CatalogQueueEnqueuedFmt:           "已将 %d 个可更新软件加入安装队列",
+	CatalogInstallingStage:            "正在解压并安装...",
+	CatalogCheckUpdateBtn:             "检查更新",
+	CatalogCheckingUpdate:             "正在检查...",
+	CatalogUpToDate:                   "已是最新版本",
+	CatalogUpdateFoundFmt:             "发现新版本 v%s，已更新下载信息",
+	CatalogBrowseFolder:               "选择目录",
+	CatalogHideToBackground:           "后台运行",
 	SettingsRetainCatalogArchives:     "软件库在线安装后保留源压缩包",
 	SettingsRetainCatalogArchivesDesc: "开启后将在线下载的软件包归档到归档目录以支持离线重装；关闭可节省 U 盘空间",
 	SettingsExecRecognition:           "可执行文件识别",
@@ -2212,6 +2244,22 @@ var enStrings = Strings{
 	CatalogDropSourceTitle:            "Catalog Source Detected",
 	CatalogDropSourceMsgFmt:           "Detected \"%s\" as a %s catalog pack. Add it as a local source and sync now?",
 	CatalogDropSourceAddBtn:           "Add as Source",
+	CatalogCancelSyncBtn:              "Cancel Sync",
+	CatalogSyncMultiFailTitle:         "Some Catalog Sources Failed to Sync",
+	CatalogUpdateAllFmt:               "Update All (%d)",
+	CatalogQueueBannerFmt:             "Background (%d/%d): %s",
+	CatalogQueueCancelAll:             "Cancel All",
+	CatalogQueueDoneFmt:               "Completed %d package install/upgrade(s)",
+	CatalogQueuePartialFailTitle:      "Some Packages Failed",
+	CatalogQueuePartialFailFmt:        "Succeeded: %d, Failed: %d:\n%s",
+	CatalogQueueEnqueuedFmt:           "Queued %d updatable package(s)",
+	CatalogInstallingStage:            "Extracting and installing...",
+	CatalogCheckUpdateBtn:             "Check Update",
+	CatalogCheckingUpdate:             "Checking...",
+	CatalogUpToDate:                   "Already up to date",
+	CatalogUpdateFoundFmt:             "Found new version v%s; download info updated",
+	CatalogBrowseFolder:               "Folder",
+	CatalogHideToBackground:           "Run in Background",
 	SettingsRetainCatalogArchives:     "Retain downloaded catalog archives",
 	SettingsRetainCatalogArchivesDesc: "Save online catalog downloads to the archive directory for offline rehosting; disable to save USB drive space",
 	SettingsExecRecognition:           "Executable Recognition",

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"carrydock/internal/model"
+	"carrydock/internal/settings"
 	"carrydock/internal/software"
 	"carrydock/internal/version"
 )
@@ -56,25 +57,7 @@ type InstallOptions struct {
 
 // ApplyGitHubMirror 当配置了镜像前缀时，对 GitHub 域名下载链接自动拼接加速前缀。
 func ApplyGitHubMirror(rawURL, mirrorPrefix string) string {
-	cleanURL := strings.TrimSpace(rawURL)
-	mirror := strings.TrimSpace(mirrorPrefix)
-	if cleanURL == "" || mirror == "" {
-		return cleanURL
-	}
-	u, err := url.Parse(cleanURL)
-	if err != nil {
-		return cleanURL
-	}
-	host := strings.ToLower(u.Hostname())
-	switch host {
-	case "github.com", "raw.githubusercontent.com", "codeload.github.com", "objects.githubusercontent.com":
-		if !strings.HasSuffix(mirror, "/") {
-			mirror += "/"
-		}
-		return mirror + cleanURL
-	default:
-		return cleanURL
-	}
+	return settings.ApplyGitHubMirror(rawURL, mirrorPrefix)
 }
 
 // ResolveScoopZipballURL 将 GitHub owner/repo 或仓库 URL 规范化为可下载的 Zipball 地址。

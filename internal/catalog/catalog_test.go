@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"carrydock/internal/model"
@@ -689,5 +690,144 @@ func TestDownloadFileWithHashThrottlesProgress(t *testing.T) {
 	}
 	if lastGot != int64(len(payload)) || lastTotal != int64(len(payload)) {
 		t.Fatalf("expected final progress %d/%d, got %d/%d", len(payload), len(payload), lastGot, lastTotal)
+	}
+}
+
+func TestScoopFirstShortcutArgsAndArchSelection(t *testing.T) {
+	raw := `{
+		"version": "1.0.0",
+		"description": "Demo",
+		"shortcuts": [["main.exe", "Demo App", "--portable --tray"]],
+		"architecture": {
+			"64bit": {"url": "https://example.com/a-x64.zip", "bin": ["bin64/tool64.exe"]},
+			"32bit": {"url": "https://example.com/a-x86.zip", "bin": ["bin32/tool32.exe"]},
+			"arm64": {"url": "https://example.com/a-arm64.zip", "bin": ["binarm/toolarm.exe"]}
+		}
+	}`
+	pkg, err := ParseScoopManifest([]byte(raw), "demo.json", "demo.json")
+	if err != nil {
+		t.Fatalf("ParseScoopManifest failed: %v", err)
+	}
+	if pkg.Launch.Args != "--portable --tray" {
+		t.Fatalf("expected first shortcut args preserved, got %q", pkg.Launch.Args)
+	}
+	if len(pkg.Executables.Bin) != 2 {
+		t.Fatalf("expected only main.exe + preferred arch bin (no cross-arch mix), got %v", pkg.Executables.Bin)
+	}
+}
+
+func TestMigrateRelativePathsAndAutoRelativeSave(t *testing.T) {
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+
+	repoDir := filepath.Join(tmp, "my-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(repoDir, "a.cdpkg.json"), []byte(`{"schemaVersion":1,"id":"a","name":"A","artifacts":{"any":{"files":[{"url":"https://example.com/a.zip"}]}}}`), 0o644)
+
+	localSrc, err := catSvc.SaveSource(SourceConfig{Name: "Local", Kind: SourceKindNative, Location: repoDir, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catSvc.SyncSource(context.Background(), localSrc.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = catSvc.SaveSource(SourceConfig{Name: "Remote", Kind: SourceKindNative, Location: "https://example.com/catalog.json", Enabled: false})
+	_, _ = catSvc.SaveSource(SourceConfig{Name: "ScoopCustom", Kind: SourceKindScoop, Location: "org/bucket", Enabled: false})
+
+	conv, skipped, err := catSvc.MigrateRelativePaths(true)
+	if err != nil || conv != 1 || skipped != 0 {
+		t.Fatalf("MigrateRelativePaths(true) got conv=%d skipped=%d err=%v", conv, skipped, err)
+	}
+	sources, _ := catSvc.ListSources()
+	for _, s := range sources {
+		if s.ID == localSrc.ID && filepath.IsAbs(s.Location) {
+			t.Fatalf("expected relative location after migration, got %q", s.Location)
+		}
+		if s.Name == "Remote" && s.Location != "https://example.com/catalog.json" {
+			t.Fatalf("remote URL should remain unchanged, got %q", s.Location)
+		}
+		if s.Name == "ScoopCustom" && s.Location != "org/bucket" {
+			t.Fatalf("scoop slug should remain unchanged, got %q", s.Location)
+		}
+	}
+
+	convBack, _, err := catSvc.MigrateRelativePaths(false)
+	if err != nil || convBack != 1 {
+		t.Fatalf("MigrateRelativePaths(false) got conv=%d err=%v", convBack, err)
+	}
+}
+
+func TestCheckPackageUpdateGitHubRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/tool/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"tag_name": "v2.5.0",
+			"assets": [
+				{"name": "tool-linux-amd64.tar.gz", "browser_download_url": "https://github.com/acme/tool/releases/download/v2.5.0/tool-linux-amd64.tar.gz"},
+				{"name": "tool-win-x64.zip", "browser_download_url": "https://github.com/acme/tool/releases/download/v2.5.0/tool-win-x64.zip"}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	catSvc := NewService(setSvc, software.NewService(setSvc))
+	catSvc.SetHTTPClient(srv.Client())
+	catSvc.SetGitHubAPIBase(srv.URL)
+
+	pkg := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "tool",
+		Name:          "Tool",
+		Version:       "2.0.0",
+		Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: "https://example.com/old.zip"}}}},
+		Update:        &UpdateSpec{GitHubRelease: "acme/tool", AssetPattern: "*win-x64.zip"},
+	}
+	updated, hasUpd, err := catSvc.CheckPackageUpdate(context.Background(), pkg)
+	if err != nil || !hasUpd || updated == nil || updated.Version != "2.5.0" {
+		t.Fatalf("expected update to 2.5.0, got updated=%+v hasUpd=%v err=%v", updated, hasUpd, err)
+	}
+	if _, grp, ok := updated.ResolveArtifact(HostArch()); !ok || !strings.HasSuffix(grp.Files[0].URL, "tool-win-x64.zip") {
+		t.Fatalf("expected matched win-x64 asset, got %+v", grp)
+	}
+
+	// 已是最新版本
+	pkg.Version = "2.5.0"
+	_, hasUpd, err = catSvc.CheckPackageUpdate(context.Background(), pkg)
+	if err != nil || hasUpd {
+		t.Fatalf("expected up-to-date, got hasUpd=%v err=%v", hasUpd, err)
+	}
+}
+
+func TestSyncAllEnabledConcurrentReportsAllErrors(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	catSvc := NewService(setSvc, software.NewService(setSvc))
+	catSvc.SetHTTPClient(srv.Client())
+
+	_, _ = catSvc.SaveSource(SourceConfig{ID: "bad-1", Name: "Bad1", Kind: SourceKindNative, Location: srv.URL + "/1.json", Enabled: true})
+	_, _ = catSvc.SaveSource(SourceConfig{ID: "bad-2", Name: "Bad2", Kind: SourceKindNative, Location: srv.URL + "/2.json", Enabled: true})
+
+	errs := catSvc.SyncAllEnabled(context.Background())
+	if len(errs) != 2 {
+		t.Fatalf("expected 2 errors reported, got %v", errs)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected 2 HTTP hits, got %d", hits.Load())
 	}
 }

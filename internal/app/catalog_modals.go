@@ -7,12 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
 	"carrydock/internal/model"
-	"carrydock/internal/software"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -40,6 +38,7 @@ func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 	a.catalogDetailSourceName = it.SourceName
 	a.catalogDetailInstalled = it.Installed
 	a.catalogDetailPkg = nil
+	a.catalogDetailChecking = false
 	a.catalogDetailErr = ""
 	if !a.catalogInstalling {
 		a.catalogInstallStatus.Set("")
@@ -102,6 +101,7 @@ func (a *App) openCatalogPackageDetail(sourceID, sourceName string, pkg catalog.
 	cp := pkg
 	a.catalogDetailPkg = &cp
 	a.catalogDetailLoading = false
+	a.catalogDetailChecking = false
 	a.catalogDetailErr = ""
 	if !a.catalogInstalling {
 		a.catalogInstallStatus.Set("")
@@ -112,117 +112,61 @@ func (a *App) openCatalogPackageDetail(sourceID, sourceName string, pkg catalog.
 }
 
 func (a *App) startCatalogInstall(allowOverride bool) {
-	if a.catalogDetailPkg == nil || a.catalogInstalling {
+	if a.catalogDetailPkg == nil {
 		return
 	}
-	if a.settingsSvc.GetInstallPath() == "" {
-		a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
-		return
-	}
-
 	pkg := *a.catalogDetailPkg
-	sourceID := a.catalogDetailSourceID
-	replaceTarget := a.catalogDetailInstalled
-	isUpgrade := allowOverride && replaceTarget != nil
+	item := catalogQueueItem{
+		SourceID:      a.catalogDetailSourceID,
+		SourceName:    a.catalogDetailSourceName,
+		Entry:         catalog.CatalogEntry{ID: pkg.ID, Name: pkg.Name, Version: pkg.Version},
+		Pkg:           &pkg,
+		Installed:     a.catalogDetailInstalled,
+		AllowOverride: allowOverride,
+		FromDetail:    true,
+	}
+	if a.enqueueCatalogItem(item) && a.catalogQueueActive != nil && a.catalogQueueActive.key() != item.key() {
+		a.toast(a.tr().Success, i18n.Fmt(a.tr().CatalogQueueEnqueuedFmt, 1))
+	}
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	a.catalogInstallCancel = cancel
-	a.catalogInstalling = true
-	a.catalogInstallProgress.Set(0)
-	a.catalogInstallStatus.Set("")
+func (a *App) cancelCatalogInstall() {
+	a.cancelCatalogQueue(false)
+}
+
+func (a *App) checkCatalogPackageUpdate() {
+	if a.catalogDetailPkg == nil || a.catalogDetailChecking {
+		return
+	}
+	pkg := *a.catalogDetailPkg
+	reqSeq := a.catalogDetailReqSeq
+	a.catalogDetailChecking = true
 	a.bumpModal()
 	tr := a.tr()
 
 	a.runAsync(func() {
-		const uiProgressInterval = 60 * time.Millisecond
-		var lastUITime time.Time
-		var lastStatus string
-		var lastStage catalog.InstallStage
-
-		res := a.catalogSvc.InstallPackage(ctx, pkg, catalog.InstallOptions{
-			SourceID:      sourceID,
-			AllowOverride: allowOverride || replaceTarget != nil,
-			ReplaceTarget: replaceTarget,
-		}, func(pr catalog.InstallProgress) {
-			status := ""
-			if pr.FileName != "" {
-				status = i18n.Fmt(tr.CatalogInstallingFmt, pr.FileIndex, pr.FileCount, pr.FileName)
-			}
-			now := time.Now()
-			statusChanged := status != lastStatus
-			stageChanged := pr.Stage != lastStage
-			if !statusChanged && !stageChanged && pr.Fraction < 1.0 && !lastUITime.IsZero() && now.Sub(lastUITime) < uiProgressInterval {
+		updated, hasUpdate, err := a.catalogSvc.CheckPackageUpdate(context.Background(), pkg)
+		a.update(func() {
+			a.catalogDetailChecking = false
+			if reqSeq != a.catalogDetailReqSeq {
 				return
 			}
-			lastUITime = now
-			lastStatus = status
-			lastStage = pr.Stage
-
-			frac := pr.Fraction
-			a.update(func() {
-				a.catalogInstallProgress.Set(frac)
-				if statusChanged {
-					a.catalogInstallStatus.Set(status)
-				}
-			})
-		})
-
-		a.update(func() {
-			a.catalogInstalling = false
-			a.catalogInstallCancel = nil
-			switch res.Type {
-			case software.AddSuccess:
-				a.catalogDetailModalOpen.Set(false)
-				if isUpgrade {
-					a.toast(tr.Success, tr.CatalogUpgradeDone)
-				} else {
-					a.toast(tr.Success, tr.CatalogInstallDone)
-				}
-				a.reloadHome()
-				a.reloadArchives()
-				a.reloadCatalog()
-			case software.AddNeedsSelection:
-				a.catalogDetailModalOpen.Set(false)
-				if res.PendingAddition != nil {
-					a.selectExeMode = "add"
-					a.selectExePending = res.PendingAddition
-					a.selectExePaths = res.PendingAddition.ExecutablePaths
-					if len(a.selectExePaths) > 0 {
-						a.selectExeChoice = a.selectExePaths[0]
-					}
-					a.selectExeOpen.Set(true)
-					a.bumpModal()
-				}
-			case software.AddDuplicate:
-				if res.DuplicateInfo != nil {
-					a.dupInfo.CleanupTempDir()
-					a.catalogDetailModalOpen.Set(false)
-					a.dupInfo = res.DuplicateInfo
-					a.dupFromArchiveManager = false
-					if res.DuplicateInfo.TargetPathCollides {
-						a.dupRename.Set(a.suggestAlternativeName(res.DuplicateInfo.IntendedName))
-					} else {
-						a.dupRename.Set(res.DuplicateInfo.IntendedName)
-					}
-					a.dupModalOpen.Set(true)
-					a.bumpModal()
-				}
-			case software.AddCancelled:
+			if err != nil {
+				a.logAndToastError(tr.Error, err)
 				a.bumpModal()
-			case software.AddError:
-				if res.Err != nil {
-					a.logAndToastError(tr.Error, res.Err)
-				}
-				a.bumpModal()
+				return
 			}
+			if !hasUpdate || updated == nil {
+				a.toast(tr.Success, tr.CatalogUpToDate)
+				a.bumpModal()
+				return
+			}
+			cp := *updated
+			a.catalogDetailPkg = &cp
+			a.toast(tr.Success, i18n.Fmt(tr.CatalogUpdateFoundFmt, cp.Version))
+			a.bumpModal()
 		})
 	})
-}
-
-func (a *App) cancelCatalogInstall() {
-	if a.catalogInstallCancel != nil {
-		a.catalogInstallCancel()
-	}
 }
 
 func (a *App) exportCatalogPackage() {
@@ -336,7 +280,11 @@ func (a *App) catalogDetailModalView() {
 							ui.Text(desc).Style(style.Width(style.Fill), style.FontSize(13), style.TextColor(style.Palette.TextMuted)).Selectable()
 						}
 						if pkg.Homepage != "" {
-							ui.Text(pkg.Homepage).Style(style.Width(style.Fill), style.FontSize(12), style.TextColor(style.Palette.Accent)).Selectable()
+							if isSafeHTTPURL(pkg.Homepage) {
+								ui.Link(pkg.Homepage, pkg.Homepage).Style(style.Width(style.Fill), style.FontSize(12))
+							} else {
+								ui.Text(pkg.Homepage).Style(style.Width(style.Fill), style.FontSize(12), style.TextColor(style.Palette.Accent)).Selectable()
+							}
 						}
 
 						// 安全校验状态徽章条
@@ -430,8 +378,11 @@ func (a *App) catalogDetailModalView() {
 					})
 				})
 
+				isActivePkg := a.catalogInstalling && a.catalogQueueActive != nil &&
+					a.catalogQueueActive.key() == strings.ToLower(a.catalogDetailSourceID+"/"+pkg.ID)
+
 				// 下载与安装进度条（通过独立信号更新，避免每次进度回调重建整个弹窗）
-				if a.catalogInstalling {
+				if isActivePkg {
 					ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 						ui.ProgressBar(a.catalogInstallProgress)
 						ui.Dynamic(func() {
@@ -445,12 +396,26 @@ func (a *App) catalogDetailModalView() {
 				// 底部按钮栏
 				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
 					ui.Button(tr.CatalogExportBtn).Key("cat-detail-export").
-						Disabled(a.catalogInstalling).
+						Disabled(isActivePkg).
 						OnClick(func() {
 							a.exportCatalogPackage()
 						})
+					if pkg.Update != nil && strings.TrimSpace(pkg.Update.GitHubRelease) != "" {
+						chkLabel := tr.CatalogCheckUpdateBtn
+						if a.catalogDetailChecking {
+							chkLabel = tr.CatalogCheckingUpdate
+						}
+						ui.Button(chkLabel).Key("cat-detail-check-update").
+							Disabled(isActivePkg || a.catalogDetailChecking).
+							OnClick(func() {
+								a.checkCatalogPackageUpdate()
+							})
+					}
 					ui.Spacer()
-					if a.catalogInstalling {
+					if isActivePkg {
+						ui.Button(tr.CatalogHideToBackground).Key("cat-detail-bg").OnClick(func() {
+							a.catalogDetailModalOpen.Set(false)
+						})
 						ui.Button(tr.Cancel).Key("cat-detail-cancel-dl").OnClick(func() {
 							a.cancelCatalogInstall()
 						})
@@ -592,6 +557,24 @@ func (a *App) catalogSourcesModalView() {
 									})
 								})
 							})
+							ui.Button(tr.CatalogBrowseFolder).Key("cat-new-src-browse-dir").Style(style.NoShrink(true)).OnClick(func() {
+								a.runAsync(func() {
+									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+										Parent:    a.win,
+										Title:     tr.CatalogBrowseFolder,
+										Directory: true,
+									})
+									if err != nil || len(paths) == 0 {
+										return
+									}
+									a.update(func() {
+										a.catalogNewSourceLoc.Set(paths[0])
+										if strings.TrimSpace(a.catalogNewSourceName.Peek()) == "" {
+											a.catalogNewSourceName.Set(filepath.Base(filepath.Clean(paths[0])))
+										}
+									})
+								})
+							})
 						})
 						ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
 							ui.TextInput(a.catalogNewSourceBranch).
@@ -661,7 +644,7 @@ func (a *App) catalogSourceRowView(src catalog.SourceConfig) {
 							return
 						}
 						a.catalogSources = sources
-						a.catalogItems = items
+						a.setCatalogItems(items)
 						a.bumpCatalog()
 					})
 				})

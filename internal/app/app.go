@@ -610,7 +610,11 @@ type App struct {
 	catalogItems               []catalog.CatalogListItem
 	catalogLoading             bool
 	catalogSyncing             bool
+	catalogSyncCancel          context.CancelFunc
+	catalogSearchIndex         []catalogSearchEntry
 	catalogSearch              *ui.Signal[string]
+	catalogAppliedQuery        *ui.Signal[string]
+	catalogSearchTimer         *time.Timer
 	catalogFocusSearchSeq      *ui.Signal[uint64]
 	catalogSourceFilter        string // "" 表示全部已启用源
 	catalogFilter              catalogFilterMode
@@ -621,6 +625,7 @@ type App struct {
 	catalogDetailInstalled     *model.Software
 	catalogDetailPkg           *catalog.PackageManifest
 	catalogDetailLoading       bool
+	catalogDetailChecking      bool
 	catalogDetailErr           string
 	catalogDetailReqSeq        uint64
 	catalogDetailCancel        context.CancelFunc
@@ -628,6 +633,13 @@ type App struct {
 	catalogInstallStatus       *ui.Signal[string]
 	catalogInstallProgress     *ui.Signal[float64]
 	catalogInstallCancel       context.CancelFunc
+	catalogQueue               []catalogQueueItem
+	catalogQueueActive         *catalogQueueItem
+	catalogQueueTotal          int
+	catalogQueueDone           int
+	catalogQueueFailed         int
+	catalogQueueErrors         []string
+	catalogQueueRev            *ui.Signal[uint64]
 	catalogSourcesModalOpen    *ui.Signal[bool]
 	catalogNewSourceKind       *ui.Signal[string]
 	catalogNewSourceName       *ui.Signal[string]
@@ -672,6 +684,9 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 		linkedPaths:      make(map[string]bool),
 		linkedSoftware:   make(map[string]model.Software),
 		extDraft:         make(map[string]bool),
+	}
+	if updaterSvc != nil && settingsSvc != nil {
+		updaterSvc.SetGitHubMirrorFunc(settingsSvc.GetCatalogGitHubMirror)
 	}
 	a.initSignals()
 	a.loadSettingsSnapshot()

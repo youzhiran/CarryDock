@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"carrydock/internal/archive"
@@ -36,12 +37,18 @@ type CatalogListItem struct {
 	MissingVersionMeta bool
 }
 
+const (
+	syncDownloadTimeout = 3 * time.Minute
+	syncMaxConcurrency  = 4
+)
+
 // Service 协调软件库源配置、索引同步、离线搜索、更新比对与流式安装。
 type Service struct {
-	settings *settings.Service
-	software *software.Service
-	store    *Store
-	client   *http.Client
+	settings      *settings.Service
+	software      *software.Service
+	store         *Store
+	client        *http.Client
+	githubAPIBase string
 }
 
 // NewService 创建软件库核心服务，持久化目录位于配置文件同级的 data/catalogs/ 下。
@@ -57,6 +64,11 @@ func NewService(settingsSvc *settings.Service, softwareSvc *software.Service) *S
 // SetHTTPClient 注入自定义 HTTP 客户端（便于单元测试使用 httptest 隔离网络）。
 func (s *Service) SetHTTPClient(client *http.Client) {
 	s.client = client
+}
+
+// SetGitHubAPIBase 注入自定义 GitHub API 根地址（仅用于单元测试隔离网络）。
+func (s *Service) SetGitHubAPIBase(base string) {
+	s.githubAPIBase = strings.TrimRight(strings.TrimSpace(base), "/")
 }
 
 func (s *Service) metaClient() *http.Client {
@@ -83,9 +95,66 @@ func (s *Service) ListSources() ([]SourceConfig, error) {
 	return s.store.LoadSources()
 }
 
-// SaveSource 新增或更新一个软件库源配置。
+// SaveSource 新增或更新一个软件库源配置；启用相对路径模式时自动将同盘本地路径转为相对路径。
 func (s *Service) SaveSource(src SourceConfig) (SourceConfig, error) {
+	if !src.Preset && isLocalSourceLocation(src.Kind, src.Location) && s.settings.GetUseRelativePaths() {
+		formatted, _ := settings.FormatPathForMode(s.settings.BaseDir(), src.Location, true)
+		src.Location = formatted
+	}
 	return s.store.UpsertSource(src)
+}
+
+// MigrateRelativePaths 按相对/绝对路径模式批量转换所有本地自定义软件库源及对应缓存的 BaseRef。
+func (s *Service) MigrateRelativePaths(useRelative bool) (converted int, skipped int, err error) {
+	sources, err := s.store.LoadSources()
+	if err != nil {
+		return 0, 0, err
+	}
+	baseDir := s.settings.BaseDir()
+	changed := false
+	for i := range sources {
+		src := &sources[i]
+		if src.Preset || !isLocalSourceLocation(src.Kind, src.Location) {
+			continue
+		}
+		orig := strings.TrimSpace(src.Location)
+		formatted, isRel := settings.FormatPathForMode(baseDir, orig, useRelative)
+		if useRelative && !isRel {
+			skipped++
+		}
+		if formatted != orig {
+			src.Location = formatted
+			changed = true
+			converted++
+		}
+		if cached, cacheErr := s.store.LoadCache(src.ID); cacheErr == nil {
+			baseRef := strings.TrimSpace(cached.BaseRef)
+			if baseRef != "" && !isHTTPURL(baseRef) {
+				newBase, _ := settings.FormatPathForMode(baseDir, baseRef, useRelative)
+				if newBase != baseRef {
+					cached.BaseRef = newBase
+					_ = s.store.SaveCache(cached)
+				}
+			}
+		}
+	}
+	if changed {
+		if err := s.store.SaveSources(sources); err != nil {
+			return 0, 0, err
+		}
+	}
+	return converted, skipped, nil
+}
+
+func isLocalSourceLocation(kind, location string) bool {
+	loc := strings.TrimSpace(location)
+	if loc == "" || isHTTPURL(loc) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(kind), SourceKindScoop) && looksLikeGitHubSlug(loc) {
+		return false
+	}
+	return true
 }
 
 // DeleteSource 删除自定义源（预设源将禁用并清理本地缓存）。
@@ -172,21 +241,48 @@ func (s *Service) SyncSource(ctx context.Context, sourceID string) (CachedCatalo
 	return cached, nil
 }
 
-// SyncAllEnabled 同步全部已启用的软件库源，返回每个失败源的错误映射。
+// SyncAllEnabled 并发同步全部已启用的软件库源（有界并发并支持取消），返回每个失败源的错误映射。
 func (s *Service) SyncAllEnabled(ctx context.Context) map[string]error {
 	sources, err := s.store.LoadSources()
 	if err != nil {
 		return map[string]error{"_store": err}
 	}
-	errs := make(map[string]error)
+	var enabled []SourceConfig
 	for _, src := range sources {
-		if !src.Enabled {
-			continue
-		}
-		if _, syncErr := s.SyncSource(ctx, src.ID); syncErr != nil {
-			errs[src.ID] = syncErr
+		if src.Enabled {
+			enabled = append(enabled, src)
 		}
 	}
+	errs := make(map[string]error)
+	if len(enabled) == 0 {
+		return errs
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, syncMaxConcurrency)
+	for _, src := range enabled {
+		id := src.ID
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				mu.Lock()
+				errs[id] = ctx.Err()
+				mu.Unlock()
+				return
+			}
+			if _, syncErr := s.SyncSource(ctx, id); syncErr != nil {
+				mu.Lock()
+				errs[id] = syncErr
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	return errs
 }
 
@@ -263,7 +359,9 @@ func (s *Service) syncScoopSource(ctx context.Context, src SourceConfig) (Catalo
 	_ = tmpFile.Close()
 	defer os.Remove(tmpPath)
 
-	if err := DownloadFileWithHash(ctx, s.downloadClient(), downloadURL, tmpPath, "", nil); err != nil {
+	dlCtx, cancel := context.WithTimeout(ctx, syncDownloadTimeout)
+	defer cancel()
+	if err := DownloadFileWithHash(dlCtx, s.downloadClient(), downloadURL, tmpPath, "", nil); err != nil {
 		return CatalogIndex{}, "", fmt.Errorf("下载 Scoop Bucket 失败: %w", err)
 	}
 	idx, err := LoadScoopBucketFromZip(tmpPath, src.Name)
@@ -430,7 +528,7 @@ func (s *Service) ResolvePackage(ctx context.Context, sourceID string, entry Cat
 		return ParseNativePackage(data, resolvedURL)
 	}
 
-	if localPath, ok := archive.SafeJoin(baseRef, manifestRef); ok {
+	if localPath, ok := archive.SafeJoin(s.settings.ResolvePath(baseRef), manifestRef); ok {
 		data, err := os.ReadFile(localPath)
 		if err != nil {
 			return PackageManifest{}, err

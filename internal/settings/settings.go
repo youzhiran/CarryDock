@@ -3,6 +3,7 @@ package settings
 import (
 	"cmp"
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1064,6 +1065,25 @@ func NormalizeCatalogGitHubMirror(raw string) string {
 		trimmed += "/"
 	}
 	return trimmed
+}
+
+// ApplyGitHubMirror 当配置了镜像前缀时，对 GitHub 域名下载链接自动拼接加速前缀。
+func ApplyGitHubMirror(rawURL, mirrorPrefix string) string {
+	cleanURL := strings.TrimSpace(rawURL)
+	mirror := NormalizeCatalogGitHubMirror(mirrorPrefix)
+	if cleanURL == "" || mirror == "" {
+		return cleanURL
+	}
+	u, err := url.Parse(cleanURL)
+	if err != nil {
+		return cleanURL
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "github.com", "raw.githubusercontent.com", "codeload.github.com", "objects.githubusercontent.com":
+		return mirror + cleanURL
+	default:
+		return cleanURL
+	}
 }
 
 // GetCatalogGitHubMirror 返回用户配置的 GitHub 镜像前缀（为空表示直连）。

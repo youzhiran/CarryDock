@@ -259,6 +259,15 @@ func (a *App) pickDirectoryInto(target *ui.Signal[string], onPicked func()) {
 func (a *App) applyRelativePathsMode(enabled bool) {
 	a.runAsync(func() {
 		summary, err := a.softwareSvc.SetRelativePathsMode(enabled)
+		if err == nil && a.catalogSvc != nil {
+			catConv, catSkip, catErr := a.catalogSvc.MigrateRelativePaths(enabled)
+			if catErr != nil {
+				logger.Warn("迁移软件库本地源路径失败: %v", catErr)
+			} else {
+				summary.SettingsConverted += catConv
+				summary.SettingsSkipped += catSkip
+			}
+		}
 		a.update(func() {
 			tr := a.tr()
 			if err != nil {
@@ -269,6 +278,7 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 			a.loadSettingsSnapshot()
 			a.reloadHome()
 			a.reloadArchives()
+			a.reloadCatalog()
 
 			totalSkipped := summary.SettingsSkipped + summary.SoftwareSkipped
 			if enabled && totalSkipped > 0 {

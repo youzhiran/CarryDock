@@ -192,12 +192,14 @@ func (a *App) initSignals() {
 	a.maintScroll = ui.NewScrollState()
 
 	a.catalogSearch = ui.NewSignal("")
+	a.catalogAppliedQuery = ui.NewSignal("")
 	a.catalogFocusSearchSeq = ui.NewSignal(uint64(0))
 	a.catalogScrollState = ui.NewScrollState()
 	a.catalogFilter = catalogFilterAll
 	a.catalogDetailModalOpen = ui.NewSignal(false)
 	a.catalogInstallStatus = ui.NewSignal("")
 	a.catalogInstallProgress = ui.NewSignal(0.0)
+	a.catalogQueueRev = ui.NewSignal(uint64(0))
 	a.catalogSourcesModalOpen = ui.NewSignal(false)
 	a.catalogNewSourceKind = ui.NewSignal("native")
 	a.catalogNewSourceName = ui.NewSignal("")
@@ -210,9 +212,10 @@ func (a *App) bumpHome() {
 	a.reconcileCacheValid = false
 	bumpSig(a.homeRev)
 }
-func (a *App) bumpArchive()  { bumpSig(a.archiveRev) }
-func (a *App) bumpCatalog()  { bumpSig(a.catalogRev) }
-func (a *App) bumpSettings() { bumpSig(a.settingsRev) }
+func (a *App) bumpArchive()      { bumpSig(a.archiveRev) }
+func (a *App) bumpCatalog()      { bumpSig(a.catalogRev) }
+func (a *App) bumpCatalogQueue() { bumpSig(a.catalogQueueRev) }
+func (a *App) bumpSettings()     { bumpSig(a.settingsRev) }
 func (a *App) bumpLauncher() {
 	a.reconcileCacheValid = false
 	bumpSig(a.launcherRev)
