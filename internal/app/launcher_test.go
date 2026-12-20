@@ -693,7 +693,7 @@ func TestLauncherOverlayArrowNavigationWithoutClicking(t *testing.T) {
 	tt := ui.NewTester(a.LauncherOverlayView, 680, 540)
 
 	// 刚打开悬浮窗时搜索框自动聚焦且为空，未点击界面也应直接响应左右方向键导航
-	if !tt.Focused("搜索磁贴、程序名或别名...") {
+	if !tt.Focused(a.tr().LauncherSearchPlaceholder) {
 		t.Fatalf("expected launcher overlay search input to be auto-focused")
 	}
 
@@ -847,5 +847,92 @@ func TestLauncherToolbarStyleAndOverflow(t *testing.T) {
 	narrow.Frame()
 	if !narrow.HasText("刷新") || !narrow.HasText("外部文件夹") {
 		t.Fatalf("expected overflow menu to contain collapsed launcher items, texts: %q", narrow.Texts())
+	}
+}
+
+func TestLauncherOverlayPinyinInitialSearchAndLaunch(t *testing.T) {
+	a := newTestApp(t)
+	installDir := filepath.Join(t.TempDir(), "Portable")
+	t.Cleanup(a.WaitBackground)
+	_ = a.settingsSvc.SaveInstallPath(installDir)
+
+	apps := []struct {
+		id, name, exe string
+	}{
+		{"sw-wx", "微信", "WeChat.exe"},
+		{"sw-music", "网易云音乐", "cloudmusic.exe"},
+		{"sw-tb", "图吧工具箱", "tb.exe"},
+	}
+	var list []model.Software
+	for _, it := range apps {
+		dir := filepath.Join(installDir, it.id)
+		_ = os.MkdirAll(dir, 0o755)
+		exePath := filepath.Join(dir, it.exe)
+		_ = os.WriteFile(exePath, []byte("exe"), 0o644)
+		list = append(list, model.Software{
+			ID:             it.id,
+			Name:           it.name,
+			InstallPath:    dir,
+			ExecutablePath: exePath,
+			InstallExists:  true,
+			Status:         model.StatusManaged,
+		})
+	}
+	a.managed = list
+	a.homeNotConfigured = false
+	a.homeLoading = false
+	a.launcherLayout = launcher.Reconcile(launcher.Layout{GridCols: 6}, list)
+	a.bumpHome()
+	a.bumpLauncher()
+
+	var launched []string
+	a.launchFunc = func(exePath, _ string, _ winutil.LaunchOptions) error {
+		launched = append(launched, filepath.Base(exePath))
+		return nil
+	}
+
+	a.ShowFloatingLauncher()
+	a.launcherOverlayPinned = true
+	tt := ui.NewTester(a.LauncherOverlayView, 680, 540)
+
+	// 多音字拼音首字母搜索「网易云音乐」并回车启动
+	a.launcherOverlay.searchQuery.Set("wyyyy")
+	tt.Frame()
+	if !tt.HasText("网易云音乐") {
+		t.Fatalf("expected '网易云音乐' matched by pinyin 'wyyyy', texts: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(launched) != 1 || launched[0] != "cloudmusic.exe" {
+		t.Fatalf("expected cloudmusic.exe launched, got %v", launched)
+	}
+
+	// 大写拼音首字母搜索「图吧工具箱」并回车启动
+	a.launcherOverlay.searchQuery.Set("TBGJX")
+	tt.Frame()
+	if !tt.HasText("图吧工具箱") {
+		t.Fatalf("expected '图吧工具箱' matched by pinyin 'TBGJX', texts: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(launched) != 2 || launched[1] != "tb.exe" {
+		t.Fatalf("expected tb.exe launched, got %v", launched)
+	}
+}
+
+func TestToastWatchDispatchDrainsPendingQueue(t *testing.T) {
+	a := newTestApp(t)
+	// 挂载前入队的 Toast 应在 View 首次挂载时通过 Watch 的 apply 派发并清空队列
+	a.toast("启动提示", "预入队通知")
+	tt := ui.NewTester(a.View, 1020, 760)
+	if len(a.pendingToasts) != 0 {
+		t.Fatalf("expected pre-mount pendingToasts drained on mount, remaining=%d", len(a.pendingToasts))
+	}
+
+	// 挂载后入队的 Toast 也应通过 Watch 的 apply 派发并清空队列
+	a.toast("操作成功", "运行中通知")
+	tt.Frame()
+	if len(a.pendingToasts) != 0 {
+		t.Fatalf("expected post-mount pendingToasts drained on frame, remaining=%d", len(a.pendingToasts))
 	}
 }

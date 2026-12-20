@@ -13,6 +13,7 @@ import (
 
 	"carrydock/internal/logger"
 	"carrydock/internal/model"
+	"carrydock/internal/pinyin"
 	"carrydock/internal/settings"
 	"carrydock/internal/winutil"
 )
@@ -1224,7 +1225,7 @@ func CountVisibleTiles(layout Layout) int {
 	return total
 }
 
-// FilterTiles 在所有分组与文件夹中按关键词筛选匹配的磁贴（支持基础应用和快捷启动预设）。
+// FilterTiles 在所有分组与文件夹中按关键词或拼音首字母筛选匹配的磁贴（支持基础应用和快捷启动预设）。
 func FilterTiles(layout Layout, managedByID map[string]model.Software, query string, displayNameFn func(model.Software) string) []TileConfig {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var out []TileConfig
@@ -1242,19 +1243,19 @@ func FilterTiles(layout Layout, managedByID map[string]model.Software, query str
 			disp = displayNameFn(sw)
 		}
 		exeBase := filepath.Base(sw.ExecutablePath)
-		if strings.Contains(strings.ToLower(t.Name), q) ||
-			strings.Contains(strings.ToLower(disp), q) ||
-			strings.Contains(strings.ToLower(sw.Name), q) ||
-			strings.Contains(strings.ToLower(exeBase), q) ||
-			strings.Contains(strings.ToLower(t.Target), q) {
+		if pinyin.Matches(t.Name, q) ||
+			pinyin.Matches(disp, q) ||
+			pinyin.Matches(sw.Name, q) ||
+			pinyin.Matches(exeBase, q) ||
+			pinyin.Matches(t.Target, q) {
 			out = append(out, t)
 			return
 		}
 		if t.IsPreset() {
 			for _, pr := range sw.LaunchPresets {
 				if pr.ID == t.PresetID {
-					if strings.Contains(strings.ToLower(pr.Name), q) ||
-						strings.Contains(strings.ToLower(pr.Args), q) {
+					if pinyin.Matches(pr.Name, q) ||
+						pinyin.Matches(pr.Args, q) {
 						out = append(out, t)
 					}
 					break

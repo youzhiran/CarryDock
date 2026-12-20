@@ -1140,9 +1140,8 @@ func (a *App) View() {
 		a.applyThemeEffect(c)
 	})
 
-	// 2. 派发后台入队的 Toast
-	ui.Effect(func() {
-		_ = a.toastSeq.Get()
+	// 2. 派发后台入队的 Toast（通过 Watch 的 apply 阶段调用 AddToast，避免在 Effect 追踪期写入内部信号）
+	ui.Watch(a.toastSeq.Get, func(_, _ uint64) {
 		if len(a.pendingToasts) == 0 {
 			return
 		}

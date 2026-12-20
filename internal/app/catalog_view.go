@@ -12,6 +12,7 @@ import (
 	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
 	"carrydock/internal/logger"
+	"carrydock/internal/pinyin"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -315,15 +316,18 @@ func scoreCatalogSearchEntry(se catalogSearchEntry, fullQuery string, tokens []s
 			tokScore = 70
 		case strings.Contains(se.id, tok) || strings.Contains(se.name, tok):
 			tokScore = 50
+		case pinyin.MatchInitials(se.name, tok):
+			tokScore = 45
 		default:
 			for _, tag := range se.tags {
 				if tag == tok {
 					tokScore = 40
 					break
 				}
-				if strings.Contains(tag, tok) {
+				if strings.Contains(tag, tok) && tokScore < 30 {
 					tokScore = 30
-					break
+				} else if pinyin.MatchInitials(tag, tok) && tokScore < 28 {
+					tokScore = 28
 				}
 			}
 			if tokScore == 0 {
@@ -332,14 +336,19 @@ func scoreCatalogSearchEntry(se catalogSearchEntry, fullQuery string, tokens []s
 						tokScore = 35
 						break
 					}
-					if strings.Contains(cat, tok) {
+					if strings.Contains(cat, tok) && tokScore < 25 {
 						tokScore = 25
-						break
+					} else if pinyin.MatchInitials(cat, tok) && tokScore < 22 {
+						tokScore = 22
 					}
 				}
 			}
-			if tokScore == 0 && strings.Contains(se.summary, tok) {
-				tokScore = 15
+			if tokScore == 0 {
+				if strings.Contains(se.summary, tok) {
+					tokScore = 15
+				} else if pinyin.MatchInitials(se.summary, tok) {
+					tokScore = 12
+				}
 			}
 		}
 		if tokScore == 0 {

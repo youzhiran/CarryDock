@@ -8,6 +8,7 @@ import (
 	"carrydock/internal/i18n"
 	"carrydock/internal/launcher"
 	"carrydock/internal/model"
+	"carrydock/internal/pinyin"
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
@@ -252,9 +253,9 @@ func (a *App) filteredExternalCandidates() []software.ExternalCandidate {
 		if exe == "" {
 			exe = cand.SelectedExe
 		}
-		if strings.Contains(strings.ToLower(cand.Name), q) ||
-			strings.Contains(strings.ToLower(cand.RelativeDir), q) ||
-			strings.Contains(strings.ToLower(filepath.Base(exe)), q) {
+		if pinyin.Matches(cand.Name, q) ||
+			pinyin.Matches(cand.RelativeDir, q) ||
+			pinyin.Matches(filepath.Base(exe), q) {
 			out = append(out, cand)
 		}
 	}

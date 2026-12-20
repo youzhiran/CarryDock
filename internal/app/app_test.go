@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"carrydock/internal/catalog"
 	"carrydock/internal/launcher"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
@@ -481,7 +482,7 @@ func TestGlobalKeyboardShortcuts(t *testing.T) {
 	// Ctrl+F 聚焦主页搜索框
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if !tt.Focused("搜索软件名称或路径...") {
+	if !tt.Focused(a.tr().HomeSearchPlaceholder) {
 		t.Fatalf("expected Ctrl+F to focus home search box")
 	}
 
@@ -490,7 +491,7 @@ func TestGlobalKeyboardShortcuts(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Frame()
-	if !tt.Focused("搜索备份文件名...") {
+	if !tt.Focused(a.tr().BackupSearchPlaceholder) {
 		t.Fatalf("expected Ctrl+F to focus backup search box")
 	}
 
@@ -3280,5 +3281,101 @@ func TestPrereleaseUpdateSettingAndFlow(t *testing.T) {
 	}
 	if tt.HasText("有测试版") {
 		t.Fatalf("expected sidebar prerelease badge removed after toggling off, texts: %q", tt.Texts())
+	}
+}
+
+func TestGlobalViewsPinyinInitialSearch(t *testing.T) {
+	a := newTestApp(t)
+
+	// 1. 主页搜索：支持软件名、路径及多音字拼音首字母
+	items := []model.Software{
+		{ID: "sw-1", Name: "网易云音乐", InstallPath: `C:\Apps\CloudMusic`, ExecutablePath: `C:\Apps\CloudMusic\cloudmusic.exe`},
+		{ID: "sw-2", Name: "图吧工具箱", InstallPath: `C:\Apps\TB`, ExecutablePath: `C:\Apps\TB\tb.exe`},
+		{ID: "sw-3", Name: "7-Zip", InstallPath: `C:\工具集\7-Zip`, ExecutablePath: `C:\工具集\7-Zip\7zFM.exe`},
+	}
+	a.searchQuery.Set("wyyyy")
+	gotHome := a.filteredSoftware(items)
+	if len(gotHome) != 1 || gotHome[0].ID != "sw-1" {
+		t.Fatalf("home pinyin search 'wyyyy' expected sw-1, got %+v", gotHome)
+	}
+	a.searchQuery.Set("tbgjx")
+	gotHome = a.filteredSoftware(items)
+	if len(gotHome) != 1 || gotHome[0].ID != "sw-2" {
+		t.Fatalf("home pinyin search 'tbgjx' expected sw-2, got %+v", gotHome)
+	}
+	a.searchQuery.Set("gjj")
+	gotHome = a.filteredSoftware(items)
+	if len(gotHome) != 1 || gotHome[0].ID != "sw-3" {
+		t.Fatalf("home pinyin search on InstallPath 'gjj' expected sw-3, got %+v", gotHome)
+	}
+	a.searchQuery.Set("")
+
+	// 2. 归档/备份搜索：支持文件名与归档路径拼音首字母
+	archives := []model.Software{
+		{Name: "火绒安全.zip", ArchivePath: `C:\Archives\火绒安全.zip`},
+		{Name: "哔哩哔哩_备份.zip", ArchivePath: `C:\Backups\哔哩哔哩_备份.zip`},
+	}
+	gotArc := a.filteredArchives(archives, "hraq", archiveFilterAll)
+	if len(gotArc) != 1 || gotArc[0].Name != "火绒安全.zip" {
+		t.Fatalf("archive pinyin search 'hraq' expected 火绒安全.zip, got %+v", gotArc)
+	}
+	gotBak := a.filteredArchives(archives, "blbl", archiveFilterAll)
+	if len(gotBak) != 1 || gotBak[0].Name != "哔哩哔哩_备份.zip" {
+		t.Fatalf("backup pinyin search 'blbl' expected 哔哩哔哩_备份.zip, got %+v", gotBak)
+	}
+
+	// 3. 外部文件夹扫描弹窗搜索：支持候选名称与子目录拼音首字母
+	a.extFolderResult = &software.ExternalScanResult{
+		Candidates: []software.ExternalCandidate{
+			{Key: "c1", Name: "处理器检测", RelativeDir: `硬件工具\处理器`, SelectedExe: `C:\TB\cpu.exe`},
+			{Key: "c2", Name: "硬盘基准", RelativeDir: `存储工具\硬盘`, SelectedExe: `C:\TB\disk.exe`},
+		},
+	}
+	a.extFolderSearch.Set("clqjc")
+	gotExt := a.filteredExternalCandidates()
+	if len(gotExt) != 1 || gotExt[0].Key != "c1" {
+		t.Fatalf("external folder pinyin search 'clqjc' expected c1, got %+v", gotExt)
+	}
+	a.extFolderSearch.Set("ccgj")
+	gotExt = a.filteredExternalCandidates()
+	if len(gotExt) != 1 || gotExt[0].Key != "c2" {
+		t.Fatalf("external folder pinyin search on RelativeDir 'ccgj' expected c2, got %+v", gotExt)
+	}
+	a.extFolderSearch.Set("")
+
+	// 4. 软件库搜索：支持名称、标签、分类与简介拼音首字母及多词组合
+	a.setCatalogItems([]catalog.CatalogListItem{
+		{
+			SourceID: "src-1",
+			Entry: catalog.CatalogEntry{
+				ID:         "cloudmusic",
+				Name:       "网易云音乐",
+				Summary:    "高品质在线音乐播放器",
+				Tags:       []string{"听歌", "无损"},
+				Categories: []string{"影音娱乐"},
+			},
+		},
+		{
+			SourceID: "src-1",
+			Entry: catalog.CatalogEntry{
+				ID:         "huorong",
+				Name:       "火绒安全",
+				Summary:    "轻量级终端安全防护软件",
+				Tags:       []string{"杀毒", "防火墙"},
+				Categories: []string{"系统安全"},
+			},
+		},
+	})
+	gotCat := a.filteredCatalogItems("wyyyy")
+	if len(gotCat) != 1 || gotCat[0].Entry.ID != "cloudmusic" {
+		t.Fatalf("catalog pinyin search 'wyyyy' expected cloudmusic, got %+v", gotCat)
+	}
+	gotCat = a.filteredCatalogItems("fhq")
+	if len(gotCat) != 1 || gotCat[0].Entry.ID != "huorong" {
+		t.Fatalf("catalog tag pinyin search 'fhq' expected huorong, got %+v", gotCat)
+	}
+	gotCat = a.filteredCatalogItems("yyyl ws")
+	if len(gotCat) != 1 || gotCat[0].Entry.ID != "cloudmusic" {
+		t.Fatalf("catalog multi-token category+tag pinyin search 'yyyl ws' expected cloudmusic, got %+v", gotCat)
 	}
 }

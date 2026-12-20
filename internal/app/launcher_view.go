@@ -1375,6 +1375,50 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 		scrollKey = "launcher-overlay-scroll"
 	}
 
+	// 通过 Watch 的 apply 阶段维护当前有效选中项，避免在 ui.Dynamic 渲染体内写入信号
+	type launcherSelectionSyncKey struct {
+		homeRev     uint64
+		launcherRev uint64
+		query       string
+	}
+	ui.Watch(func() launcherSelectionSyncKey {
+		return launcherSelectionSyncKey{
+			homeRev:     a.homeRev.Get(),
+			launcherRev: a.launcherRev.Get(),
+			query:       strings.TrimSpace(st.searchQuery.Get()),
+		}
+	}, func(k, _ launcherSelectionSyncKey) {
+		a.ensureReconcileCache()
+		baseLayout := a.reconcileCacheLayout
+		if k.query != "" {
+			matched := launcher.FilterTiles(baseLayout, a.reconcileCacheManagedByID, k.query, a.displayNameFor)
+			if len(matched) == 0 {
+				if st.selectedID != "" {
+					st.setSelectedID("")
+				}
+				return
+			}
+			cols := launcher.NormalizeGridCols(a.setLauncherGridCols)
+			searchPlaced, _ := launcher.PackTiles(matched, cols)
+			selValid := false
+			for _, pt := range searchPlaced {
+				if pt.Tile.EffectiveID() == st.selectedID {
+					selValid = true
+					break
+				}
+			}
+			if !selValid && len(searchPlaced) > 0 {
+				st.setSelectedID(searchPlaced[0].Tile.EffectiveID())
+			}
+			return
+		}
+		if st.selectedID != "" {
+			if tl, _ := launcher.FindTileByID(baseLayout, st.selectedID); tl == nil || tl.IsFolder() {
+				st.setSelectedID("")
+			}
+		}
+	})
+
 	boardHost.Children(func() {
 		ui.ScrollView().Key(scrollKey).TrackScroll(st.scrollState).Style(style.Grow(1)).Children(func() {
 			ui.Dynamic(func() {
@@ -1425,17 +1469,6 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 						return
 					}
 					searchPlaced, searchRows := launcher.PackTiles(matched, cols)
-					// 保持搜索结果选中项有效（默认高亮首项）
-					selValid := false
-					for _, pt := range searchPlaced {
-						if pt.Tile.EffectiveID() == st.selectedID {
-							selValid = true
-							break
-						}
-					}
-					if !selValid && len(searchPlaced) > 0 {
-						st.setSelectedID(searchPlaced[0].Tile.EffectiveID())
-					}
 					_, gh := launcher.GridPixelSize(cols, searchRows, tileGridUnit, tileGridGap)
 					sGridW, _ := launcher.GridPixelSize(cols, 1, tileGridUnit, tileGridGap)
 					board := ui.Box().Key("launcher-search-grid").Style(style.Width(sGridW), style.Height(gh))
@@ -1465,13 +1498,6 @@ func (a *App) renderLauncherBoard(st *launcherViewState, isOverlay bool, availWF
 						})
 					})
 					return
-				}
-
-				// 保持普通视图下选中项有效
-				if st.selectedID != "" {
-					if tl, _ := launcher.FindTileByID(baseLayout, st.selectedID); tl == nil || tl.IsFolder() {
-						st.setSelectedID("")
-					}
 				}
 
 				// 重置当前可见分组盒映射表

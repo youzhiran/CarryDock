@@ -11,6 +11,7 @@ import (
 
 	"carrydock/internal/archive"
 	"carrydock/internal/model"
+	"carrydock/internal/pinyin"
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
 	s "github.com/egoist/mygo/style"
@@ -215,8 +216,8 @@ func (a *App) filteredArchives(items []model.Software, search string, filter arc
 			}
 		}
 		if q != "" &&
-			!strings.Contains(strings.ToLower(it.Name), q) &&
-			!strings.Contains(strings.ToLower(it.ArchivePath), q) {
+			!pinyin.Matches(it.Name, q) &&
+			!pinyin.Matches(it.ArchivePath, q) {
 			continue
 		}
 		out = append(out, it)

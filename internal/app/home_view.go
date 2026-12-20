@@ -16,6 +16,7 @@ import (
 	"carrydock/internal/i18n"
 	"carrydock/internal/logger"
 	"carrydock/internal/model"
+	"carrydock/internal/pinyin"
 	"carrydock/internal/software"
 	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
@@ -104,14 +105,14 @@ func (a *App) filteredSoftware(items []model.Software) []model.Software {
 	}
 	out := make([]model.Software, 0, len(items))
 	for _, sw := range items {
-		name := strings.ToLower(a.displayNameFor(sw))
+		dispName := a.displayNameFor(sw)
 		ver := strings.ToLower(a.versionFor(sw))
 		verBadge := strings.ToLower(formatVersionBadge(ver))
-		if strings.Contains(name, q) ||
-			strings.Contains(strings.ToLower(sw.Name), q) ||
-			strings.Contains(strings.ToLower(sw.InstallPath), q) ||
-			strings.Contains(strings.ToLower(sw.ExternalRoot), q) ||
-			strings.Contains(strings.ToLower(filepath.Base(sw.ExecutablePath)), q) ||
+		if pinyin.Matches(dispName, q) ||
+			pinyin.Matches(sw.Name, q) ||
+			pinyin.Matches(sw.InstallPath, q) ||
+			pinyin.Matches(sw.ExternalRoot, q) ||
+			pinyin.Matches(filepath.Base(sw.ExecutablePath), q) ||
 			(ver != "" && (strings.Contains(ver, q) || strings.Contains(verBadge, q))) {
 			out = append(out, sw)
 		}
