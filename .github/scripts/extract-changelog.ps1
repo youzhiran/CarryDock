@@ -14,6 +14,8 @@ $ErrorActionPreference = "Stop"
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $unreleasedZh = -join [char[]]@(0x672A, 0x53D1, 0x5E03)
+$prereleaseNoticeLabel = -join [char[]]@(0x6CE8, 0x610F)
+$prereleaseNoticeBody = -join [char[]]@(0xFF1A, 0x6B64, 0x7248, 0x672C, 0x4E3A, 0x6D4B, 0x8BD5, 0x7248, 0xFF0C, 0x672A, 0x7ECF, 0x9A8C, 0x8BC1, 0xFF0C, 0x8BF7, 0x8C28, 0x614E, 0x4F7F, 0x7528, 0x3002)
 $prereleaseSinceHeadingPrefix = -join [char[]]@(0x9884, 0x53D1, 0x5E03, 0x66F4, 0x65B0, 0x65E5, 0x5FD7, 0xFF08, 0x81EA, 0x0020)
 $prereleaseSinceHeadingSuffix = -join [char[]]@(0x0020, 0x4EE5, 0x6765, 0xFF09)
 $prereleaseRecentHeading = -join [char[]]@(0x9884, 0x53D1, 0x5E03, 0x66F4, 0x65B0, 0x65E5, 0x5FD7, 0xFF08, 0x6700, 0x8FD1, 0x63D0, 0x4EA4, 0xFF09)
@@ -126,6 +128,8 @@ function Build-PrereleaseNotesFromGit {
     }
 
     $bodyLines = New-Object System.Collections.Generic.List[string]
+    $bodyLines.Add("> **$prereleaseNoticeLabel**$prereleaseNoticeBody")
+    $bodyLines.Add("")
     if (-not [string]::IsNullOrWhiteSpace($baseTag)) {
         $bodyLines.Add("### $prereleaseSinceHeadingPrefix``$baseTag``$prereleaseSinceHeadingSuffix")
     } else {
