@@ -15,9 +15,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"carrydock/internal/logger"
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
 	"carrydock/internal/software"
@@ -47,12 +49,13 @@ type InstallProgress struct {
 
 // InstallOptions 控制单个软件包的安装/升级行为。
 type InstallOptions struct {
-	SourceID      string
-	CustomName    string
-	TargetArch    string
-	AllowOverride bool
-	ReplaceTarget *model.Software
-	RetainArchive *bool // 为 nil 时跟随全局设置 GetRetainCatalogArchives
+	SourceID            string
+	CustomName          string
+	TargetArch          string
+	AllowOverride       bool
+	ReplaceTarget       *model.Software
+	RetainArchive       *bool // 为 nil 时跟随全局设置 GetRetainCatalogArchives
+	BackupBeforeUpgrade bool  // 升级覆盖前是否先创建本地备份
 }
 
 // ApplyGitHubMirror 当配置了镜像前缀时，对 GitHub 域名下载链接自动拼接加速前缀。
@@ -151,7 +154,71 @@ func newHasher(algo string) (hash.Hash, error) {
 	}
 }
 
-// DownloadFileWithHash 流式下载文件并在写入同时完成可选哈希校验，支持随时取消。
+const (
+	downloadMaxAttempts = 3
+)
+
+type hashMismatchError struct {
+	msg string
+}
+
+func (e hashMismatchError) Error() string { return e.msg }
+
+type httpStatusError struct {
+	statusCode int
+	url        string
+}
+
+func (e httpStatusError) Error() string {
+	return fmt.Sprintf("下载失败: HTTP %d (%s)", e.statusCode, e.url)
+}
+
+func isRetryableDownloadErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var hm hashMismatchError
+	if errors.As(err, &hm) {
+		return false
+	}
+	var hs httpStatusError
+	if errors.As(err, &hs) {
+		return hs.statusCode == http.StatusTooManyRequests ||
+			hs.statusCode == http.StatusRequestTimeout ||
+			hs.statusCode >= 500
+	}
+	return true
+}
+
+func parseContentRangeTotal(header string) int64 {
+	// 形如 "bytes 100-199/500"
+	slash := strings.LastIndexByte(header, '/')
+	if slash < 0 {
+		return -1
+	}
+	totalStr := strings.TrimSpace(header[slash+1:])
+	if totalStr == "" || totalStr == "*" {
+		return -1
+	}
+	n, err := strconv.ParseInt(totalStr, 10, 64)
+	if err != nil || n <= 0 {
+		return -1
+	}
+	return n
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// DownloadFileWithHash 流式下载文件并完成可选哈希校验，内置瞬断重试与 HTTP Range 断点续传，支持随时取消。
 func DownloadFileWithHash(
 	ctx context.Context,
 	client *http.Client,
@@ -159,31 +226,15 @@ func DownloadFileWithHash(
 	onProgress func(downloaded, total int64),
 ) error {
 	cleanURL := StripURLFragment(rawURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cleanURL, nil)
-	if err != nil {
-		return fmt.Errorf("构造下载请求失败: %w", err)
-	}
-	req.Header.Set("User-Agent", "CarryDock/"+version.Version)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("网络请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("下载失败: HTTP %d (%s)", resp.StatusCode, cleanURL)
-	}
 
 	var algo, wantHex string
-	var h hash.Hash
 	if strings.TrimSpace(expectedHash) != "" {
+		var err error
 		algo, wantHex, err = parseHashSpec(expectedHash)
 		if err != nil {
 			return err
 		}
-		h, err = newHasher(algo)
-		if err != nil {
+		if _, err := newHasher(algo); err != nil {
 			return err
 		}
 	}
@@ -191,34 +242,123 @@ func DownloadFileWithHash(
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
-	out, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
+
+	var lastErr error
+	for attempt := 0; attempt < downloadMaxAttempts; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(attempt) * 500 * time.Millisecond
+			if err := sleepWithContext(ctx, backoff); err != nil {
+				_ = os.Remove(dstPath)
+				return err
+			}
+		}
+
+		var resumeOffset int64
+		if st, err := os.Stat(dstPath); err == nil && st.Size() > 0 {
+			resumeOffset = st.Size()
+		}
+
+		err, resetPartial := downloadAttempt(ctx, client, cleanURL, dstPath, resumeOffset, algo, wantHex, onProgress)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if resetPartial {
+			_ = os.Remove(dstPath)
+		}
+		if !isRetryableDownloadErr(err) {
+			_ = os.Remove(dstPath)
+			return err
+		}
 	}
 
+	_ = os.Remove(dstPath)
+	return lastErr
+}
+
+func downloadAttempt(
+	ctx context.Context,
+	client *http.Client,
+	cleanURL, dstPath string,
+	resumeOffset int64,
+	algo, wantHex string,
+	onProgress func(downloaded, total int64),
+) (err error, resetPartial bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cleanURL, nil)
+	if err != nil {
+		return fmt.Errorf("构造下载请求失败: %w", err), true
+	}
+	req.Header.Set("User-Agent", "CarryDock/"+version.Version)
+	if resumeOffset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", resumeOffset))
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("网络请求失败: %w", err), false
+	}
+	defer resp.Body.Close()
+
+	resuming := false
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+		if resumeOffset > 0 {
+			resuming = true
+		}
+	case http.StatusOK:
+		resumeOffset = 0
+	case http.StatusRequestedRangeNotSatisfiable:
+		return httpStatusError{statusCode: resp.StatusCode, url: cleanURL}, true
+	default:
+		return httpStatusError{statusCode: resp.StatusCode, url: cleanURL}, false
+	}
+
+	flags := os.O_CREATE | os.O_WRONLY
+	if resuming {
+		flags |= os.O_APPEND
+	} else {
+		flags |= os.O_TRUNC
+	}
+	out, err := os.OpenFile(dstPath, flags, 0o644)
+	if err != nil {
+		return err, true
+	}
+
+	var h hash.Hash
 	var writer io.Writer = out
-	if h != nil {
+	if algo != "" && !resuming {
+		h, err = newHasher(algo)
+		if err != nil {
+			_ = out.Close()
+			return err, true
+		}
 		writer = io.MultiWriter(out, h)
+	}
+
+	total := resp.ContentLength
+	if resuming {
+		if crTotal := parseContentRangeTotal(resp.Header.Get("Content-Range")); crTotal > 0 {
+			total = crTotal
+		} else if total > 0 {
+			total += resumeOffset
+		}
 	}
 
 	const progressEmitInterval = 60 * time.Millisecond
 	buf := make([]byte, 32*1024)
-	var received int64
-	var lastEmittedBytes int64
+	received := resumeOffset
+	lastEmittedBytes := resumeOffset
 	var lastEmit time.Time
-	total := resp.ContentLength
 	for {
 		if err := ctx.Err(); err != nil {
 			_ = out.Close()
-			_ = os.Remove(dstPath)
-			return err
+			return err, true
 		}
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			if _, writeErr := writer.Write(buf[:n]); writeErr != nil {
 				_ = out.Close()
-				_ = os.Remove(dstPath)
-				return writeErr
+				return writeErr, true
 			}
 			received += int64(n)
 			if onProgress != nil {
@@ -238,22 +378,48 @@ func DownloadFileWithHash(
 		}
 		if readErr != nil {
 			_ = out.Close()
-			_ = os.Remove(dstPath)
-			return fmt.Errorf("读取下载数据流失败: %w", readErr)
+			return fmt.Errorf("读取下载数据流失败: %w", readErr), false
 		}
 	}
 	if err := out.Close(); err != nil {
-		_ = os.Remove(dstPath)
-		return err
+		return err, true
 	}
-	if h != nil {
-		gotHex := strings.ToLower(hex.EncodeToString(h.Sum(nil)))
-		if gotHex != wantHex {
-			_ = os.Remove(dstPath)
-			return fmt.Errorf("文件哈希校验失败 (%s): 期望 %s, 实际 %s", algo, wantHex, gotHex)
+
+	if algo != "" {
+		if h != nil {
+			gotHex := strings.ToLower(hex.EncodeToString(h.Sum(nil)))
+			if gotHex != wantHex {
+				return hashMismatchError{msg: fmt.Sprintf("文件哈希校验失败 (%s): 期望 %s, 实际 %s", algo, wantHex, gotHex)}, true
+			}
+		} else {
+			if verifyErr := VerifyFileHash(dstPath, algo+":"+wantHex); verifyErr != nil {
+				return hashMismatchError{msg: verifyErr.Error()}, true
+			}
 		}
 	}
-	return nil
+	return nil, false
+}
+
+// DownloadFileWithMirrorFallback 在配置了 GitHub 镜像时优先走镜像下载；若镜像失败（非用户取消/非哈希不匹配）则自动回退直连原地址。
+func DownloadFileWithMirrorFallback(
+	ctx context.Context,
+	client *http.Client,
+	rawURL, mirrorPrefix, dstPath, expectedHash string,
+	onProgress func(downloaded, total int64),
+) error {
+	cleanURL := StripURLFragment(rawURL)
+	mirroredURL := ApplyGitHubMirror(cleanURL, mirrorPrefix)
+	err := DownloadFileWithHash(ctx, client, mirroredURL, dstPath, expectedHash, onProgress)
+	if err == nil || mirroredURL == cleanURL || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var hm hashMismatchError
+	if errors.As(err, &hm) {
+		return err
+	}
+	logger.Warn("镜像下载失败，自动回退直连 (%s -> %s): %v", mirroredURL, cleanURL, err)
+	_ = os.Remove(dstPath)
+	return DownloadFileWithHash(ctx, client, cleanURL, dstPath, expectedHash, onProgress)
 }
 
 // InstallPackage 下载、校验并安装（或原地升级）指定软件包。
@@ -313,7 +479,6 @@ func (s *Service) InstallPackage(
 		}
 		localPath := filepath.Join(dlDir, fmt.Sprintf("%02d_%s", i+1, safeBase))
 
-		downloadURL := ApplyGitHubMirror(StripURLFragment(f.URL), mirror)
 		emit := func(stage InstallStage, got, total int64) {
 			if onProgress == nil {
 				return
@@ -344,7 +509,7 @@ func (s *Service) InstallPackage(
 		}
 
 		emit(StageDownloading, 0, 0)
-		dlErr := DownloadFileWithHash(ctx, s.downloadClient(), downloadURL, localPath, f.Hash, func(got, total int64) {
+		dlErr := DownloadFileWithMirrorFallback(ctx, s.downloadClient(), f.URL, mirror, localPath, f.Hash, func(got, total int64) {
 			emit(StageDownloading, got, total)
 		})
 		if dlErr != nil {
@@ -402,13 +567,24 @@ func (s *Service) InstallPackage(
 		portableDir = pkg.Launch.PortableData.Dir
 	}
 
+	replaceTarget := opts.ReplaceTarget
+	if opts.BackupBeforeUpgrade && replaceTarget != nil && replaceTarget.InstallPath != "" {
+		if createdBackup, bakErr := s.software.CreateBackupForSoftware(*replaceTarget); bakErr != nil {
+			return software.AddResult{Type: software.AddError, Err: fmt.Errorf("升级前创建备份失败: %w", bakErr)}
+		} else if createdBackup != "" {
+			cp := *replaceTarget
+			cp.BackupPath = createdBackup
+			replaceTarget = &cp
+		}
+	}
+
 	res := s.software.InstallFromPackageArtifacts(software.PackageInstallRequest{
 		SoftwareName:           pkg.Name,
 		CustomName:             opts.CustomName,
 		PreferredExecutableRel: pkg.Executables.Main,
 		Artifacts:              localArtifacts,
 		AllowOverride:          opts.AllowOverride,
-		ReplaceTarget:          opts.ReplaceTarget,
+		ReplaceTarget:          replaceTarget,
 		RetainArchive:          retainArchive,
 		LaunchArgs:             pkg.Launch.Args,
 		LaunchEnv:              pkg.Launch.Env,

@@ -1689,6 +1689,12 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 			})
 		}
 
+		if !swCopy.IsExternal && strings.TrimSpace(swCopy.CatalogPackageID) != "" && a.catalogSvc != nil {
+			m.Item(tr.CatalogViewInCatalog).Icon(menuIconPackage).OnClick(func() {
+				a.openSoftwareInCatalog(swCopy)
+			})
+		}
+
 		m.Separator()
 		m.Item(tr.TileMoreSoftwareSettings).Icon(menuIconSliders).OnClick(func() {
 			a.openSoftwareSettingsModal(swCopy)

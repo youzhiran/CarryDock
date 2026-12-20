@@ -137,6 +137,7 @@ func (a *App) selectExecutableModalView() {
 		})
 		ui.OnCleanup(func() {
 			cleanupPending()
+			a.resumeCatalogQueueIfPaused()
 		})
 
 		ui.Column().Style(style.Width(500), style.Gap(12)).Children(func() {
@@ -202,6 +203,7 @@ func (a *App) selectExecutableModalView() {
 				ui.Button(tr.Cancel).Key("exe-cancel").OnClick(func() {
 					a.selectExeOpen.Set(false)
 					cleanupPending()
+					a.resumeCatalogQueueIfPaused()
 				})
 				ui.PrimaryButton(tr.Confirm).Key("exe-confirm").
 					Disabled(func() bool { return choiceSig.Get() == "" }).
@@ -211,9 +213,9 @@ func (a *App) selectExecutableModalView() {
 						pending := a.selectExePending
 						targetID := a.selectExeTargetID
 						a.selectExePending = nil
-						a.selectExeOpen.Set(false)
 						a.busyMsg = tr.HomeInstallingSoftware
 						a.busyOpen.Set(true)
+						a.selectExeOpen.Set(false)
 						a.bumpModal()
 
 						a.runAsync(func() {
@@ -234,6 +236,7 @@ func (a *App) selectExecutableModalView() {
 								a.busyOpen.Set(false)
 								if err != nil {
 									a.showInfo(a.tr().Error, err.Error())
+									a.resumeCatalogQueueIfPaused()
 									return
 								}
 								a.toast(a.tr().Success, filepath.Base(chosen))
@@ -242,6 +245,10 @@ func (a *App) selectExecutableModalView() {
 								} else {
 									a.reloadHome()
 								}
+								if a.catalogSvc != nil {
+									a.reloadCatalog()
+								}
+								a.resumeCatalogQueueIfPaused()
 							})
 						})
 					})
@@ -254,9 +261,12 @@ func (a *App) duplicateModalView() {
 	tr := a.tr()
 
 	ui.Watch(a.dupModalOpen.Get, func(open, prev bool) {
-		if prev && !open && a.dupInfo != nil {
-			a.dupInfo.CleanupTempDir()
-			a.dupInfo = nil
+		if prev && !open {
+			if a.dupInfo != nil {
+				a.dupInfo.CleanupTempDir()
+				a.dupInfo = nil
+			}
+			a.resumeCatalogQueueIfPaused()
 		}
 	})
 
@@ -363,16 +373,17 @@ func (a *App) duplicateModalView() {
 						OnClick(func() {
 							newName := strings.TrimSpace(a.dupRename.Peek())
 							fromMgr := a.dupFromArchiveManager
-							a.dupModalOpen.Set(false)
 							a.dupInfo = nil
 							a.busyMsg = tr.HomeProcessingFiles
 							a.busyOpen.Set(true)
+							a.dupModalOpen.Set(false)
 							a.bumpModal()
 							a.runAsync(func() {
 								res := a.softwareSvc.ResolveDuplicateAddition(info, false, newName)
 								a.update(func() {
 									a.busyOpen.Set(false)
 									a.handleAddResult(res, fromMgr)
+									a.resumeCatalogQueueIfPaused()
 								})
 							})
 						})
@@ -380,10 +391,10 @@ func (a *App) duplicateModalView() {
 						ui.Button(backupOverwriteBtnText).Key("dup-bak-over").OnClick(func() {
 							fromMgr := a.dupFromArchiveManager
 							infoCopy := info
-							a.dupModalOpen.Set(false)
 							a.dupInfo = nil
 							a.busyMsg = tr.HomeRestoring
 							a.busyOpen.Set(true)
+							a.dupModalOpen.Set(false)
 							a.bumpModal()
 							a.runAsync(func() {
 								var err error
@@ -410,22 +421,24 @@ func (a *App) duplicateModalView() {
 								a.update(func() {
 									a.busyOpen.Set(false)
 									a.handleAddResult(res, fromMgr)
+									a.resumeCatalogQueueIfPaused()
 								})
 							})
 						})
 					}
 					ui.PrimaryButton(overwriteBtnText).Key("dup-overwrite").OnClick(func() {
 						fromMgr := a.dupFromArchiveManager
-						a.dupModalOpen.Set(false)
 						a.dupInfo = nil
 						a.busyMsg = tr.HomeProcessingFiles
 						a.busyOpen.Set(true)
+						a.dupModalOpen.Set(false)
 						a.bumpModal()
 						a.runAsync(func() {
 							res := a.softwareSvc.ResolveDuplicateAddition(info, true, "")
 							a.update(func() {
 								a.busyOpen.Set(false)
 								a.handleAddResult(res, fromMgr)
+								a.resumeCatalogQueueIfPaused()
 							})
 						})
 					})
@@ -1829,7 +1842,39 @@ func (a *App) renderSwSetGeneralTab(
 					Disabled(!target.InstallExists || target.ExecutablePath == "").OnClick(func() {
 					a.runAddToStartMenu(target)
 				})
+				if !target.IsExternal && strings.TrimSpace(target.CatalogPackageID) != "" && a.catalogSvc != nil {
+					modalIconButton("sw-gen-catalog", iconPackage, tr.CatalogViewInCatalog, false).OnClick(func() {
+						a.swSettingsModalOpen.Set(false)
+						a.openSoftwareInCatalog(target)
+					})
+				}
 			})
+
+			if !target.IsExternal && strings.TrimSpace(target.CatalogPackageID) != "" {
+				sourceLabel := strings.TrimSpace(target.CatalogSourceID)
+				if sourceLabel == "" {
+					sourceLabel = target.CatalogPackageID
+				} else {
+					for _, src := range a.catalogSources {
+						if src.ID == sourceLabel && strings.TrimSpace(src.Name) != "" {
+							sourceLabel = src.Name
+							break
+						}
+					}
+					sourceLabel = sourceLabel + " / " + target.CatalogPackageID
+				}
+				verText := strings.TrimSpace(target.CatalogVersion)
+				if verText == "" {
+					verText = tr.CatalogBadgeInstalledNoVersion
+				} else {
+					verText = "v" + verText
+				}
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconPackage).Style(style.FontSize(13), style.TextColor(style.Palette.Accent))
+					ui.Text(i18n.Fmt(tr.CatalogSourceMetaFmt, sourceLabel, verText)).
+						Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				})
+			}
 
 			if target.InstallPath != "" {
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {

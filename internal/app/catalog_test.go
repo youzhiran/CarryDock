@@ -549,3 +549,144 @@ func TestCatalogQueueUpdateAllAndSearchIndexAndFormatBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogMultiSourceDedupeRelevanceSortQueuePauseAndBind(t *testing.T) {
+	zipMultiExe := buildCatalogTestZip(t, map[string]string{
+		"tool-a.exe": "bin-a",
+		"tool-b.exe": "bin-b",
+	})
+	zipSingle := buildCatalogTestZip(t, map[string]string{
+		"solo.exe": "bin-solo",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/multi.zip":
+			_, _ = w.Write(zipMultiExe)
+		case "/solo.zip":
+			_, _ = w.Write(zipSingle)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.catalogSvc.SetHTTPClient(srv.Client())
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1020, 680)
+	tt.Frame()
+
+	// 1. 多源同一软件更新去重：优先选择已绑定源 s-bound
+	swInst := model.Software{ID: "sw-1", Name: "Git", InstallPath: filepath.Join(tmp, "apps", "Git"), CatalogSourceID: "s-bound", CatalogPackageID: "git", CatalogVersion: "2.40.0"}
+	a.setCatalogItems([]catalog.CatalogListItem{
+		{SourceID: "s-other", SourceName: "Other", Entry: catalog.CatalogEntry{ID: "git", Name: "Git", Version: "2.45.0", Summary: "Version control", Categories: []string{"Dev"}}, Installed: &swInst, InstalledVersion: "2.40.0", UpdateAvailable: true},
+		{SourceID: "s-bound", SourceName: "Bound", Entry: catalog.CatalogEntry{ID: "git", Name: "Git", Version: "2.44.0", Summary: "Distributed VCS", Categories: []string{"Dev"}}, Installed: &swInst, InstalledVersion: "2.40.0", UpdateAvailable: true},
+		{SourceID: "s-bound", SourceName: "Bound", Entry: catalog.CatalogEntry{ID: "a-git-gui", Name: "A Git GUI", Version: "1.0.0", Summary: "Lightweight PDF and Git viewer", Categories: []string{"Utility"}}},
+	})
+	if cnt := a.catalogUpdateCount(); cnt != 1 {
+		t.Fatalf("expected deduplicated catalogUpdateCount=1, got %d", cnt)
+	}
+	deduped := dedupeUpdatableCatalogItems(a.catalogItems, "")
+	if len(deduped) != 1 || deduped[0].SourceID != "s-bound" {
+		t.Fatalf("expected bound source preferred in dedupe, got %+v", deduped)
+	}
+
+	// 2. 多词分词搜索 + 相关性排序（精确匹配 "git" 应排在字母靠前的 "A Git GUI" 前面）
+	gotGit := a.filteredCatalogItems("git")
+	if len(gotGit) != 3 || gotGit[0].Entry.ID != "git" {
+		t.Fatalf("expected exact ID/name match 'git' ranked first, got %+v", gotGit)
+	}
+	gotMulti := a.filteredCatalogItems("pdf viewer")
+	if len(gotMulti) != 1 || gotMulti[0].Entry.ID != "a-git-gui" {
+		t.Fatalf("expected multi-token AND match for 'pdf viewer', got %+v", gotMulti)
+	}
+
+	// 分类筛选
+	a.catalogCategoryFilter = "Utility"
+	gotCat := a.filteredCatalogItems("")
+	if len(gotCat) != 1 || gotCat[0].Entry.ID != "a-git-gui" {
+		t.Fatalf("expected category filter Utility to return 1 item, got %+v", gotCat)
+	}
+	a.catalogCategoryFilter = ""
+
+	// 3. 队列遇到 AddNeedsSelection 暂停，不覆盖弹窗；完成主程序选择后自动续跑下一项
+	pkgMulti := catalog.PackageManifest{
+		SchemaVersion: 1, ID: "multi-tool", Name: "MultiTool", Version: "1.0.0",
+		Artifacts: map[string]catalog.ArtifactGroup{"any": {Files: []catalog.ArtifactFile{{URL: srv.URL + "/multi.zip"}}}},
+	}
+	pkgSolo := catalog.PackageManifest{
+		SchemaVersion: 1, ID: "solo-tool", Name: "SoloTool", Version: "1.0.0",
+		Artifacts: map[string]catalog.ArtifactGroup{"any": {Files: []catalog.ArtifactFile{{URL: srv.URL + "/solo.zip"}}}},
+	}
+	a.enqueueCatalogItem(catalogQueueItem{SourceID: "s1", Entry: pkgMulti.ToCatalogEntry(true), Pkg: &pkgMulti})
+	a.enqueueCatalogItem(catalogQueueItem{SourceID: "s1", Entry: pkgSolo.ToCatalogEntry(true), Pkg: &pkgSolo})
+	a.WaitBackground()
+	tt.Frame()
+
+	if !a.selectExeOpen.Peek() || !a.catalogQueuePaused {
+		t.Fatalf("expected queue paused on AddNeedsSelection, selectExeOpen=%v paused=%v", a.selectExeOpen.Peek(), a.catalogQueuePaused)
+	}
+	if len(a.catalogQueue) != 1 {
+		t.Fatalf("expected second queue item still waiting while paused, got len=%d", len(a.catalogQueue))
+	}
+
+	// 完成主程序选择并恢复队列，验证第二项 SoloTool 自动安装完成
+	pending := a.selectExePending
+	a.selectExePending = nil
+	if err := swSvc.CompleteSoftwareAddition(*pending, pending.ExecutablePaths[0]); err != nil {
+		t.Fatalf("CompleteSoftwareAddition failed: %v", err)
+	}
+	a.selectExeOpen.Set(false)
+	a.resumeCatalogQueueIfPaused()
+	for i := 0; i < 15 && (a.catalogInstalling || len(a.catalogQueue) > 0); i++ {
+		a.WaitBackground()
+		tt.Frame()
+	}
+	a.WaitBackground()
+	tt.Frame()
+
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 2 {
+		t.Fatalf("expected both MultiTool and SoloTool installed after queue resume, got %d: %+v", len(managed), managed)
+	}
+
+	// 4. 验证手工纳管软件一键绑定软件库版本元数据 + 编辑自定义源
+	if err := swSvc.BindCatalogMetadata(managed[0].ID, "s-custom", "multi-tool", "1.0.0"); err != nil {
+		t.Fatalf("BindCatalogMetadata failed: %v", err)
+	}
+	reloaded, _ := swSvc.LoadManagedSoftware()
+	if reloaded[0].CatalogSourceID != "s-custom" || reloaded[0].CatalogVersion != "1.0.0" {
+		t.Fatalf("expected bound catalog metadata persisted, got %+v", reloaded[0])
+	}
+
+	srcSaved, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+		ID:       "my-src",
+		Name:     "Old Name",
+		Kind:     catalog.SourceKindNative,
+		Location: "https://example.com/old.json",
+		ETag:     `"old-etag"`,
+		Enabled:  false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+		ID:       srcSaved.ID,
+		Name:     "New Name",
+		Kind:     catalog.SourceKindNative,
+		Location: "https://example.com/new.json",
+		Enabled:  false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.ID != srcSaved.ID || edited.Name != "New Name" || edited.ETag != "" {
+		t.Fatalf("expected edited source keep ID and clear ETag on location change, got %+v", edited)
+	}
+}

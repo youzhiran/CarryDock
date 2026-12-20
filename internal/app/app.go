@@ -62,6 +62,15 @@ const (
 	catalogFilterPortable  catalogFilterMode = "portable"
 )
 
+type catalogSortMode string
+
+const (
+	catalogSortDefault   catalogSortMode = "default"
+	catalogSortName      catalogSortMode = "name"
+	catalogSortInstalled catalogSortMode = "installed"
+	catalogSortCompat    catalogSortMode = "compat"
+)
+
 type swSetTabID string
 
 const (
@@ -606,47 +615,56 @@ type App struct {
 	homeRefreshSeq       uint64
 
 	// 软件库（Catalog）页面与弹窗状态
-	catalogSources             []catalog.SourceConfig
-	catalogItems               []catalog.CatalogListItem
-	catalogLoading             bool
-	catalogSyncing             bool
-	catalogSyncCancel          context.CancelFunc
-	catalogSearchIndex         []catalogSearchEntry
-	catalogSearch              *ui.Signal[string]
-	catalogAppliedQuery        *ui.Signal[string]
-	catalogSearchTimer         *time.Timer
-	catalogFocusSearchSeq      *ui.Signal[uint64]
-	catalogSourceFilter        string // "" 表示全部已启用源
-	catalogFilter              catalogFilterMode
-	catalogScrollState         *ui.ScrollState
-	catalogDetailModalOpen     *ui.Signal[bool]
-	catalogDetailSourceID      string
-	catalogDetailSourceName    string
-	catalogDetailInstalled     *model.Software
-	catalogDetailPkg           *catalog.PackageManifest
-	catalogDetailLoading       bool
-	catalogDetailChecking      bool
-	catalogDetailErr           string
-	catalogDetailReqSeq        uint64
-	catalogDetailCancel        context.CancelFunc
-	catalogInstalling          bool
-	catalogInstallStatus       *ui.Signal[string]
-	catalogInstallProgress     *ui.Signal[float64]
-	catalogInstallCancel       context.CancelFunc
-	catalogQueue               []catalogQueueItem
-	catalogQueueActive         *catalogQueueItem
-	catalogQueueTotal          int
-	catalogQueueDone           int
-	catalogQueueFailed         int
-	catalogQueueErrors         []string
-	catalogQueueRev            *ui.Signal[uint64]
-	catalogSourcesModalOpen    *ui.Signal[bool]
-	catalogNewSourceKind       *ui.Signal[string]
-	catalogNewSourceName       *ui.Signal[string]
-	catalogNewSourceLoc        *ui.Signal[string]
-	catalogNewSourceBranch     *ui.Signal[string]
-	catalogDropSourceModalOpen *ui.Signal[bool]
-	catalogDropDetected        *catalog.DetectedResult
+	catalogSources                   []catalog.SourceConfig
+	catalogItems                     []catalog.CatalogListItem
+	catalogLoading                   bool
+	catalogSyncing                   bool
+	catalogSyncStatus                *ui.Signal[string]
+	catalogSyncCancel                context.CancelFunc
+	catalogSearchIndex               []catalogSearchEntry
+	catalogSearch                    *ui.Signal[string]
+	catalogAppliedQuery              *ui.Signal[string]
+	catalogSearchTimer               *time.Timer
+	catalogFocusSearchSeq            *ui.Signal[uint64]
+	catalogSourceFilter              string // "" 表示全部已启用源
+	catalogCategoryFilter            string // "" 表示全部分类
+	catalogSort                      catalogSortMode
+	catalogFilter                    catalogFilterMode
+	catalogScrollState               *ui.ScrollState
+	catalogDetailModalOpen           *ui.Signal[bool]
+	catalogDetailSourceID            string
+	catalogDetailSourceName          string
+	catalogDetailInstalled           *model.Software
+	catalogDetailPkg                 *catalog.PackageManifest
+	catalogDetailArch                *ui.Signal[string]
+	catalogDetailCustomName          *ui.Signal[string]
+	catalogDetailRetainArchive       *ui.Signal[bool]
+	catalogDetailBackupBeforeUpgrade *ui.Signal[bool]
+	catalogDetailLoading             bool
+	catalogDetailChecking            bool
+	catalogDetailErr                 string
+	catalogDetailReqSeq              uint64
+	catalogDetailCancel              context.CancelFunc
+	catalogInstalling                bool
+	catalogInstallStatus             *ui.Signal[string]
+	catalogInstallProgress           *ui.Signal[float64]
+	catalogInstallCancel             context.CancelFunc
+	catalogQueue                     []catalogQueueItem
+	catalogQueueActive               *catalogQueueItem
+	catalogQueuePaused               bool
+	catalogQueueTotal                int
+	catalogQueueDone                 int
+	catalogQueueFailed               int
+	catalogQueueErrors               []string
+	catalogQueueRev                  *ui.Signal[uint64]
+	catalogSourcesModalOpen          *ui.Signal[bool]
+	catalogEditingSourceID           string
+	catalogNewSourceKind             *ui.Signal[string]
+	catalogNewSourceName             *ui.Signal[string]
+	catalogNewSourceLoc              *ui.Signal[string]
+	catalogNewSourceBranch           *ui.Signal[string]
+	catalogDropSourceModalOpen       *ui.Signal[bool]
+	catalogDropDetected              *catalog.DetectedResult
 
 	// 后台异步任务与启动器布局串行持久化状态
 	bgWG                sync.WaitGroup

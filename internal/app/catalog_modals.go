@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"carrydock/internal/catalog"
 	"carrydock/internal/i18n"
@@ -29,6 +30,19 @@ func (a *App) cancelCatalogDetailLoad() {
 	}
 }
 
+func (a *App) initCatalogDetailOptions(pkg *catalog.PackageManifest) {
+	a.catalogDetailCustomName.Set("")
+	a.catalogDetailRetainArchive.Set(a.settingsSvc.GetRetainCatalogArchives())
+	a.catalogDetailBackupBeforeUpgrade.Set(false)
+	if pkg != nil {
+		if resolvedArch, _, ok := pkg.ResolveArtifact(catalog.HostArch()); ok {
+			a.catalogDetailArch.Set(resolvedArch)
+			return
+		}
+	}
+	a.catalogDetailArch.Set("")
+}
+
 func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 	a.catalogDetailReqSeq++
 	reqSeq := a.catalogDetailReqSeq
@@ -48,12 +62,14 @@ func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 	if it.Entry.Package != nil {
 		cp := *it.Entry.Package
 		a.catalogDetailPkg = &cp
+		a.initCatalogDetailOptions(&cp)
 		a.catalogDetailLoading = false
 		a.catalogDetailModalOpen.Set(true)
 		a.bumpModal()
 		return
 	}
 
+	a.initCatalogDetailOptions(nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.catalogDetailCancel = cancel
 	a.catalogDetailLoading = true
@@ -73,6 +89,7 @@ func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 			} else {
 				cp := pkg
 				a.catalogDetailPkg = &cp
+				a.initCatalogDetailOptions(&cp)
 			}
 			a.bumpModal()
 		})
@@ -100,6 +117,7 @@ func (a *App) openCatalogPackageDetail(sourceID, sourceName string, pkg catalog.
 	a.catalogDetailInstalled = installed
 	cp := pkg
 	a.catalogDetailPkg = &cp
+	a.initCatalogDetailOptions(&cp)
 	a.catalogDetailLoading = false
 	a.catalogDetailChecking = false
 	a.catalogDetailErr = ""
@@ -116,18 +134,61 @@ func (a *App) startCatalogInstall(allowOverride bool) {
 		return
 	}
 	pkg := *a.catalogDetailPkg
+	retain := a.catalogDetailRetainArchive.Peek()
 	item := catalogQueueItem{
-		SourceID:      a.catalogDetailSourceID,
-		SourceName:    a.catalogDetailSourceName,
-		Entry:         catalog.CatalogEntry{ID: pkg.ID, Name: pkg.Name, Version: pkg.Version},
-		Pkg:           &pkg,
-		Installed:     a.catalogDetailInstalled,
-		AllowOverride: allowOverride,
-		FromDetail:    true,
+		SourceID:            a.catalogDetailSourceID,
+		SourceName:          a.catalogDetailSourceName,
+		Entry:               catalog.CatalogEntry{ID: pkg.ID, Name: pkg.Name, Version: pkg.Version},
+		Pkg:                 &pkg,
+		Installed:           a.catalogDetailInstalled,
+		AllowOverride:       allowOverride,
+		FromDetail:          true,
+		TargetArch:          strings.TrimSpace(a.catalogDetailArch.Peek()),
+		CustomName:          strings.TrimSpace(a.catalogDetailCustomName.Peek()),
+		RetainArchive:       &retain,
+		BackupBeforeUpgrade: allowOverride && a.catalogDetailInstalled != nil && a.catalogDetailBackupBeforeUpgrade.Peek(),
 	}
 	if a.enqueueCatalogItem(item) && a.catalogQueueActive != nil && a.catalogQueueActive.key() != item.key() {
 		a.toast(a.tr().Success, i18n.Fmt(a.tr().CatalogQueueEnqueuedFmt, 1))
 	}
+}
+
+func (a *App) bindCatalogDetailMetadata() {
+	if a.catalogDetailInstalled == nil || a.catalogDetailPkg == nil {
+		return
+	}
+	sw := *a.catalogDetailInstalled
+	pkg := *a.catalogDetailPkg
+	sourceID := a.catalogDetailSourceID
+	ver := strings.TrimSpace(pkg.Version)
+	tr := a.tr()
+
+	a.runAsync(func() {
+		err := a.softwareSvc.BindCatalogMetadata(sw.ID, sourceID, pkg.ID, ver)
+		a.update(func() {
+			if err != nil {
+				a.logAndToastError(tr.Error, err)
+				return
+			}
+			if a.catalogDetailInstalled != nil && a.catalogDetailInstalled.ID == sw.ID {
+				cp := *a.catalogDetailInstalled
+				cp.CatalogSourceID = sourceID
+				cp.CatalogPackageID = pkg.ID
+				cp.CatalogVersion = ver
+				a.catalogDetailInstalled = &cp
+			}
+			verLabel := ver
+			if verLabel == "" {
+				verLabel = pkg.ID
+			} else {
+				verLabel = "v" + verLabel
+			}
+			a.toast(tr.Success, i18n.Fmt(tr.CatalogBindVersionDoneFmt, sw.Name, verLabel))
+			a.reloadHome()
+			a.reloadCatalog()
+			a.bumpModal()
+		})
+	})
 }
 
 func (a *App) cancelCatalogInstall() {
@@ -167,6 +228,52 @@ func (a *App) checkCatalogPackageUpdate() {
 			a.bumpModal()
 		})
 	})
+}
+
+// openSoftwareInCatalog 从主页已托管软件直达软件库对应条目并打开详情（若离线未命中则自动填入搜索框定位）。
+func (a *App) openSoftwareInCatalog(sw model.Software) {
+	if a.catalogSvc == nil {
+		return
+	}
+	a.catalogFilter = catalogFilterAll
+	a.catalogCategoryFilter = ""
+	a.catalogSourceFilter = ""
+	a.requestNavigate(pageCatalog)
+
+	var best *catalog.CatalogListItem
+	bestScore := -1
+	for i := range a.catalogItems {
+		it := &a.catalogItems[i]
+		score := -1
+		if sw.CatalogPackageID != "" && strings.EqualFold(it.Entry.ID, sw.CatalogPackageID) {
+			if sw.CatalogSourceID != "" && strings.EqualFold(it.SourceID, sw.CatalogSourceID) {
+				score = 3
+			} else {
+				score = 2
+			}
+		} else if it.Installed != nil && it.Installed.ID == sw.ID {
+			score = 1
+		}
+		if score > bestScore {
+			bestScore = score
+			best = it
+		}
+	}
+
+	if best != nil {
+		a.bumpCatalog()
+		a.openCatalogItemDetail(*best)
+		return
+	}
+
+	q := strings.TrimSpace(sw.CatalogPackageID)
+	if q == "" {
+		q = strings.TrimSpace(sw.Name)
+	}
+	a.catalogSearch.Set(q)
+	a.catalogAppliedQuery.Set(q)
+	a.bumpCatalog()
+	a.reloadCatalog()
 }
 
 func (a *App) exportCatalogPackage() {
@@ -287,27 +394,41 @@ func (a *App) catalogDetailModalView() {
 							}
 						}
 
-						// 安全校验状态徽章条
-						arch := catalog.HostArch()
-						ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
-							if pkg.HasAllHashes(arch) {
-								pillBadge(tr.CatalogHashVerified, p.successTint, style.Palette.Success)
-							} else {
-								pillBadge(tr.CatalogHashMissing, p.warningTint, style.Palette.Warning)
+						// 安全校验状态徽章条（随目标架构选择实时刷新）
+						ui.Dynamic(func() {
+							arch := strings.TrimSpace(a.catalogDetailArch.Get())
+							if arch == "" {
+								arch = catalog.HostArch()
 							}
-							if pkg.HasPlainHTTPURL(arch) {
-								pillBadge(tr.CatalogPlainHTTPWarn, p.warningTint, style.Palette.Warning)
-							}
-							if pkg.Launch.PortableData != nil && pkg.Launch.PortableData.Enabled {
-								pillBadge(tr.CatalogPortablePresetOn, p.accentTint, style.Palette.Accent)
-							}
+							ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+								if pkg.HasAllHashes(arch) {
+									pillBadge(tr.CatalogHashVerified, p.successTint, style.Palette.Success)
+								} else {
+									pillBadge(tr.CatalogHashMissing, p.warningTint, style.Palette.Warning)
+								}
+								if pkg.HasPlainHTTPURL(arch) {
+									pillBadge(tr.CatalogPlainHTTPWarn, p.warningTint, style.Palette.Warning)
+								}
+								if pkg.Launch.PortableData != nil && pkg.Launch.PortableData.Enabled {
+									pillBadge(tr.CatalogPortablePresetOn, p.accentTint, style.Palette.Accent)
+								}
+							})
 						})
 
-						// 手工拖入纳管后按名称匹配但缺少软件库版本元数据时的明确提示
+						// 手工拖入纳管后按名称匹配但缺少软件库版本元数据时的明确提示（支持一键轻量绑定）
 						if a.catalogDetailInstalled != nil && strings.TrimSpace(a.catalogDetailInstalled.CatalogVersion) == "" {
-							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.warningTint), style.Gap(4)).Children(func() {
+							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.warningTint), style.Gap(6)).Children(func() {
 								ui.Text(tr.CatalogVersionUntrackedTitle).Style(style.Width(style.Fill), style.FontSize(12), style.FontWeight(style.Bold), style.TextColor(style.Palette.Warning))
 								ui.Text(tr.CatalogVersionUntrackedDesc).Style(style.Width(style.Fill), style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+								bindLabel := tr.CatalogBindVersionBtn
+								if strings.TrimSpace(pkg.Version) != "" {
+									bindLabel = i18n.Fmt(tr.CatalogBindVersionBtnFmt, strings.TrimSpace(pkg.Version))
+								}
+								ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+									ui.Button(bindLabel).Key("cat-detail-bind-ver").OnClick(func() {
+										a.bindCatalogDetailMetadata()
+									})
+								})
 							})
 						}
 
@@ -337,15 +458,48 @@ func (a *App) catalogDetailModalView() {
 							})
 						}
 
-						// 下载构建物列表
-						if resolvedArch, grp, ok := pkg.ResolveArtifact(arch); ok {
-							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.subtleBg), style.Gap(4)).Children(func() {
-								ui.Text(fmt.Sprintf("%s (%s)", tr.CatalogArtifactsTitle, resolvedArch)).Style(style.FontSize(12), style.FontWeight(style.Bold))
-								for _, f := range grp.Files {
-									ui.Text(f.URL).Style(style.Width(style.Fill), style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+						// 安装选项（架构切换、自定义名称、保留归档、升级前自动备份）
+						if pkg.EffectiveCompatStatus() != catalog.CompatStatusUnsupported {
+							availArchs := pkg.AvailableArchitectures()
+							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.subtleBg), style.Gap(8)).Children(func() {
+								ui.Text(tr.CatalogInstallOptionsTitle).Style(style.FontSize(12), style.FontWeight(style.Bold))
+								if len(availArchs) > 1 {
+									ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+										ui.Text(tr.CatalogArchLabel).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+										ui.Select(a.catalogDetailArch, availArchs).Key("cat-detail-arch").Style(style.Width(130))
+									})
+								}
+								if a.catalogDetailInstalled == nil {
+									ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+										ui.Text(tr.CatalogCustomNameLabel).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+										ui.TextInput(a.catalogDetailCustomName).
+											Placeholder(tr.CatalogCustomNamePlaceholder).
+											Key("cat-detail-custom-name").
+											Style(style.Grow(1), style.MinWidth(0))
+									})
+								}
+								ui.Checkbox(a.catalogDetailRetainArchive, tr.CatalogRetainArchiveOpt).Key("cat-detail-retain-arch")
+								if a.catalogDetailInstalled != nil {
+									ui.Checkbox(a.catalogDetailBackupBeforeUpgrade, tr.CatalogBackupBeforeUpgradeOpt).Key("cat-detail-backup-before")
 								}
 							})
 						}
+
+						// 下载构建物列表（随所选架构实时刷新）
+						ui.Dynamic(func() {
+							arch := strings.TrimSpace(a.catalogDetailArch.Get())
+							if arch == "" {
+								arch = catalog.HostArch()
+							}
+							if resolvedArch, grp, ok := pkg.ResolveArtifact(arch); ok {
+								ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.subtleBg), style.Gap(4)).Children(func() {
+									ui.Text(fmt.Sprintf("%s (%s)", tr.CatalogArtifactsTitle, resolvedArch)).Style(style.FontSize(12), style.FontWeight(style.Bold))
+									for _, f := range grp.Files {
+										ui.Text(f.URL).Style(style.Width(style.Fill), style.FontSize(11), style.TextColor(style.Palette.TextMuted)).Selectable()
+									}
+								})
+							}
+						})
 
 						// 升级保留白名单
 						if len(pkg.Persist) > 0 {
@@ -394,7 +548,7 @@ func (a *App) catalogDetailModalView() {
 				}
 
 				// 底部按钮栏
-				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
 					ui.Button(tr.CatalogExportBtn).Key("cat-detail-export").
 						Disabled(isActivePkg).
 						OnClick(func() {
@@ -410,6 +564,19 @@ func (a *App) catalogDetailModalView() {
 							OnClick(func() {
 								a.checkCatalogPackageUpdate()
 							})
+					}
+					if a.catalogDetailInstalled != nil && !isActivePkg {
+						swCopy := *a.catalogDetailInstalled
+						if swCopy.InstallExists && swCopy.ExecutablePath != "" {
+							ui.Button(tr.CatalogRowActionLaunch).Key("cat-detail-launch").OnClick(func() {
+								a.launchSoftware(swCopy, "")
+							})
+						}
+						if swCopy.InstallPath != "" {
+							ui.Button(tr.CatalogOpenFolderBtn).Key("cat-detail-open-dir").OnClick(func() {
+								a.openSoftwareInstallDir(swCopy)
+							})
+						}
 					}
 					ui.Spacer()
 					if isActivePkg {
@@ -441,11 +608,47 @@ func (a *App) catalogDetailModalView() {
 	})
 }
 
+func formatCatalogSyncTime(rfc3339 string) string {
+	raw := strings.TrimSpace(rfc3339)
+	if raw == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	return t.Local().Format("2006-01-02 15:04")
+}
+
+func (a *App) startEditCatalogSource(src catalog.SourceConfig) {
+	a.catalogEditingSourceID = src.ID
+	a.catalogNewSourceKind.Set(src.Kind)
+	a.catalogNewSourceName.Set(src.Name)
+	a.catalogNewSourceLoc.Set(src.Location)
+	a.catalogNewSourceBranch.Set(src.Branch)
+	a.bumpModal()
+}
+
+func (a *App) cancelEditCatalogSource() {
+	a.catalogEditingSourceID = ""
+	a.catalogNewSourceKind.Set(catalog.SourceKindNative)
+	a.catalogNewSourceName.Set("")
+	a.catalogNewSourceLoc.Set("")
+	a.catalogNewSourceBranch.Set("")
+	a.bumpModal()
+}
+
 func (a *App) catalogSourcesModalView() {
 	c := ui.Current()
 	sizeR := c.Size()
 	p := palette()
 	tr := a.tr()
+
+	ui.Watch(a.catalogSourcesModalOpen.Get, func(open, prev bool) {
+		if prev && !open && a.catalogEditingSourceID != "" {
+			a.cancelEditCatalogSource()
+		}
+	})
 
 	ui.Dialog(a.catalogSourcesModalOpen, func(panel ui.Element) {
 		panel.Key("modal-catalog-sources").Style(style.MaxWidth(700))
@@ -463,7 +666,7 @@ func (a *App) catalogSourcesModalView() {
 			if winH <= 0 {
 				winH = 720
 			}
-			return style.MaxHeight(min(max(winH-220, 220), 440))
+			return style.MaxHeight(min(max(winH-220, 220), 460))
 		})
 
 		ui.Dynamic(func() {
@@ -504,86 +707,125 @@ func (a *App) catalogSourcesModalView() {
 
 						ui.Divider().Style(style.Background(p.cardBorder))
 
-						// 3. 添加自定义源表单
-						ui.Text(tr.CatalogAddSourceTitle).Style(style.FontSize(13), style.FontWeight(style.Bold))
-						kindLabels := []string{tr.CatalogSourceKindNative, tr.CatalogSourceKindScoop, tr.CatalogSourceKindSPS}
-						kindValues := []string{catalog.SourceKindNative, catalog.SourceKindScoop, catalog.SourceKindSPS}
-						curKindLabel := kindLabels[0]
-						for i, v := range kindValues {
-							if v == a.catalogNewSourceKind.Peek() {
-								curKindLabel = kindLabels[i]
-								break
-							}
+						// 3. 添加 / 编辑自定义源表单（按源类型响应式联动提示与字段）
+						isEditing := a.catalogEditingSourceID != ""
+						formTitle := tr.CatalogAddSourceTitle
+						submitLabel := tr.CatalogSourceAddBtn
+						if isEditing {
+							formTitle = tr.CatalogSourceEditTitle
+							submitLabel = tr.CatalogSourceSaveBtn
 						}
-						kindSelSig := ui.NewSignal(curKindLabel)
-						ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
-							ui.Select(kindSelSig, kindLabels).Key("cat-new-src-kind").Style(style.Width(170), style.NoShrink(true)).OnChange(func() {
-								chosen := kindSelSig.Peek()
-								for i, l := range kindLabels {
-									if l == chosen {
-										a.catalogNewSourceKind.Set(kindValues[i])
-										break
-									}
+						ui.Text(formTitle).Style(style.FontSize(13), style.FontWeight(style.Bold))
+
+						ui.Dynamic(func() {
+							curKind := a.catalogNewSourceKind.Get()
+							if curKind == "" {
+								curKind = catalog.SourceKindNative
+							}
+							kindLabels := []string{tr.CatalogSourceKindNative, tr.CatalogSourceKindScoop, tr.CatalogSourceKindSPS}
+							kindValues := []string{catalog.SourceKindNative, catalog.SourceKindScoop, catalog.SourceKindSPS}
+							curKindLabel := kindLabels[0]
+							for i, v := range kindValues {
+								if v == curKind {
+									curKindLabel = kindLabels[i]
+									break
 								}
-							})
-							ui.TextInput(a.catalogNewSourceName).
-								Placeholder(tr.CatalogSourceNamePlaceholder).
-								Key("cat-new-src-name").
-								Style(style.Grow(1), style.MinWidth(0))
-						})
-						ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
-							ui.TextInput(a.catalogNewSourceLoc).
-								Placeholder(tr.CatalogSourceLocationPlaceholder).
-								Key("cat-new-src-loc").
-								Style(style.Grow(1), style.MinWidth(0))
-							ui.Button(tr.Browse).Key("cat-new-src-browse").Style(style.NoShrink(true)).OnClick(func() {
-								a.runAsync(func() {
-									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-										Parent: a.win,
-										Title:  tr.CatalogAddSourceTitle,
-										Filters: []mygo.FileFilter{
-											{Name: "Catalog / ZIP (*.zip, *.json)", Extensions: []string{"zip", "json"}},
-										},
-									})
-									if err != nil || len(paths) == 0 {
-										return
-									}
-									a.update(func() {
-										a.catalogNewSourceLoc.Set(paths[0])
-										if strings.TrimSpace(a.catalogNewSourceName.Peek()) == "" {
-											base := strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
-											a.catalogNewSourceName.Set(base)
+							}
+							locPlaceholder := tr.CatalogSourceLocNativeHint
+							fileExts := []string{"zip", "json"}
+							fileFilterName := "Catalog / ZIP (*.zip, *.json)"
+							switch curKind {
+							case catalog.SourceKindScoop:
+								locPlaceholder = tr.CatalogSourceLocScoopHint
+								fileExts = []string{"zip"}
+								fileFilterName = "Scoop Bucket ZIP (*.zip)"
+							case catalog.SourceKindSPS:
+								locPlaceholder = tr.CatalogSourceLocSPSHint
+								fileExts = []string{"zip"}
+								fileFilterName = "SyMenuSuite ZIP (*.zip)"
+							}
+
+							kindSelSig := ui.NewSignal(curKindLabel)
+							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+									ui.Select(kindSelSig, kindLabels).Key("cat-new-src-kind").Style(style.Width(170), style.NoShrink(true)).OnChange(func() {
+										chosen := kindSelSig.Peek()
+										for i, l := range kindLabels {
+											if l == chosen {
+												a.catalogNewSourceKind.Set(kindValues[i])
+												break
+											}
 										}
 									})
+									ui.TextInput(a.catalogNewSourceName).
+										Placeholder(tr.CatalogSourceNamePlaceholder).
+										Key("cat-new-src-name").
+										Style(style.Grow(1), style.MinWidth(0))
 								})
-							})
-							ui.Button(tr.CatalogBrowseFolder).Key("cat-new-src-browse-dir").Style(style.NoShrink(true)).OnClick(func() {
-								a.runAsync(func() {
-									paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-										Parent:    a.win,
-										Title:     tr.CatalogBrowseFolder,
-										Directory: true,
+								ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+									ui.TextInput(a.catalogNewSourceLoc).
+										Placeholder(locPlaceholder).
+										Key("cat-new-src-loc").
+										Style(style.Grow(1), style.MinWidth(0))
+									ui.Button(tr.Browse).Key("cat-new-src-browse").Style(style.NoShrink(true)).OnClick(func() {
+										exts := fileExts
+										fName := fileFilterName
+										a.runAsync(func() {
+											paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+												Parent: a.win,
+												Title:  formTitle,
+												Filters: []mygo.FileFilter{
+													{Name: fName, Extensions: exts},
+												},
+											})
+											if err != nil || len(paths) == 0 {
+												return
+											}
+											a.update(func() {
+												a.catalogNewSourceLoc.Set(paths[0])
+												if strings.TrimSpace(a.catalogNewSourceName.Peek()) == "" {
+													base := strings.TrimSuffix(filepath.Base(paths[0]), filepath.Ext(paths[0]))
+													a.catalogNewSourceName.Set(base)
+												}
+											})
+										})
 									})
-									if err != nil || len(paths) == 0 {
-										return
+									ui.Button(tr.CatalogBrowseFolder).Key("cat-new-src-browse-dir").Style(style.NoShrink(true)).OnClick(func() {
+										a.runAsync(func() {
+											paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+												Parent:    a.win,
+												Title:     tr.CatalogBrowseFolder,
+												Directory: true,
+											})
+											if err != nil || len(paths) == 0 {
+												return
+											}
+											a.update(func() {
+												a.catalogNewSourceLoc.Set(paths[0])
+												if strings.TrimSpace(a.catalogNewSourceName.Peek()) == "" {
+													a.catalogNewSourceName.Set(filepath.Base(filepath.Clean(paths[0])))
+												}
+											})
+										})
+									})
+								})
+								ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+									if curKind == catalog.SourceKindScoop {
+										ui.TextInput(a.catalogNewSourceBranch).
+											Placeholder(tr.CatalogSourceBranchPlaceholder).
+											Key("cat-new-src-branch").
+											Style(style.Width(180))
 									}
-									a.update(func() {
-										a.catalogNewSourceLoc.Set(paths[0])
-										if strings.TrimSpace(a.catalogNewSourceName.Peek()) == "" {
-											a.catalogNewSourceName.Set(filepath.Base(filepath.Clean(paths[0])))
-										}
+									ui.Spacer()
+									if isEditing {
+										ui.Button(tr.CatalogSourceCancelEdit).Key("cat-new-src-cancel-edit").Style(style.NoShrink(true)).OnClick(func() {
+											a.cancelEditCatalogSource()
+										})
+									}
+									ui.PrimaryButton(submitLabel).Key("cat-new-src-submit").Style(style.NoShrink(true)).OnClick(func() {
+										a.addCustomCatalogSource()
 									})
 								})
-							})
-						})
-						ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
-							ui.TextInput(a.catalogNewSourceBranch).
-								Placeholder(tr.CatalogSourceBranchPlaceholder).
-								Key("cat-new-src-branch").
-								Style(style.Width(180))
-							ui.Spacer()
-							ui.PrimaryButton(tr.CatalogSourceAddBtn).Key("cat-new-src-submit").Style(style.NoShrink(true)).OnClick(func() {
-								a.addCustomCatalogSource()
 							})
 						})
 					})
@@ -612,7 +854,7 @@ func (a *App) catalogSourceRowView(src catalog.SourceConfig) {
 			a.toggleCatalogSource(src.ID, enSig.Peek(), enSig.Peek() && src.LastSyncedAt == "")
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				ui.Text(src.Name).Style(style.FontSize(13), style.FontWeight(style.Bold))
 				pillBadge(strings.ToUpper(src.Kind), p.card, style.Palette.TextMuted)
 				if src.LastSyncedAt != "" {
@@ -621,9 +863,20 @@ func (a *App) catalogSourceRowView(src catalog.SourceConfig) {
 					pillBadge(tr.CatalogSourceNotSynced, p.card, style.Palette.TextMuted)
 				}
 			})
-			ui.Text(src.Location).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			metaText := src.Location
+			if syncedAt := formatCatalogSyncTime(src.LastSyncedAt); syncedAt != "" {
+				metaText = fmt.Sprintf("%s · %s", src.Location, i18n.Fmt(tr.CatalogSourceSyncedAtFmt, syncedAt))
+			}
+			ui.Text(metaText).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			if src.LastError != "" {
-				ui.Text(src.LastError).Style(style.FontSize(11), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+				errCopy := src.LastError
+				nameCopy := src.Name
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Text(errCopy).Style(style.Grow(1), style.MinWidth(0), style.FontSize(11), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+					ui.Button(tr.CatalogSourceViewError).Key("cat-src-err-" + src.ID).Style(style.NoShrink(true)).OnClick(func() {
+						a.showInfo(tr.CatalogSourceErrorDetailTitle, nameCopy+"\n\n"+errCopy)
+					})
+				})
 			}
 		})
 		ui.Button(tr.CatalogSyncBtn).Key("cat-src-sync-" + src.ID).
@@ -632,7 +885,14 @@ func (a *App) catalogSourceRowView(src catalog.SourceConfig) {
 				a.syncCatalogSource(src.ID)
 			})
 		if !src.Preset {
+			srcCopy := src
+			iconButton("cat-src-edit-"+src.ID, iconEdit, tr.CatalogSourceEditTitle, a.catalogSyncing, false, nil).OnClick(func() {
+				a.startEditCatalogSource(srcCopy)
+			})
 			iconButton("cat-src-del-"+src.ID, iconTrash, tr.Delete, a.catalogSyncing, true, nil).OnClick(func() {
+				if a.catalogEditingSourceID == src.ID {
+					a.cancelEditCatalogSource()
+				}
 				a.runAsync(func() {
 					err := a.catalogSvc.DeleteSource(src.ID)
 					sources, _ := a.catalogSvc.ListSources()
@@ -654,25 +914,45 @@ func (a *App) catalogSourceRowView(src catalog.SourceConfig) {
 }
 
 func (a *App) addCustomCatalogSource() {
+	tr := a.tr()
 	loc := strings.TrimSpace(a.catalogNewSourceLoc.Peek())
 	if loc == "" {
-		a.showInfo(a.tr().Error, a.tr().CatalogSourceLocationPlaceholder)
+		a.showInfo(tr.Error, tr.CatalogSourceLocationPlaceholder)
 		return
 	}
 	kind := strings.TrimSpace(a.catalogNewSourceKind.Peek())
 	if kind == "" {
 		kind = catalog.SourceKindNative
 	}
+	if kind == catalog.SourceKindSPS && isSafeHTTPURL(loc) {
+		a.showInfo(tr.Error, tr.CatalogSourceSPSNoHTTPErr)
+		return
+	}
 	name := strings.TrimSpace(a.catalogNewSourceName.Peek())
-	branch := strings.TrimSpace(a.catalogNewSourceBranch.Peek())
+	branch := ""
+	if kind == catalog.SourceKindScoop {
+		branch = strings.TrimSpace(a.catalogNewSourceBranch.Peek())
+	}
+
+	editingID := a.catalogEditingSourceID
+	enabled := true
+	if editingID != "" {
+		for _, cur := range a.catalogSources {
+			if cur.ID == editingID {
+				enabled = cur.Enabled
+				break
+			}
+		}
+	}
 
 	a.runAsync(func() {
 		saved, err := a.catalogSvc.SaveSource(catalog.SourceConfig{
+			ID:       editingID,
 			Name:     name,
 			Kind:     kind,
 			Location: loc,
 			Branch:   branch,
-			Enabled:  true,
+			Enabled:  enabled,
 		})
 		var sources []catalog.SourceConfig
 		if err == nil {
@@ -680,9 +960,12 @@ func (a *App) addCustomCatalogSource() {
 		}
 		a.update(func() {
 			if err != nil {
-				a.logAndToastError(a.tr().Error, err)
+				a.logAndToastError(tr.Error, err)
 				return
 			}
+			wasEditing := editingID != ""
+			a.catalogEditingSourceID = ""
+			a.catalogNewSourceKind.Set(catalog.SourceKindNative)
 			a.catalogNewSourceName.Set("")
 			a.catalogNewSourceLoc.Set("")
 			a.catalogNewSourceBranch.Set("")
@@ -690,7 +973,11 @@ func (a *App) addCustomCatalogSource() {
 				a.catalogSources = sources
 			}
 			a.bumpCatalog()
-			if !a.catalogSyncing {
+			a.bumpModal()
+			if wasEditing {
+				a.toast(tr.Success, tr.CatalogSourceSavedToast)
+			}
+			if saved.Enabled && !a.catalogSyncing {
 				a.syncCatalogSource(saved.ID)
 			}
 		})

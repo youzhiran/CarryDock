@@ -514,6 +514,42 @@ type Strings struct {
 	CatalogUpdateFoundFmt             string
 	CatalogBrowseFolder               string
 	CatalogHideToBackground           string
+	CatalogCategoryAll                string
+	CatalogSortDefault                string
+	CatalogSortName                   string
+	CatalogSortInstalled              string
+	CatalogSortCompat                 string
+	CatalogSyncProgressFmt            string
+	CatalogSyncProgressBytesFmt       string
+	CatalogRowActionInstall           string
+	CatalogRowActionUpgrade           string
+	CatalogRowActionLaunch            string
+	CatalogBadgeInstalling            string
+	CatalogBadgeQueued                string
+	CatalogInstallOptionsTitle        string
+	CatalogArchLabel                  string
+	CatalogCustomNameLabel            string
+	CatalogCustomNamePlaceholder      string
+	CatalogRetainArchiveOpt           string
+	CatalogBackupBeforeUpgradeOpt     string
+	CatalogBindVersionBtnFmt          string
+	CatalogBindVersionBtn             string
+	CatalogBindVersionDoneFmt         string
+	CatalogOpenFolderBtn              string
+	CatalogViewInCatalog              string
+	CatalogSourceMetaFmt              string
+	CatalogSourceEditTitle            string
+	CatalogSourceSaveBtn              string
+	CatalogSourceCancelEdit           string
+	CatalogSourceSyncedAtFmt          string
+	CatalogSourceViewError            string
+	CatalogSourceErrorDetailTitle     string
+	CatalogSourceLocNativeHint        string
+	CatalogSourceLocScoopHint         string
+	CatalogSourceLocSPSHint           string
+	CatalogSourceSPSNoHTTPErr         string
+	CatalogSourceSavedToast           string
+	CatalogQueueWaitingUser           string
 	SettingsRetainCatalogArchives     string
 	SettingsRetainCatalogArchivesDesc string
 	SettingsExecRecognition           string
@@ -1390,6 +1426,42 @@ var zhStrings = Strings{
 	CatalogUpdateFoundFmt:             "发现新版本 v%s，已更新下载信息",
 	CatalogBrowseFolder:               "选择目录",
 	CatalogHideToBackground:           "后台运行",
+	CatalogCategoryAll:                "全部分类",
+	CatalogSortDefault:                "默认排序",
+	CatalogSortName:                   "名称 A-Z",
+	CatalogSortInstalled:              "已安装优先",
+	CatalogSortCompat:                 "纯便携优先",
+	CatalogSyncProgressFmt:            "正在同步：%s...",
+	CatalogSyncProgressBytesFmt:       "正在同步：%s（%s）",
+	CatalogRowActionInstall:           "安装",
+	CatalogRowActionUpgrade:           "更新",
+	CatalogRowActionLaunch:            "启动",
+	CatalogBadgeInstalling:            "安装中",
+	CatalogBadgeQueued:                "排队中",
+	CatalogInstallOptionsTitle:        "安装选项",
+	CatalogArchLabel:                  "目标架构",
+	CatalogCustomNameLabel:            "自定义名称",
+	CatalogCustomNamePlaceholder:      "留空默认使用软件名称",
+	CatalogRetainArchiveOpt:           "本次保留下载归档",
+	CatalogBackupBeforeUpgradeOpt:     "升级前先创建一份本地备份",
+	CatalogBindVersionBtnFmt:          "直接绑定为当前版本 v%s",
+	CatalogBindVersionBtn:             "绑定到此软件库条目",
+	CatalogBindVersionDoneFmt:         "已将「%s」绑定至软件库版本 %s",
+	CatalogOpenFolderBtn:              "打开目录",
+	CatalogViewInCatalog:              "在软件库中查看",
+	CatalogSourceMetaFmt:              "软件库：%s · %s",
+	CatalogSourceEditTitle:            "编辑自定义源",
+	CatalogSourceSaveBtn:              "保存修改",
+	CatalogSourceCancelEdit:           "取消编辑",
+	CatalogSourceSyncedAtFmt:          "上次同步：%s",
+	CatalogSourceViewError:            "查看错误",
+	CatalogSourceErrorDetailTitle:     "软件库源同步错误详情",
+	CatalogSourceLocNativeHint:        "HTTPS catalog.json URL / 本地目录 / 离线 .zip",
+	CatalogSourceLocScoopHint:         "GitHub owner/repo、仓库 URL 或本地 Bucket 目录/.zip",
+	CatalogSourceLocSPSHint:           "仅支持本地 .sps 目录或离线 SyMenuSuite .zip",
+	CatalogSourceSPSNoHTTPErr:         "SPS 源仅支持导入本地 .sps 目录或离线 .zip，不支持 HTTP/HTTPS 链接",
+	CatalogSourceSavedToast:           "已更新软件库源配置",
+	CatalogQueueWaitingUser:           "等待用户确认主程序或重名处理...",
 	SettingsRetainCatalogArchives:     "软件库在线安装后保留源压缩包",
 	SettingsRetainCatalogArchivesDesc: "开启后将在线下载的软件包归档到归档目录以支持离线重装；关闭可节省 U 盘空间",
 	SettingsExecRecognition:           "可执行文件识别",
@@ -2260,6 +2332,42 @@ var enStrings = Strings{
 	CatalogUpdateFoundFmt:             "Found new version v%s; download info updated",
 	CatalogBrowseFolder:               "Folder",
 	CatalogHideToBackground:           "Run in Background",
+	CatalogCategoryAll:                "All Categories",
+	CatalogSortDefault:                "Default Sort",
+	CatalogSortName:                   "Name A-Z",
+	CatalogSortInstalled:              "Installed First",
+	CatalogSortCompat:                 "Pure Portable First",
+	CatalogSyncProgressFmt:            "Syncing: %s...",
+	CatalogSyncProgressBytesFmt:       "Syncing: %s (%s)",
+	CatalogRowActionInstall:           "Install",
+	CatalogRowActionUpgrade:           "Upgrade",
+	CatalogRowActionLaunch:            "Launch",
+	CatalogBadgeInstalling:            "Installing",
+	CatalogBadgeQueued:                "Queued",
+	CatalogInstallOptionsTitle:        "Install Options",
+	CatalogArchLabel:                  "Architecture",
+	CatalogCustomNameLabel:            "Custom Name",
+	CatalogCustomNamePlaceholder:      "Leave empty to use package name",
+	CatalogRetainArchiveOpt:           "Retain downloaded archive for this install",
+	CatalogBackupBeforeUpgradeOpt:     "Create a local backup before upgrading",
+	CatalogBindVersionBtnFmt:          "Bind current version as v%s",
+	CatalogBindVersionBtn:             "Bind to this catalog entry",
+	CatalogBindVersionDoneFmt:         "Bound \"%s\" to catalog version %s",
+	CatalogOpenFolderBtn:              "Open Folder",
+	CatalogViewInCatalog:              "View in Catalog",
+	CatalogSourceMetaFmt:              "Catalog: %s · %s",
+	CatalogSourceEditTitle:            "Edit Custom Source",
+	CatalogSourceSaveBtn:              "Save Changes",
+	CatalogSourceCancelEdit:           "Cancel Edit",
+	CatalogSourceSyncedAtFmt:          "Last synced: %s",
+	CatalogSourceViewError:            "Details",
+	CatalogSourceErrorDetailTitle:     "Catalog Source Sync Error",
+	CatalogSourceLocNativeHint:        "HTTPS catalog.json URL / local directory / offline .zip",
+	CatalogSourceLocScoopHint:         "GitHub owner/repo, repo URL, or local bucket dir/.zip",
+	CatalogSourceLocSPSHint:           "Local .sps directory or offline SyMenuSuite .zip only",
+	CatalogSourceSPSNoHTTPErr:         "SPS sources only support local .sps directories or offline .zip packs, not HTTP URLs",
+	CatalogSourceSavedToast:           "Updated catalog source",
+	CatalogQueueWaitingUser:           "Waiting for executable or conflict confirmation...",
 	SettingsRetainCatalogArchives:     "Retain downloaded catalog archives",
 	SettingsRetainCatalogArchivesDesc: "Save online catalog downloads to the archive directory for offline rehosting; disable to save USB drive space",
 	SettingsExecRecognition:           "Executable Recognition",

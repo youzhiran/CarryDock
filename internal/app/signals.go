@@ -191,12 +191,18 @@ func (a *App) initSignals() {
 	a.maintIgnoreUnchecked = ui.NewSignal(false)
 	a.maintScroll = ui.NewScrollState()
 
+	a.catalogSyncStatus = ui.NewSignal("")
 	a.catalogSearch = ui.NewSignal("")
 	a.catalogAppliedQuery = ui.NewSignal("")
 	a.catalogFocusSearchSeq = ui.NewSignal(uint64(0))
 	a.catalogScrollState = ui.NewScrollState()
 	a.catalogFilter = catalogFilterAll
+	a.catalogSort = catalogSortDefault
 	a.catalogDetailModalOpen = ui.NewSignal(false)
+	a.catalogDetailArch = ui.NewSignal("")
+	a.catalogDetailCustomName = ui.NewSignal("")
+	a.catalogDetailRetainArchive = ui.NewSignal(true)
+	a.catalogDetailBackupBeforeUpgrade = ui.NewSignal(false)
 	a.catalogInstallStatus = ui.NewSignal("")
 	a.catalogInstallProgress = ui.NewSignal(0.0)
 	a.catalogQueueRev = ui.NewSignal(uint64(0))

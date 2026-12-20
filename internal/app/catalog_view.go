@@ -57,13 +57,7 @@ func (a *App) cancelCatalogSync() {
 }
 
 func (a *App) catalogUpdateCount() int {
-	n := 0
-	for _, it := range a.catalogItems {
-		if it.UpdateAvailable {
-			n++
-		}
-	}
-	return n
+	return len(dedupeUpdatableCatalogItems(a.catalogItems, ""))
 }
 
 func (a *App) hasEnabledCatalogSources() bool {
@@ -99,6 +93,21 @@ func (a *App) reloadCatalog() {
 	})
 }
 
+func (a *App) formatSyncProgressText(tr i18n.Strings, pr catalog.SyncProgress) string {
+	name := strings.TrimSpace(pr.SourceName)
+	if name == "" {
+		name = pr.SourceID
+	}
+	if pr.BytesDownloaded > 0 {
+		if pr.BytesTotal > 0 {
+			return i18n.Fmt(tr.CatalogSyncProgressBytesFmt, name,
+				fmt.Sprintf("%s / %s", formatBytes(pr.BytesDownloaded), formatBytes(pr.BytesTotal)))
+		}
+		return i18n.Fmt(tr.CatalogSyncProgressBytesFmt, name, formatBytes(pr.BytesDownloaded))
+	}
+	return i18n.Fmt(tr.CatalogSyncProgressFmt, name)
+}
+
 func (a *App) syncCatalogSource(sourceID string) {
 	if a.catalogSvc == nil || a.catalogSyncing {
 		return
@@ -106,17 +115,26 @@ func (a *App) syncCatalogSource(sourceID string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.catalogSyncCancel = cancel
 	a.catalogSyncing = true
-	a.bumpCatalog()
 	tr := a.tr()
+	a.catalogSyncStatus.Set(tr.CatalogSyncing)
+	a.bumpCatalog()
 
 	a.runAsync(func() {
-		cached, err := a.catalogSvc.SyncSource(ctx, sourceID)
+		cached, err := a.catalogSvc.SyncSourceWithProgress(ctx, sourceID, func(pr catalog.SyncProgress) {
+			txt := a.formatSyncProgressText(tr, pr)
+			a.update(func() {
+				if a.catalogSyncing {
+					a.catalogSyncStatus.Set(txt)
+				}
+			})
+		})
 		sources, _ := a.catalogSvc.ListSources()
 		managed, _ := a.softwareSvc.LoadManagedSoftware()
 		items, _ := a.catalogSvc.ListCatalogItems(managed)
 		a.update(func() {
 			a.catalogSyncing = false
 			a.catalogSyncCancel = nil
+			a.catalogSyncStatus.Set("")
 			a.catalogSources = sources
 			a.setCatalogItems(items)
 			a.bumpCatalog()
@@ -138,17 +156,26 @@ func (a *App) syncAllCatalogSources() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.catalogSyncCancel = cancel
 	a.catalogSyncing = true
-	a.bumpCatalog()
 	tr := a.tr()
+	a.catalogSyncStatus.Set(tr.CatalogSyncing)
+	a.bumpCatalog()
 
 	a.runAsync(func() {
-		errs := a.catalogSvc.SyncAllEnabled(ctx)
+		errs := a.catalogSvc.SyncAllEnabledWithProgress(ctx, func(pr catalog.SyncProgress) {
+			txt := a.formatSyncProgressText(tr, pr)
+			a.update(func() {
+				if a.catalogSyncing {
+					a.catalogSyncStatus.Set(txt)
+				}
+			})
+		})
 		sources, _ := a.catalogSvc.ListSources()
 		managed, _ := a.softwareSvc.LoadManagedSoftware()
 		items, _ := a.catalogSvc.ListCatalogItems(managed)
 		a.update(func() {
 			a.catalogSyncing = false
 			a.catalogSyncCancel = nil
+			a.catalogSyncStatus.Set("")
 			a.catalogSources = sources
 			a.setCatalogItems(items)
 			a.bumpCatalog()
@@ -259,13 +286,126 @@ func (a *App) applyDetectedCatalogFile(det catalog.DetectedResult) bool {
 	return false
 }
 
+func scoreCatalogSearchEntry(se catalogSearchEntry, fullQuery string, tokens []string) (bool, int) {
+	if len(tokens) == 0 {
+		return true, 0
+	}
+	totalScore := 0
+	if se.id == fullQuery || se.name == fullQuery {
+		totalScore += 200
+	} else if strings.HasPrefix(se.id, fullQuery) || strings.HasPrefix(se.name, fullQuery) {
+		totalScore += 120
+	}
+
+	for _, tok := range tokens {
+		tokScore := 0
+		switch {
+		case se.id == tok || se.name == tok:
+			tokScore = 100
+		case strings.HasPrefix(se.id, tok) || strings.HasPrefix(se.name, tok):
+			tokScore = 70
+		case strings.Contains(se.id, tok) || strings.Contains(se.name, tok):
+			tokScore = 50
+		default:
+			for _, tag := range se.tags {
+				if tag == tok {
+					tokScore = 40
+					break
+				}
+				if strings.Contains(tag, tok) {
+					tokScore = 30
+					break
+				}
+			}
+			if tokScore == 0 {
+				for _, cat := range se.categories {
+					if cat == tok {
+						tokScore = 35
+						break
+					}
+					if strings.Contains(cat, tok) {
+						tokScore = 25
+						break
+					}
+				}
+			}
+			if tokScore == 0 && strings.Contains(se.summary, tok) {
+				tokScore = 15
+			}
+		}
+		if tokScore == 0 {
+			return false, 0
+		}
+		totalScore += tokScore
+	}
+	return true, totalScore
+}
+
+func compatStatusRank(status string) int {
+	switch status {
+	case "", catalog.CompatStatusFull:
+		return 0
+	case catalog.CompatStatusPartial:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (a *App) availableCatalogCategories() []string {
+	seen := make(map[string]string)
+	for _, it := range a.catalogItems {
+		if a.catalogSourceFilter != "" && it.SourceID != a.catalogSourceFilter {
+			continue
+		}
+		for _, rawCat := range it.Entry.Categories {
+			cat := strings.TrimSpace(rawCat)
+			if cat == "" {
+				continue
+			}
+			low := strings.ToLower(cat)
+			if _, exists := seen[low]; !exists {
+				seen[low] = cat
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, cat := range seen {
+		out = append(out, cat)
+	}
+	slices.SortFunc(out, func(x, y string) int {
+		return strings.Compare(strings.ToLower(x), strings.ToLower(y))
+	})
+	return out
+}
+
 func (a *App) filteredCatalogItems(query string) []catalog.CatalogListItem {
 	q := strings.ToLower(strings.TrimSpace(query))
+	tokens := strings.Fields(q)
+	catFilter := strings.ToLower(strings.TrimSpace(a.catalogCategoryFilter))
 	hasIdx := len(a.catalogSearchIndex) == len(a.catalogItems)
-	out := make([]catalog.CatalogListItem, 0, len(a.catalogItems))
+
+	type scoredItem struct {
+		item  catalog.CatalogListItem
+		score int
+	}
+	scored := make([]scoredItem, 0, len(a.catalogItems))
+
 	for i, it := range a.catalogItems {
 		if a.catalogSourceFilter != "" && it.SourceID != a.catalogSourceFilter {
 			continue
+		}
+		if catFilter != "" {
+			catHit := false
+			for _, c := range it.Entry.Categories {
+				if strings.ToLower(strings.TrimSpace(c)) == catFilter {
+					catHit = true
+					break
+				}
+			}
+			if !catHit {
+				continue
+			}
 		}
 		switch a.catalogFilter {
 		case catalogFilterInstalled:
@@ -281,37 +421,90 @@ func (a *App) filteredCatalogItems(query string) []catalog.CatalogListItem {
 				continue
 			}
 		}
-		if q != "" {
-			var matched bool
+		score := 0
+		if len(tokens) > 0 {
+			var se catalogSearchEntry
 			if hasIdx {
-				se := a.catalogSearchIndex[i]
-				matched = strings.Contains(se.name, q) || strings.Contains(se.id, q) || strings.Contains(se.summary, q)
-				if !matched {
-					for _, tag := range se.tags {
-						if strings.Contains(tag, q) {
-							matched = true
-							break
-						}
-					}
-				}
-				if !matched {
-					for _, cat := range se.categories {
-						if strings.Contains(cat, q) {
-							matched = true
-							break
-						}
-					}
-				}
+				se = a.catalogSearchIndex[i]
 			} else {
-				matched = strings.Contains(strings.ToLower(it.Entry.Name), q) ||
-					strings.Contains(strings.ToLower(it.Entry.ID), q) ||
-					strings.Contains(strings.ToLower(it.Entry.Summary), q)
+				tags := make([]string, len(it.Entry.Tags))
+				for j, t := range it.Entry.Tags {
+					tags[j] = strings.ToLower(t)
+				}
+				cats := make([]string, len(it.Entry.Categories))
+				for j, c := range it.Entry.Categories {
+					cats[j] = strings.ToLower(c)
+				}
+				se = catalogSearchEntry{
+					name:       strings.ToLower(it.Entry.Name),
+					id:         strings.ToLower(it.Entry.ID),
+					summary:    strings.ToLower(it.Entry.Summary),
+					tags:       tags,
+					categories: cats,
+				}
 			}
-			if !matched {
+			ok, sc := scoreCatalogSearchEntry(se, q, tokens)
+			if !ok {
 				continue
 			}
+			score = sc
 		}
-		out = append(out, it)
+		scored = append(scored, scoredItem{item: it, score: score})
+	}
+
+	sortMode := a.catalogSort
+	if sortMode == "" {
+		sortMode = catalogSortDefault
+	}
+	if len(tokens) > 0 || sortMode != catalogSortDefault {
+		slices.SortFunc(scored, func(x, y scoredItem) int {
+			if len(tokens) > 0 && x.score != y.score {
+				return y.score - x.score
+			}
+			aIt, bIt := x.item, y.item
+			switch sortMode {
+			case catalogSortName:
+				if c := strings.Compare(strings.ToLower(aIt.Entry.Name), strings.ToLower(bIt.Entry.Name)); c != 0 {
+					return c
+				}
+			case catalogSortInstalled:
+				if aIt.UpdateAvailable != bIt.UpdateAvailable {
+					if aIt.UpdateAvailable {
+						return -1
+					}
+					return 1
+				}
+				aInst := aIt.Installed != nil
+				bInst := bIt.Installed != nil
+				if aInst != bInst {
+					if aInst {
+						return -1
+					}
+					return 1
+				}
+			case catalogSortCompat:
+				ra, rb := compatStatusRank(aIt.Entry.CompatStatus), compatStatusRank(bIt.Entry.CompatStatus)
+				if ra != rb {
+					return ra - rb
+				}
+			default:
+				if aIt.UpdateAvailable != bIt.UpdateAvailable {
+					if aIt.UpdateAvailable {
+						return -1
+					}
+					return 1
+				}
+			}
+			if c := strings.Compare(strings.ToLower(aIt.Entry.Name), strings.ToLower(bIt.Entry.Name)); c != 0 {
+				return c
+			}
+			return strings.Compare(aIt.SourceID, bIt.SourceID)
+		})
+	}
+
+	out := make([]catalog.CatalogListItem, len(scored))
+	for i, si := range scored {
+		out[i] = si.item
 	}
 	return out
 }
@@ -389,10 +582,31 @@ func (a *App) catalogView() {
 				})
 			})
 
-			// 源筛选 + 状态筛选胶囊
+			// 同步进度条（刷新索引期间显示实时源名与下载字节）
 			ui.Dynamic(func() {
 				_ = a.catalogRev.Get()
-				var installedCnt, updatesCnt, portableCnt int
+				if !a.catalogSyncing {
+					return
+				}
+				ui.Row().Key("cat-sync-banner").Style(
+					s.Width(s.Fill), s.Padding(8, 12), s.Radius(8),
+					s.Background(p.subtleBg), s.BorderWidth(1), s.BorderColor(p.cardBorder),
+					s.Gap(8), s.Align(s.Center),
+				).Children(func() {
+					ui.Spinner().Style(s.Width(14), s.Height(14))
+					ui.Text(func() string {
+						if txt := a.catalogSyncStatus.Get(); txt != "" {
+							return txt
+						}
+						return tr.CatalogSyncing
+					}).Style(s.Grow(1), s.MinWidth(0), s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				})
+			})
+
+			// 源筛选 + 分类筛选 + 排序 + 状态筛选胶囊
+			ui.Dynamic(func() {
+				_ = a.catalogRev.Get()
+				var installedCnt, portableCnt int
 				for _, it := range a.catalogItems {
 					if a.catalogSourceFilter != "" && it.SourceID != a.catalogSourceFilter {
 						continue
@@ -400,13 +614,11 @@ func (a *App) catalogView() {
 					if it.Installed != nil {
 						installedCnt++
 					}
-					if it.UpdateAvailable {
-						updatesCnt++
-					}
 					if it.Entry.CompatStatus == "" || it.Entry.CompatStatus == catalog.CompatStatusFull {
 						portableCnt++
 					}
 				}
+				updatesCnt := len(dedupeUpdatableCatalogItems(a.catalogItems, a.catalogSourceFilter))
 				allCnt := 0
 				for _, it := range a.catalogItems {
 					if a.catalogSourceFilter == "" || it.SourceID == a.catalogSourceFilter {
@@ -438,6 +650,57 @@ func (a *App) catalogView() {
 						})
 					}
 
+					ui.Spacer()
+
+					// 分类筛选下拉（当前启用源存在分类时显示）
+					categories := a.availableCatalogCategories()
+					if a.catalogCategoryFilter != "" && !slices.ContainsFunc(categories, func(c string) bool {
+						return strings.EqualFold(c, a.catalogCategoryFilter)
+					}) {
+						a.catalogCategoryFilter = ""
+					}
+					if len(categories) > 0 {
+						catLabels := make([]string, 0, len(categories)+1)
+						catValues := make([]string, 0, len(categories)+1)
+						catLabels = append(catLabels, tr.CatalogCategoryAll)
+						catValues = append(catValues, "")
+						curCatLabel := tr.CatalogCategoryAll
+						for _, cat := range categories {
+							catLabels = append(catLabels, cat)
+							catValues = append(catValues, cat)
+							if strings.EqualFold(cat, a.catalogCategoryFilter) {
+								curCatLabel = cat
+							}
+						}
+						catSelSig := ui.NewSignal(curCatLabel)
+						ui.Select(catSelSig, catLabels).Key("cat-category-sel").Style(s.Width(145)).OnChange(func() {
+							chosen := catSelSig.Peek()
+							if idx := slices.Index(catLabels, chosen); idx >= 0 {
+								a.catalogCategoryFilter = catValues[idx]
+								a.bumpCatalog()
+							}
+						})
+					}
+
+					// 排序方式下拉
+					sortLabels := []string{tr.CatalogSortDefault, tr.CatalogSortName, tr.CatalogSortInstalled, tr.CatalogSortCompat}
+					sortValues := []catalogSortMode{catalogSortDefault, catalogSortName, catalogSortInstalled, catalogSortCompat}
+					curSortLabel := sortLabels[0]
+					for i, v := range sortValues {
+						if v == a.catalogSort {
+							curSortLabel = sortLabels[i]
+							break
+						}
+					}
+					sortSelSig := ui.NewSignal(curSortLabel)
+					ui.Select(sortSelSig, sortLabels).Key("cat-sort-sel").Style(s.Width(135)).OnChange(func() {
+						chosen := sortSelSig.Peek()
+						if idx := slices.Index(sortLabels, chosen); idx >= 0 {
+							a.catalogSort = sortValues[idx]
+							a.bumpCatalog()
+						}
+					})
+
 					// 源切换下拉（有多个启用源时显示；同名源追加 ID 消歧）
 					var enabledSources []catalog.SourceConfig
 					nameCounts := make(map[string]int, len(a.catalogSources))
@@ -455,7 +718,6 @@ func (a *App) catalogView() {
 						a.catalogSourceFilter = ""
 					}
 					if len(enabledSources) > 1 {
-						ui.Spacer()
 						labels := make([]string, 0, len(enabledSources)+1)
 						ids := make([]string, 0, len(enabledSources)+1)
 						labels = append(labels, tr.CatalogSourceAll)
@@ -473,7 +735,7 @@ func (a *App) catalogView() {
 							}
 						}
 						selSig := ui.NewSignal(curLabel)
-						ui.Select(selSig, labels).Key("cat-source-sel").Style(s.Width(200)).OnChange(func() {
+						ui.Select(selSig, labels).Key("cat-source-sel").Style(s.Width(180)).OnChange(func() {
 							chosen := selSig.Peek()
 							if idx := slices.Index(labels, chosen); idx >= 0 {
 								a.catalogSourceFilter = ids[idx]
@@ -549,49 +811,112 @@ func (a *App) catalogView() {
 func (a *App) catalogItemRowView(it catalog.CatalogListItem) {
 	p := palette()
 	tr := a.tr()
+	itemKey := strings.ToLower(it.SourceID + "/" + it.Entry.ID)
 
-	row := ui.ButtonBase().Key("cat-row-"+it.SourceID+"-"+it.Entry.ID).
+	ui.Row().Key("cat-row-"+it.SourceID+"-"+it.Entry.ID).
 		Style(
-			s.Width(s.Fill), s.Padding(12, 14), s.Radius(10),
+			s.Width(s.Fill), s.Padding(10, 14), s.Radius(10), s.Gap(12), s.Align(s.Center),
 			s.Background(p.card),
 			s.BorderWidth(1), s.BorderColor(p.cardBorder),
 			s.Hover(s.Background(p.cardHover)),
-			s.Cursor(s.CursorPointer),
 		).
-		OnClick(func() {
-			a.openCatalogItemDetail(it)
-		})
-
-	row.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					ui.Text(it.Entry.Name).Style(s.FontSize(14), s.FontWeight(s.Bold), s.SingleLine(true))
-					if it.Entry.Version != "" {
-						versionPillBadge("v"+it.Entry.Version, it.Entry.Version)
+		Children(func() {
+			// 左侧点击区：打开软件包详情弹窗
+			ui.Column().Key("cat-row-open-"+it.SourceID+"-"+it.Entry.ID).
+				Style(s.Grow(1), s.MinWidth(0), s.Gap(4), s.Cursor(s.CursorPointer)).
+				OnClick(func() {
+					a.openCatalogItemDetail(it)
+				}).
+				Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Text(it.Entry.Name).Style(s.FontSize(14), s.FontWeight(s.Bold), s.SingleLine(true))
+						if it.Entry.Version != "" {
+							versionPillBadge("v"+it.Entry.Version, it.Entry.Version)
+						}
+						pillBadge(it.SourceName, p.subtleBg, s.Palette.TextMuted)
+						if len(it.Entry.Categories) > 0 && strings.TrimSpace(it.Entry.Categories[0]) != "" {
+							pillBadge(strings.TrimSpace(it.Entry.Categories[0]), p.subtleBg, s.Palette.TextMuted)
+						}
+						switch it.Entry.CompatStatus {
+						case catalog.CompatStatusPartial:
+							pillBadge(tr.CatalogBadgePartial, p.warningTint, s.Palette.Warning)
+						case catalog.CompatStatusUnsupported:
+							pillBadge(tr.CatalogBadgeUnsupported, p.dangerTint, s.Palette.Danger)
+						}
+						if it.UpdateAvailable {
+							pillBadge(i18n.Fmt(tr.CatalogBadgeUpdateFmt, it.InstalledVersion, it.Entry.Version), p.accentTint, s.Palette.Accent)
+						} else if it.Installed != nil && it.MissingVersionMeta {
+							pillBadgeWithTip(tr.CatalogBadgeInstalledNoVersion, p.warningTint, s.Palette.Warning, tr.CatalogVersionUntrackedHint)
+						} else if it.Installed != nil {
+							pillBadge(tr.CatalogBadgeInstalled, p.successTint, s.Palette.Success)
+						}
+						ui.Dynamic(func() {
+							_ = a.catalogQueueRev.Get()
+							switch a.catalogItemQueueState(itemKey) {
+							case "active":
+								pillBadge(tr.CatalogBadgeInstalling, p.accentTint, s.Palette.Accent)
+							case "queued":
+								pillBadge(tr.CatalogBadgeQueued, p.warningTint, s.Palette.Warning)
+							}
+						})
+					})
+					summary := strings.TrimSpace(it.Entry.Summary)
+					if summary == "" {
+						summary = it.Entry.ID
 					}
-					pillBadge(it.SourceName, p.subtleBg, s.Palette.TextMuted)
-					switch it.Entry.CompatStatus {
-					case catalog.CompatStatusPartial:
-						pillBadge(tr.CatalogBadgePartial, p.warningTint, s.Palette.Warning)
-					case catalog.CompatStatusUnsupported:
-						pillBadge(tr.CatalogBadgeUnsupported, p.dangerTint, s.Palette.Danger)
-					}
-					if it.UpdateAvailable {
-						pillBadge(i18n.Fmt(tr.CatalogBadgeUpdateFmt, it.InstalledVersion, it.Entry.Version), p.accentTint, s.Palette.Accent)
-					} else if it.Installed != nil && it.MissingVersionMeta {
-						pillBadgeWithTip(tr.CatalogBadgeInstalledNoVersion, p.warningTint, s.Palette.Warning, tr.CatalogVersionUntrackedHint)
-					} else if it.Installed != nil {
-						pillBadge(tr.CatalogBadgeInstalled, p.successTint, s.Palette.Success)
-					}
+					ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				})
-				summary := strings.TrimSpace(it.Entry.Summary)
-				if summary == "" {
-					summary = it.Entry.ID
+
+			// 右侧行内快捷操作区
+			ui.Dynamic(func() {
+				_ = a.catalogQueueRev.Get()
+				qState := a.catalogItemQueueState(itemKey)
+				if qState != "" {
+					ui.Spinner().Style(s.Width(16), s.Height(16), s.NoShrink(true))
+					return
 				}
-				ui.Text(summary).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				if it.Entry.CompatStatus == catalog.CompatStatusUnsupported {
+					return
+				}
+				switch {
+				case it.UpdateAvailable:
+					ui.PrimaryButton(tr.CatalogRowActionUpgrade).Key("cat-row-act-" + it.SourceID + "-" + it.Entry.ID).
+						Style(s.NoShrink(true)).
+						OnClick(func() {
+							enqueued := a.enqueueCatalogItem(catalogQueueItem{
+								SourceID:      it.SourceID,
+								SourceName:    it.SourceName,
+								Entry:         it.Entry,
+								Installed:     it.Installed,
+								AllowOverride: true,
+							})
+							if enqueued && a.catalogQueueActive != nil && a.catalogQueueActive.key() != itemKey {
+								a.toast(tr.Success, i18n.Fmt(tr.CatalogQueueEnqueuedFmt, 1))
+							}
+						})
+				case it.Installed != nil && it.Installed.InstallExists && it.Installed.ExecutablePath != "":
+					swCopy := *it.Installed
+					ui.Button(tr.CatalogRowActionLaunch).Key("cat-row-act-" + it.SourceID + "-" + it.Entry.ID).
+						Style(s.NoShrink(true)).
+						OnClick(func() {
+							a.launchSoftware(swCopy, "")
+						})
+				default:
+					ui.Button(tr.CatalogRowActionInstall).Key("cat-row-act-" + it.SourceID + "-" + it.Entry.ID).
+						Style(s.NoShrink(true)).
+						OnClick(func() {
+							enqueued := a.enqueueCatalogItem(catalogQueueItem{
+								SourceID:      it.SourceID,
+								SourceName:    it.SourceName,
+								Entry:         it.Entry,
+								Installed:     it.Installed,
+								AllowOverride: it.Installed != nil,
+							})
+							if enqueued && a.catalogQueueActive != nil && a.catalogQueueActive.key() != itemKey {
+								a.toast(tr.Success, i18n.Fmt(tr.CatalogQueueEnqueuedFmt, 1))
+							}
+						})
+				}
 			})
-			ui.Icon(iconDownload).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
 		})
-	})
 }

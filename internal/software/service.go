@@ -2204,6 +2204,25 @@ func (s *Service) UpdateSoftwareExecutable(softwareID, newExePath string) error 
 	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
 }
 
+// BindCatalogMetadata 将本机已托管软件绑定到指定软件库条目与版本（用于手工纳管软件纳入更新检测）。
+func (s *Service) BindCatalogMetadata(softwareID, sourceID, packageID, version string) error {
+	list, err := s.LoadManagedSoftware()
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if list[i].ID == softwareID {
+			list[i].CatalogSourceID = strings.TrimSpace(sourceID)
+			list[i].CatalogPackageID = strings.TrimSpace(packageID)
+			list[i].CatalogVersion = strings.TrimSpace(version)
+			logger.Info("已绑定软件库元数据: 软件=%s (ID=%s) -> source=%s pkg=%s ver=%s",
+				list[i].Name, softwareID, list[i].CatalogSourceID, list[i].CatalogPackageID, list[i].CatalogVersion)
+			return s.saveManagedSoftware(list)
+		}
+	}
+	return fmt.Errorf("未找到 ID 为 %s 的软件", softwareID)
+}
+
 // LaunchConfigUpdate 聚合软件的启动参数、环境变量、快捷启动与便携数据隔离配置更新。
 type LaunchConfigUpdate struct {
 	LaunchArgs      string

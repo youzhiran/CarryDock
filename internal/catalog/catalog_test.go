@@ -831,3 +831,230 @@ func TestSyncAllEnabledConcurrentReportsAllErrors(t *testing.T) {
 		t.Fatalf("expected 2 HTTP hits, got %d", hits.Load())
 	}
 }
+
+func TestDownloadFileWithHashRangeResumeAndMirrorFallback(t *testing.T) {
+	payload := make([]byte, 128*1024)
+	for i := range payload {
+		payload[i] = byte((i * 13) % 251)
+	}
+	sum := sha256.Sum256(payload)
+	wantHash := "sha256:" + hex.EncodeToString(sum[:])
+
+	// 1. 模拟首次下载中途断流，二次带 Range 返回 206 Partial Content 续传成功
+	var rangeAttempts atomic.Int32
+	resumeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := rangeAttempts.Add(1)
+		if n == 1 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			half := len(payload) / 2
+			_, _ = fmt.Fprintf(rw, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", len(payload))
+			_, _ = rw.Write(payload[:half])
+			_ = rw.Flush()
+			_ = conn.Close()
+			return
+		}
+		rng := r.Header.Get("Range")
+		half := len(payload) / 2
+		wantRange := fmt.Sprintf("bytes=%d-", half)
+		if rng != wantRange {
+			http.Error(w, "unexpected range: "+rng, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", half, len(payload)-1, len(payload)))
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)-half))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload[half:])
+	}))
+	defer resumeSrv.Close()
+
+	dst := filepath.Join(t.TempDir(), "resumed.bin")
+	if err := DownloadFileWithHash(context.Background(), resumeSrv.Client(), resumeSrv.URL, dst, wantHash, nil); err != nil {
+		t.Fatalf("DownloadFileWithHash resume failed: %v", err)
+	}
+	if rangeAttempts.Load() != 2 {
+		t.Fatalf("expected 2 attempts (initial + range resume), got %d", rangeAttempts.Load())
+	}
+
+	// 2. 模拟镜像失败（502）后自动回退直连成功
+	var directHits, mirrorHits atomic.Int32
+	fallbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/mirror/") {
+			mirrorHits.Add(1)
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+			return
+		}
+		directHits.Add(1)
+		_, _ = w.Write(payload)
+	}))
+	defer fallbackSrv.Close()
+
+	// 用自定义 RoundTripper 将 github.com 重定向到 fallbackSrv 以验证镜像回退链路
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cp := req.Clone(req.Context())
+			if req.URL.Host == "github.com" {
+				cp.URL.Scheme = "http"
+				cp.URL.Host = strings.TrimPrefix(fallbackSrv.URL, "http://")
+			}
+			return http.DefaultTransport.RoundTrip(cp)
+		}),
+	}
+	dst2 := filepath.Join(t.TempDir(), "fallback.bin")
+	err := DownloadFileWithMirrorFallback(
+		context.Background(),
+		client,
+		"https://github.com/acme/demo/releases/download/v1/demo.zip",
+		fallbackSrv.URL+"/mirror/",
+		dst2,
+		wantHash,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("DownloadFileWithMirrorFallback failed: %v", err)
+	}
+	if mirrorHits.Load() == 0 || directHits.Load() != 1 {
+		t.Fatalf("expected mirror tried then direct fallback, mirrorHits=%d directHits=%d", mirrorHits.Load(), directHits.Load())
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSyncETagNotModifiedSecondaryCacheAndBackupBeforeUpgrade(t *testing.T) {
+	var catalogHits, manifestHits atomic.Int32
+	manifestOffline := atomic.Bool{}
+	zipV1 := createZipBytes(t, map[string]string{"app.exe": "v1"})
+	zipV2 := createZipBytes(t, map[string]string{"app.exe": "v2"})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog.json":
+			catalogHits.Add(1)
+			if r.Header.Get("If-None-Match") == `"v1-etag"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"v1-etag"`)
+			_, _ = w.Write([]byte(`{
+				"schemaVersion": 1,
+				"id": "remote-repo",
+				"name": "Remote Repo",
+				"packages": [
+					{"id": "demo", "name": "Demo", "version": "1.0.0", "manifest": "demo.cdpkg.json"}
+				]
+			}`))
+		case "/demo.cdpkg.json":
+			manifestHits.Add(1)
+			if manifestOffline.Load() {
+				http.Error(w, "offline", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"schemaVersion":1,"id":"demo","name":"Demo","version":"1.0.0","artifacts":{"any":{"files":[{"url":"%s/v1.zip"}]}}}`, srv.URL)
+		case "/v1.zip":
+			_, _ = w.Write(zipV1)
+		case "/v2.zip":
+			_, _ = w.Write(zipV2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+
+	src, err := catSvc.SaveSource(SourceConfig{
+		ID:       "remote-repo",
+		Name:     "Remote Repo",
+		Kind:     SourceKindNative,
+		Location: srv.URL + "/catalog.json",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 首次同步写入 ETag
+	cached1, err := catSvc.SyncSource(context.Background(), src.ID)
+	if err != nil || len(cached1.Packages) != 1 {
+		t.Fatalf("first sync failed: cached=%+v err=%v", cached1, err)
+	}
+
+	// 二次同步应携带 If-None-Match 命中 304 Not Modified
+	var gotNotMod bool
+	cached2, err := catSvc.SyncSourceWithProgress(context.Background(), src.ID, func(pr SyncProgress) {
+		if pr.NotModified {
+			gotNotMod = true
+		}
+	})
+	if err != nil || !gotNotMod || len(cached2.Packages) != 1 {
+		t.Fatalf("expected 304 cache hit, gotNotMod=%v len=%d err=%v", gotNotMod, len(cached2.Packages), err)
+	}
+
+	// 远程引用 manifest：首次拉取写入二级缓存，二次同版本零网络命中
+	entry := cached2.Packages[0]
+	pkg1, err := catSvc.ResolvePackage(context.Background(), src.ID, entry)
+	if err != nil || pkg1.Version != "1.0.0" {
+		t.Fatalf("first ResolvePackage failed: pkg=%+v err=%v", pkg1, err)
+	}
+	if manifestHits.Load() != 1 {
+		t.Fatalf("expected 1 manifest HTTP hit, got %d", manifestHits.Load())
+	}
+	pkg2, err := catSvc.ResolvePackage(context.Background(), src.ID, entry)
+	if err != nil || pkg2.Version != "1.0.0" || manifestHits.Load() != 1 {
+		t.Fatalf("expected secondary cache hit without HTTP, hits=%d err=%v", manifestHits.Load(), err)
+	}
+
+	// 版本变化但离线时，应降级返回本地缓存
+	manifestOffline.Store(true)
+	entryV2 := entry
+	entryV2.Version = "2.0.0"
+	pkgFallback, err := catSvc.ResolvePackage(context.Background(), src.ID, entryV2)
+	if err != nil || pkgFallback.Version != "1.0.0" {
+		t.Fatalf("expected offline fallback to cached manifest, got pkg=%+v err=%v", pkgFallback, err)
+	}
+
+	// 安装 v1 后，使用 BackupBeforeUpgrade=true 升级到 v2，应生成备份文件
+	res1 := catSvc.InstallPackage(context.Background(), pkg1, InstallOptions{SourceID: src.ID}, nil)
+	if res1.Type != software.AddSuccess {
+		t.Fatalf("install v1 failed: %+v", res1)
+	}
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 1 {
+		t.Fatalf("expected 1 managed software, got %d", len(managed))
+	}
+	pkgV2 := pkg1
+	pkgV2.Version = "2.0.0"
+	pkgV2.Artifacts = map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: srv.URL + "/v2.zip"}}}}
+	res2 := catSvc.InstallPackage(context.Background(), pkgV2, InstallOptions{
+		SourceID:            src.ID,
+		AllowOverride:       true,
+		ReplaceTarget:       &managed[0],
+		BackupBeforeUpgrade: true,
+	}, nil)
+	if res2.Type != software.AddSuccess {
+		t.Fatalf("upgrade v2 with backup failed: %+v", res2)
+	}
+	after, _ := swSvc.LoadManagedSoftware()
+	if len(after) != 1 || after[0].CatalogVersion != "2.0.0" || after[0].BackupPath == "" {
+		t.Fatalf("expected v2 with backup path recorded, got %+v", after)
+	}
+	if _, err := os.Stat(after[0].BackupPath); err != nil {
+		t.Fatalf("expected backup file exists at %q: %v", after[0].BackupPath, err)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"carrydock/internal/winutil"
 )
@@ -194,6 +195,26 @@ func (st *Store) UpsertSource(src SourceConfig) (SourceConfig, error) {
 	return result, err
 }
 
+// UpdateSourceSyncState 仅在文件锁内局部更新指定源的同步元数据，避免并发同步覆盖用户对名称/启用状态/路径的修改。
+func (st *Store) UpdateSourceSyncState(sourceID string, update func(*SourceConfig)) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	return winutil.WithFileLock(st.lockPath, func() error {
+		list, err := st.loadSourcesLocked()
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].ID == sourceID {
+				update(&list[i])
+				return atomicWriteJSON(st.sourcesPath, list)
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteSource 删除自定义软件库源并清理其本地索引缓存（内置预设仅禁用并清缓存）。
 func (st *Store) DeleteSource(sourceID string) error {
 	st.mu.Lock()
@@ -212,6 +233,8 @@ func (st *Store) DeleteSource(sourceID string) error {
 					item.LastSyncedAt = ""
 					item.LastError = ""
 					item.PackageCount = 0
+					item.ETag = ""
+					item.LastModified = ""
 					kept = append(kept, item)
 				}
 				continue
@@ -224,11 +247,59 @@ func (st *Store) DeleteSource(sourceID string) error {
 		return err
 	}
 	_ = os.Remove(st.cacheFilePath(sourceID))
+	_ = os.RemoveAll(st.manifestCacheDir(sourceID))
 	return nil
 }
 
 func (st *Store) cacheFilePath(sourceID string) string {
 	return filepath.Join(st.cacheDir, SanitizePackageID(sourceID)+".json")
+}
+
+func (st *Store) manifestCacheDir(sourceID string) string {
+	return filepath.Join(st.cacheDir, "manifests", SanitizePackageID(sourceID))
+}
+
+func (st *Store) manifestCacheFilePath(sourceID, pkgID string) string {
+	return filepath.Join(st.manifestCacheDir(sourceID), SanitizePackageID(pkgID)+".json")
+}
+
+type cachedManifestEntry struct {
+	Version  string          `json:"version,omitempty"`
+	CachedAt time.Time       `json:"cachedAt"`
+	Manifest PackageManifest `json:"manifest"`
+}
+
+// SavePackageCache 将远程按需解析的单个软件包清单写入本地二级缓存。
+func (st *Store) SavePackageCache(sourceID, pkgID, version string, pkg PackageManifest) error {
+	if strings.TrimSpace(sourceID) == "" || strings.TrimSpace(pkgID) == "" {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	entry := cachedManifestEntry{
+		Version:  strings.TrimSpace(version),
+		CachedAt: time.Now().UTC(),
+		Manifest: pkg,
+	}
+	return atomicWriteJSON(st.manifestCacheFilePath(sourceID, pkgID), entry)
+}
+
+// LoadPackageCache 读取远程单包的本地二级缓存；返回解析后的清单与其缓存版本号。
+func (st *Store) LoadPackageCache(sourceID, pkgID string) (PackageManifest, string, error) {
+	if strings.TrimSpace(sourceID) == "" || strings.TrimSpace(pkgID) == "" {
+		return PackageManifest{}, "", os.ErrNotExist
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	raw, err := os.ReadFile(st.manifestCacheFilePath(sourceID, pkgID))
+	if err != nil {
+		return PackageManifest{}, "", err
+	}
+	var entry cachedManifestEntry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return PackageManifest{}, "", err
+	}
+	return entry.Manifest, strings.TrimSpace(entry.Version), nil
 }
 
 // SaveCache 原子写入单个源编译后的本地索引缓存。

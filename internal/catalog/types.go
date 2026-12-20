@@ -167,6 +167,17 @@ type SourceConfig struct {
 	LastSyncedAt string `json:"lastSyncedAt,omitempty"`
 	LastError    string `json:"lastError,omitempty"`
 	PackageCount int    `json:"packageCount,omitempty"`
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
+}
+
+// SyncProgress 用于向 UI 层汇报软件库源同步过程中的下载与缓存命中状态。
+type SyncProgress struct {
+	SourceID        string
+	SourceName      string
+	BytesDownloaded int64
+	BytesTotal      int64
+	NotModified     bool
 }
 
 // CachedCatalog 是编译到本地 data/catalogs/cache/<sourceID>.json 的统一离线索引。

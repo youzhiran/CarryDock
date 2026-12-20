@@ -11,18 +11,23 @@ import (
 	"carrydock/internal/i18n"
 	"carrydock/internal/model"
 	"carrydock/internal/software"
+	"carrydock/internal/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type catalogQueueItem struct {
-	SourceID      string
-	SourceName    string
-	Entry         catalog.CatalogEntry
-	Pkg           *catalog.PackageManifest
-	Installed     *model.Software
-	AllowOverride bool
-	FromDetail    bool
+	SourceID            string
+	SourceName          string
+	Entry               catalog.CatalogEntry
+	Pkg                 *catalog.PackageManifest
+	Installed           *model.Software
+	AllowOverride       bool
+	FromDetail          bool
+	TargetArch          string
+	CustomName          string
+	RetainArchive       *bool
+	BackupBeforeUpgrade bool
 }
 
 func (q catalogQueueItem) key() string {
@@ -96,16 +101,98 @@ func formatCatalogProgressStatus(tr i18n.Strings, pr catalog.InstallProgress, by
 	return base + " · " + strings.Join(parts, " · ")
 }
 
-func (a *App) isCatalogItemQueuedOrActive(key string) bool {
+func (a *App) catalogItemQueueState(key string) string {
 	if a.catalogQueueActive != nil && a.catalogQueueActive.key() == key {
-		return true
+		return "active"
 	}
 	for _, q := range a.catalogQueue {
 		if q.key() == key {
+			return "queued"
+		}
+	}
+	return ""
+}
+
+func (a *App) isCatalogItemQueuedOrActive(key string) bool {
+	return a.catalogItemQueueState(key) != ""
+}
+
+func (a *App) isInstalledTargetQueuedOrActive(installed *model.Software) bool {
+	if installed == nil {
+		return false
+	}
+	targetKey := installedDedupeKey(installed)
+	if targetKey == "" {
+		return false
+	}
+	if a.catalogQueueActive != nil && installedDedupeKey(a.catalogQueueActive.Installed) == targetKey {
+		return true
+	}
+	for _, q := range a.catalogQueue {
+		if installedDedupeKey(q.Installed) == targetKey {
 			return true
 		}
 	}
 	return false
+}
+
+func installedDedupeKey(sw *model.Software) string {
+	if sw == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(sw.ID); id != "" {
+		return "id:" + strings.ToLower(id)
+	}
+	if p := strings.TrimSpace(sw.InstallPath); p != "" {
+		return "path:" + strings.ToLower(p)
+	}
+	return ""
+}
+
+func catalogUpdateCandidateBetter(a, b catalog.CatalogListItem) bool {
+	if a.Installed != nil && b.Installed != nil {
+		aBound := a.Installed.CatalogSourceID != "" && strings.EqualFold(a.SourceID, a.Installed.CatalogSourceID)
+		bBound := b.Installed.CatalogSourceID != "" && strings.EqualFold(b.SourceID, b.Installed.CatalogSourceID)
+		if aBound != bBound {
+			return aBound
+		}
+	}
+	if a.MatchedByName != b.MatchedByName {
+		return !a.MatchedByName
+	}
+	if cmp := updater.CompareVersions(a.Entry.Version, b.Entry.Version); cmp != 0 {
+		return cmp > 0
+	}
+	return a.SourceID < b.SourceID
+}
+
+// dedupeUpdatableCatalogItems 对可更新条目按本机目标软件去重，避免多源并存时同一软件被重复覆盖更新。
+func dedupeUpdatableCatalogItems(items []catalog.CatalogListItem, sourceFilter string) []catalog.CatalogListItem {
+	bestByTarget := make(map[string]catalog.CatalogListItem)
+	order := make([]string, 0)
+	for _, it := range items {
+		if !it.UpdateAvailable {
+			continue
+		}
+		if sourceFilter != "" && it.SourceID != sourceFilter {
+			continue
+		}
+		key := installedDedupeKey(it.Installed)
+		if key == "" {
+			key = strings.ToLower(it.SourceID + "/" + it.Entry.ID)
+		}
+		if prev, exists := bestByTarget[key]; !exists {
+			bestByTarget[key] = it
+			order = append(order, key)
+		} else if catalogUpdateCandidateBetter(it, prev) {
+			bestByTarget[key] = it
+		}
+	}
+	out := make([]catalog.CatalogListItem, 0, len(order))
+	for _, k := range order {
+		out = append(out, bestByTarget[k])
+	}
+	return out
 }
 
 func (a *App) enqueueCatalogItem(item catalogQueueItem) bool {
@@ -116,10 +203,13 @@ func (a *App) enqueueCatalogItem(item catalogQueueItem) bool {
 	if a.isCatalogItemQueuedOrActive(item.key()) {
 		return false
 	}
+	if item.AllowOverride && a.isInstalledTargetQueuedOrActive(item.Installed) {
+		return false
+	}
 	a.catalogQueue = append(a.catalogQueue, item)
 	a.catalogQueueTotal++
 	a.bumpCatalogQueue()
-	if !a.catalogInstalling {
+	if !a.catalogInstalling && !a.catalogQueuePaused {
 		a.processNextCatalogQueueItem()
 	}
 	return true
@@ -130,14 +220,9 @@ func (a *App) enqueueCatalogUpdates() {
 		a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
 		return
 	}
+	deduped := dedupeUpdatableCatalogItems(a.catalogItems, a.catalogSourceFilter)
 	added := 0
-	for _, it := range a.catalogItems {
-		if !it.UpdateAvailable {
-			continue
-		}
-		if a.catalogSourceFilter != "" && it.SourceID != a.catalogSourceFilter {
-			continue
-		}
+	for _, it := range deduped {
 		item := catalogQueueItem{
 			SourceID:      it.SourceID,
 			SourceName:    it.SourceName,
@@ -145,7 +230,7 @@ func (a *App) enqueueCatalogUpdates() {
 			Installed:     it.Installed,
 			AllowOverride: true,
 		}
-		if a.isCatalogItemQueuedOrActive(item.key()) {
+		if a.isCatalogItemQueuedOrActive(item.key()) || a.isInstalledTargetQueuedOrActive(item.Installed) {
 			continue
 		}
 		a.catalogQueue = append(a.catalogQueue, item)
@@ -157,7 +242,7 @@ func (a *App) enqueueCatalogUpdates() {
 	}
 	a.toast(a.tr().Success, i18n.Fmt(a.tr().CatalogQueueEnqueuedFmt, added))
 	a.bumpCatalogQueue()
-	if !a.catalogInstalling {
+	if !a.catalogInstalling && !a.catalogQueuePaused {
 		a.processNextCatalogQueueItem()
 	}
 }
@@ -169,7 +254,24 @@ func (a *App) cancelCatalogQueue(cancelAll bool) {
 	if a.catalogInstallCancel != nil {
 		a.catalogInstallCancel()
 	}
+	if a.catalogQueuePaused && cancelAll {
+		a.catalogQueuePaused = false
+		a.processNextCatalogQueueItem()
+		return
+	}
 	a.bumpCatalogQueue()
+}
+
+// resumeCatalogQueueIfPaused 在主程序选择或重名冲突弹窗完成/关闭后恢复被暂停的软件库安装队列。
+func (a *App) resumeCatalogQueueIfPaused() {
+	if !a.catalogQueuePaused {
+		return
+	}
+	if a.selectExeOpen.Peek() || a.dupModalOpen.Peek() || a.busyOpen.Peek() {
+		return
+	}
+	a.catalogQueuePaused = false
+	a.processNextCatalogQueueItem()
 }
 
 func (a *App) processNextCatalogQueueItem() {
@@ -180,6 +282,7 @@ func (a *App) processNextCatalogQueueItem() {
 		hadBatch := a.catalogQueueTotal > 1
 
 		a.catalogQueueActive = nil
+		a.catalogQueuePaused = false
 		a.catalogQueueTotal = 0
 		a.catalogQueueDone = 0
 		a.catalogQueueFailed = 0
@@ -249,9 +352,13 @@ func (a *App) processNextCatalogQueueItem() {
 			var lastFileIdx int
 
 			res = a.catalogSvc.InstallPackage(ctx, pkg, catalog.InstallOptions{
-				SourceID:      item.SourceID,
-				AllowOverride: item.AllowOverride || item.Installed != nil,
-				ReplaceTarget: item.Installed,
+				SourceID:            item.SourceID,
+				CustomName:          item.CustomName,
+				TargetArch:          item.TargetArch,
+				AllowOverride:       item.AllowOverride || item.Installed != nil,
+				ReplaceTarget:       item.Installed,
+				RetainArchive:       item.RetainArchive,
+				BackupBeforeUpgrade: item.BackupBeforeUpgrade,
 			}, func(pr catalog.InstallProgress) {
 				now := time.Now()
 				if pr.FileIndex != lastFileIdx || pr.BytesDownloaded < speedStartBytes {
@@ -301,6 +408,10 @@ func (a *App) processNextCatalogQueueItem() {
 			case software.AddNeedsSelection:
 				a.catalogQueueDone++
 				if res.PendingAddition != nil {
+					a.catalogQueueActive = nil
+					a.catalogInstalling = false
+					a.catalogQueuePaused = true
+					a.catalogInstallStatus.Set(tr.CatalogQueueWaitingUser)
 					a.catalogDetailModalOpen.Set(false)
 					a.selectExeMode = "add"
 					a.selectExePending = res.PendingAddition
@@ -309,7 +420,9 @@ func (a *App) processNextCatalogQueueItem() {
 						a.selectExeChoice = a.selectExePaths[0]
 					}
 					a.selectExeOpen.Set(true)
+					a.bumpCatalogQueue()
 					a.bumpModal()
+					return
 				}
 			case software.AddDuplicate:
 				if res.DuplicateInfo != nil {
@@ -318,6 +431,10 @@ func (a *App) processNextCatalogQueueItem() {
 						a.catalogQueueFailed++
 						a.catalogQueueErrors = append(a.catalogQueueErrors, fmt.Sprintf("• %s: 存在同名冲突，请单独打开详情处理", item.displayName()))
 					} else {
+						a.catalogQueueActive = nil
+						a.catalogInstalling = false
+						a.catalogQueuePaused = true
+						a.catalogInstallStatus.Set(tr.CatalogQueueWaitingUser)
 						a.dupInfo.CleanupTempDir()
 						a.catalogDetailModalOpen.Set(false)
 						a.dupInfo = res.DuplicateInfo
@@ -328,7 +445,9 @@ func (a *App) processNextCatalogQueueItem() {
 							a.dupRename.Set(res.DuplicateInfo.IntendedName)
 						}
 						a.dupModalOpen.Set(true)
+						a.bumpCatalogQueue()
 						a.bumpModal()
+						return
 					}
 				}
 			case software.AddCancelled:
@@ -356,12 +475,14 @@ func (a *App) catalogQueueBannerView() {
 
 	ui.Dynamic(func() {
 		_ = a.catalogQueueRev.Get()
-		if !a.catalogInstalling && len(a.catalogQueue) == 0 {
+		if !a.catalogInstalling && !a.catalogQueuePaused && len(a.catalogQueue) == 0 {
 			return
 		}
 		activeName := ""
 		if a.catalogQueueActive != nil {
 			activeName = a.catalogQueueActive.displayName()
+		} else if a.catalogQueuePaused {
+			activeName = tr.CatalogQueueWaitingUser
 		}
 		total := a.catalogQueueTotal
 		if total < 1 {
