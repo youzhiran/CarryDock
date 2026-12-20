@@ -38,6 +38,7 @@ func (a *App) loadSettingsSnapshot() {
 	a.setRemoveNested.Set(a.setSavedRemoveNested)
 	a.setRetainCatalogArchives.Set(a.settingsSvc.GetRetainCatalogArchives())
 	a.setCatalogGitHubMirror.Set(a.settingsSvc.GetCatalogGitHubMirror())
+	a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
 
 	a.setSavedMaxDepth = a.settingsSvc.GetExecutableSearchMaxDepth()
 	a.setMaxDepth = a.setSavedMaxDepth
@@ -745,6 +746,28 @@ func (a *App) settingsArchiveCardView() {
 					norm := a.settingsSvc.GetCatalogGitHubMirror()
 					a.setCatalogGitHubMirror.Set(norm)
 					a.toast(tr.Success, tr.CatalogMirrorSaved)
+				})
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(tr.CatalogGitHubTokenLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.CatalogGitHubTokenDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.setCatalogGitHubToken).
+					Placeholder(tr.CatalogGitHubTokenPlaceholder).
+					Key("set-catalog-token").
+					Style(style.Grow(1))
+				ui.Button(tr.Save).Key("set-catalog-token-save").OnClick(func() {
+					raw := a.setCatalogGitHubToken.Peek()
+					if err := a.settingsSvc.SaveCatalogGitHubToken(raw); err != nil {
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
+					a.toast(tr.Success, tr.CatalogGitHubTokenSaved)
 				})
 			})
 		})

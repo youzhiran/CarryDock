@@ -299,6 +299,7 @@ type App struct {
 	setSavedRemoveNested     bool
 	setRetainCatalogArchives *ui.Signal[bool]
 	setCatalogGitHubMirror   *ui.Signal[string]
+	setCatalogGitHubToken    *ui.Signal[string]
 	setMaxDepth              int
 	setSavedMaxDepth         int
 	setExts                  []string
@@ -640,11 +641,17 @@ type App struct {
 	catalogDetailCustomName          *ui.Signal[string]
 	catalogDetailRetainArchive       *ui.Signal[bool]
 	catalogDetailBackupBeforeUpgrade *ui.Signal[bool]
+	catalogDetailIncludePre          *ui.Signal[bool]
 	catalogDetailLoading             bool
 	catalogDetailChecking            bool
 	catalogDetailErr                 string
 	catalogDetailReqSeq              uint64
 	catalogDetailCancel              context.CancelFunc
+	catalogStandaloneChecking        bool
+	catalogBundleModalOpen           *ui.Signal[bool]
+	catalogBundlePending             *catalog.InstallBundle
+	catalogBundlePendingLabel        string
+	catalogBundleBusy                bool
 	catalogInstalling                bool
 	catalogInstallStatus             *ui.Signal[string]
 	catalogInstallProgress           *ui.Signal[float64]

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"carrydock/internal/model"
 	"carrydock/internal/settings"
@@ -1056,5 +1057,269 @@ func TestSyncETagNotModifiedSecondaryCacheAndBackupBeforeUpgrade(t *testing.T) {
 	}
 	if _, err := os.Stat(after[0].BackupPath); err != nil {
 		t.Fatalf("expected backup file exists at %q: %v", after[0].BackupPath, err)
+	}
+}
+
+func TestScoopArchOverridesPortableDispatchAndInstallerExeWarning(t *testing.T) {
+	armZip := createZipBytes(t, map[string]string{
+		"arm/tool-arm64.exe": "arm-bin",
+		"bin-arm/keep.txt":   "ok",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(armZip)
+	}))
+	defer srv.Close()
+
+	// 1. 架构级 persist / env_add_path / env_set / bin 独立解析并按 TargetArch 安装生效
+	raw := fmt.Sprintf(`{
+		"version": "1.2.0",
+		"description": "Multi-arch Scoop Tool",
+		"architecture": {
+			"64bit": {
+				"url": "%s/x64.zip",
+				"bin": ["x64/tool-x64.exe"],
+				"persist": ["data-x64"],
+				"env_add_path": ["bin-x64"],
+				"env_set": {"TOOL_ARCH": "x64"}
+			},
+			"arm64": {
+				"url": "%s/arm64.zip",
+				"bin": ["arm/tool-arm64.exe"],
+				"persist": ["data-arm64"],
+				"env_add_path": ["bin-arm"],
+				"env_set": {"TOOL_ARCH": "arm64"}
+			}
+		}
+	}`, srv.URL, srv.URL)
+
+	pkg, err := ParseScoopManifest([]byte(raw), "multiarch.json", "multiarch.json")
+	if err != nil {
+		t.Fatalf("ParseScoopManifest failed: %v", err)
+	}
+	if len(pkg.Persist) != 2 {
+		t.Fatalf("expected both arch persist rules merged, got %+v", pkg.Persist)
+	}
+	armGrp := pkg.Artifacts["arm64"]
+	if armGrp.Main != "arm/tool-arm64.exe" || armGrp.LaunchEnv["TOOL_ARCH"] != "arm64" || len(armGrp.PathEntries) != 1 || armGrp.PathEntries[0] != "bin-arm" {
+		t.Fatalf("expected arm64 group overrides preserved, got %+v", armGrp)
+	}
+	// 清空 PathEntries 避免单元测试触碰宿主 Windows 注册表用户 Path
+	armGrp.PathEntries = nil
+	pkg.Artifacts["arm64"] = armGrp
+	pkg.Launch.PathEntries = nil
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+
+	res := catSvc.InstallPackage(context.Background(), pkg, InstallOptions{TargetArch: "arm64"}, nil)
+	if res.Type != software.AddSuccess {
+		t.Fatalf("InstallPackage(arm64) failed: %+v", res)
+	}
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 1 || !strings.HasSuffix(strings.ToLower(managed[0].ExecutablePath), "tool-arm64.exe") {
+		t.Fatalf("expected arm64 main exe selected, got %+v", managed)
+	}
+	if managed[0].LaunchEnv["TOOL_ARCH"] != "arm64" {
+		t.Fatalf("expected arm64 LaunchEnv applied, got %+v", managed[0].LaunchEnv)
+	}
+
+	// 2. 传统 .exe 安装器（非 #/dl.7z）触发 CompatStatusPartial 预警
+	setupRaw := `{
+		"version": "1.0.0",
+		"url": "https://example.com/AppSetup-1.0.exe"
+	}`
+	setupPkg, err := ParseScoopManifest([]byte(setupRaw), "appsetup.json", "appsetup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setupPkg.EffectiveCompatStatus() != CompatStatusPartial || len(setupPkg.Compat.Warnings) == 0 {
+		t.Fatalf("expected CompatStatusPartial warning for installer exe, got %+v", setupPkg.Compat)
+	}
+}
+
+func TestCheckPackageUpdateHashAutoMatchTokenRateLimitAndPrerelease(t *testing.T) {
+	wantHex := strings.Repeat("a", 64)
+	var gotAuth atomic.Value
+	rateLimited := atomic.Bool{}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			gotAuth.Store(r.Header.Get("Authorization"))
+		}
+		if rateLimited.Load() {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", time.Now().Add(15*time.Minute).Unix()))
+			http.Error(w, "rate limit exceeded", http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/repos/acme/tool/releases/latest":
+			_, _ = fmt.Fprintf(w, `{
+				"tag_name": "v2.0.0",
+				"assets": [
+					{"name": "tool-win-x64.zip", "browser_download_url": "%s/dl/tool-win-x64.zip"},
+					{"name": "SHA256SUMS.txt", "browser_download_url": "%s/dl/SHA256SUMS.txt"}
+				]
+			}`, srv.URL, srv.URL)
+		case "/repos/acme/tool/releases":
+			_, _ = fmt.Fprintf(w, `[
+				{"tag_name": "v2.1.0-beta.1", "prerelease": true, "assets": [{"name": "tool-win-x64.zip", "browser_download_url": "%s/dl/tool-win-x64.zip"}]}
+			]`, srv.URL)
+		case "/dl/SHA256SUMS.txt":
+			_, _ = fmt.Fprintf(w, "%s  tool-win-x64.zip\n", wantHex)
+		case "/dl/tool-win-x64.zip":
+			_, _ = w.Write(createZipBytes(t, map[string]string{"tool.exe": "bin"}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	_ = setSvc.SaveCatalogGitHubToken("ghp_test_token")
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+	catSvc.SetGitHubAPIBase(srv.URL)
+
+	pkg := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "tool",
+		Name:          "Tool",
+		Version:       "1.0.0",
+		Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: srv.URL + "/dl/tool-win-x64.zip"}}}},
+		Update:        &UpdateSpec{GitHubRelease: "acme/tool", AssetPattern: "*win-x64.zip"},
+	}
+
+	// 1. Token 认证 + 自动解析 SHA256SUMS 填充 Hash
+	upd, hasUpd, err := catSvc.CheckPackageUpdateWithOptions(context.Background(), pkg, false)
+	if err != nil || !hasUpd || upd == nil || upd.Version != "2.0.0" {
+		t.Fatalf("CheckPackageUpdateWithOptions failed: upd=%+v hasUpd=%v err=%v", upd, hasUpd, err)
+	}
+	if auth, _ := gotAuth.Load().(string); auth != "Bearer ghp_test_token" {
+		t.Fatalf("expected Bearer token header, got %q", auth)
+	}
+	if _, grp, ok := upd.ResolveArtifact(HostArch()); !ok || grp.Files[0].Hash != "sha256:"+wantHex {
+		t.Fatalf("expected auto-matched sha256 hash, got %+v", grp)
+	}
+
+	// 2. Prerelease 开关
+	updPre, hasPre, err := catSvc.CheckPackageUpdateWithOptions(context.Background(), *upd, true)
+	if err != nil || !hasPre || updPre == nil || updPre.Version != "2.1.0-beta.1" {
+		t.Fatalf("expected prerelease v2.1.0-beta.1, got upd=%+v hasPre=%v err=%v", updPre, hasPre, err)
+	}
+
+	// 3. 独立导入安装缓存 + 批量单包更新探测
+	if res := catSvc.InstallPackage(context.Background(), pkg, InstallOptions{}, nil); res.Type != software.AddSuccess {
+		t.Fatalf("standalone install failed: %+v", res)
+	}
+	managed, _ := swSvc.LoadManagedSoftware()
+	hits, errs := catSvc.CheckStandalonePackageUpdates(context.Background(), managed, false)
+	if len(errs) != 0 || len(hits) != 1 || hits[0].UpdatedManifest.Version != "2.0.0" {
+		t.Fatalf("expected 1 standalone update hit to 2.0.0, hits=%+v errs=%v", hits, errs)
+	}
+
+	// 4. 速率限制友好提示
+	rateLimited.Store(true)
+	_, _, rlErr := catSvc.CheckPackageUpdateWithOptions(context.Background(), pkg, false)
+	if rlErr == nil || !strings.Contains(rlErr.Error(), "速率限制") {
+		t.Fatalf("expected friendly rate limit error, got %v", rlErr)
+	}
+}
+
+func TestBundleExportAndRestore(t *testing.T) {
+	appZip := createZipBytes(t, map[string]string{"demo.exe": "bin"})
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog.json":
+			_, _ = fmt.Fprintf(w, `{
+				"schemaVersion": 1, "id": "team-repo", "name": "Team Repo",
+				"packages": [
+					{"id": "pkg-a", "name": "PkgA", "version": "1.0.0", "package": {"schemaVersion":1,"id":"pkg-a","name":"PkgA","version":"1.0.0","artifacts":{"any":{"files":[{"url":"%s/app.zip"}]}}}},
+					{"id": "pkg-b", "name": "PkgB", "version": "1.0.0", "package": {"schemaVersion":1,"id":"pkg-b","name":"PkgB","version":"1.0.0","artifacts":{"any":{"files":[{"url":"%s/app.zip"}]}}}}
+				]
+			}`, srv.URL, srv.URL)
+		case "/app.zip":
+			_, _ = w.Write(appZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// 源机器：添加远程源、同步、安装 PkgA 与一个独立单包，导出装机清单
+	tmp1 := t.TempDir()
+	setSvc1 := settings.NewService(storage.NewAtDir(filepath.Join(tmp1, "data")))
+	_ = setSvc1.SaveInstallPath(filepath.Join(tmp1, "apps"))
+	_ = setSvc1.SaveArchivePath(filepath.Join(tmp1, "archives"))
+	swSvc1 := software.NewService(setSvc1)
+	catSvc1 := NewService(setSvc1, swSvc1)
+	catSvc1.SetHTTPClient(srv.Client())
+
+	standalonePkg := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "single",
+		Name:          "Single",
+		Version:       "1.5.0",
+		Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: srv.URL + "/app.zip"}}}},
+	}
+	if res := catSvc1.InstallPackage(context.Background(), standalonePkg, InstallOptions{}, nil); res.Type != software.AddSuccess {
+		t.Fatalf("install standalone failed: %+v", res)
+	}
+
+	src1, _ := catSvc1.SaveSource(SourceConfig{ID: "team-repo", Name: "Team Repo", Kind: SourceKindNative, Location: srv.URL + "/catalog.json", Enabled: true})
+	cached1, err := catSvc1.SyncSource(context.Background(), src1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := catSvc1.InstallPackage(context.Background(), *cached1.Packages[0].Package, InstallOptions{SourceID: src1.ID}, nil); res.Type != software.AddSuccess {
+		t.Fatalf("install PkgA failed: %+v", res)
+	}
+
+	managed1, _ := swSvc1.LoadManagedSoftware()
+	bundle, err := catSvc1.ExportBundle(managed1)
+	if err != nil || len(bundle.Packages) != 2 || len(bundle.Sources) != 1 {
+		t.Fatalf("ExportBundle got bundle=%+v err=%v", bundle, err)
+	}
+	bundleBytes, err := MarshalBundleJSON(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundlePath := filepath.Join(tmp1, "apps.cdbundle.json")
+	_ = os.WriteFile(bundlePath, bundleBytes, 0o644)
+	det := DetectLocalFile(bundlePath)
+	if !det.IsBundle() || det.Bundle == nil || len(det.Bundle.Packages) != 2 {
+		t.Fatalf("DetectLocalFile failed for bundle: %+v", det)
+	}
+
+	// 新机器：导入装机清单，自动补齐远程源并生成恢复计划（含源包 + 内联独立包）
+	tmp2 := t.TempDir()
+	setSvc2 := settings.NewService(storage.NewAtDir(filepath.Join(tmp2, "data")))
+	_ = setSvc2.SaveInstallPath(filepath.Join(tmp2, "apps"))
+	_ = setSvc2.SaveArchivePath(filepath.Join(tmp2, "archives"))
+	swSvc2 := software.NewService(setSvc2)
+	catSvc2 := NewService(setSvc2, swSvc2)
+	catSvc2.SetHTTPClient(srv.Client())
+
+	toSync, err := catSvc2.ApplyBundleSources(*det.Bundle)
+	if err != nil || len(toSync) != 1 {
+		t.Fatalf("ApplyBundleSources got toSync=%v err=%v", toSync, err)
+	}
+	if _, err := catSvc2.SyncSource(context.Background(), toSync[0]); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := catSvc2.PlanBundleRestore(*det.Bundle, nil)
+	if err != nil || len(plan.ToInstall) != 2 || len(plan.Missing) != 0 {
+		t.Fatalf("PlanBundleRestore got plan=%+v err=%v", plan, err)
 	}
 }

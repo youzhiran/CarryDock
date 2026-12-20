@@ -48,9 +48,15 @@ type PackageManifest struct {
 	Compat *CompatReport `json:"compat,omitempty"`
 }
 
-// ArtifactGroup 描述单一目标架构（amd64/386/arm64/any）对应的下载构建物集合。
+// ArtifactGroup 描述单一目标架构（amd64/386/arm64/any）对应的下载构建物集合及可选架构级启动覆盖。
 type ArtifactGroup struct {
-	Files []ArtifactFile `json:"files"`
+	Files       []ArtifactFile     `json:"files"`
+	Main        string             `json:"main,omitempty"`
+	Bin         []string           `json:"bin,omitempty"`
+	LaunchArgs  string             `json:"launchArgs,omitempty"`
+	LaunchEnv   map[string]string  `json:"launchEnv,omitempty"`
+	PathEntries []string           `json:"pathEntries,omitempty"`
+	Presets     []LaunchPresetSpec `json:"presets,omitempty"`
 }
 
 // ArtifactFile 描述单个远程/本地可下载文件及其解包规则。
@@ -108,8 +114,9 @@ type FirstInstallRule struct {
 
 // UpdateSpec 为无集中索引维护的独立单软件清单预留的更新探测规则。
 type UpdateSpec struct {
-	GitHubRelease string `json:"githubRelease,omitempty"`
-	AssetPattern  string `json:"assetPattern,omitempty"`
+	GitHubRelease     string `json:"githubRelease,omitempty"`
+	AssetPattern      string `json:"assetPattern,omitempty"`
+	IncludePrerelease bool   `json:"includePrerelease,omitempty"`
 }
 
 // SkippedScript 记录在外部清单（如 Scoop）中被安全拦截而未执行的脚本片段。

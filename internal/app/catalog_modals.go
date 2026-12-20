@@ -21,6 +21,7 @@ func (a *App) catalogModalsView() {
 	a.catalogDetailModalView()
 	a.catalogSourcesModalView()
 	a.catalogDropSourceModalView()
+	a.catalogBundleModalView()
 }
 
 func (a *App) cancelCatalogDetailLoad() {
@@ -34,6 +35,7 @@ func (a *App) initCatalogDetailOptions(pkg *catalog.PackageManifest) {
 	a.catalogDetailCustomName.Set("")
 	a.catalogDetailRetainArchive.Set(a.settingsSvc.GetRetainCatalogArchives())
 	a.catalogDetailBackupBeforeUpgrade.Set(false)
+	a.catalogDetailIncludePre.Set(pkg != nil && pkg.Update != nil && pkg.Update.IncludePrerelease)
 	if pkg != nil {
 		if resolvedArch, _, ok := pkg.ResolveArtifact(catalog.HostArch()); ok {
 			a.catalogDetailArch.Set(resolvedArch)
@@ -200,13 +202,14 @@ func (a *App) checkCatalogPackageUpdate() {
 		return
 	}
 	pkg := *a.catalogDetailPkg
+	includePre := a.catalogDetailIncludePre.Peek()
 	reqSeq := a.catalogDetailReqSeq
 	a.catalogDetailChecking = true
 	a.bumpModal()
 	tr := a.tr()
 
 	a.runAsync(func() {
-		updated, hasUpdate, err := a.catalogSvc.CheckPackageUpdate(context.Background(), pkg)
+		updated, hasUpdate, err := a.catalogSvc.CheckPackageUpdateWithOptions(context.Background(), pkg, includePre)
 		a.update(func() {
 			a.catalogDetailChecking = false
 			if reqSeq != a.catalogDetailReqSeq {
@@ -224,8 +227,56 @@ func (a *App) checkCatalogPackageUpdate() {
 			}
 			cp := *updated
 			a.catalogDetailPkg = &cp
-			a.toast(tr.Success, i18n.Fmt(tr.CatalogUpdateFoundFmt, cp.Version))
+			if cp.HasAllHashes(catalog.HostArch()) {
+				a.toast(tr.Success, i18n.Fmt(tr.CatalogUpdateFoundWithHashFmt, cp.Version))
+			} else {
+				a.toast(tr.Success, i18n.Fmt(tr.CatalogUpdateFoundFmt, cp.Version))
+			}
 			a.bumpModal()
+		})
+	})
+}
+
+func (a *App) checkStandaloneCatalogUpdates() {
+	if a.catalogSvc == nil || a.catalogStandaloneChecking {
+		return
+	}
+	a.catalogStandaloneChecking = true
+	a.bumpCatalog()
+	tr := a.tr()
+
+	a.runAsync(func() {
+		managed, _ := a.softwareSvc.LoadManagedSoftware()
+		hits, errs := a.catalogSvc.CheckStandalonePackageUpdates(context.Background(), managed, a.settingsSvc.GetCheckPrereleaseUpdates())
+		a.update(func() {
+			a.catalogStandaloneChecking = false
+			a.bumpCatalog()
+			if len(hits) == 0 {
+				if len(errs) > 0 {
+					a.logAndToastError(tr.Error, errs[0])
+					return
+				}
+				a.toast(tr.Success, tr.CatalogStandaloneUpdatesNone)
+				return
+			}
+			queued := 0
+			for _, hit := range hits {
+				pkgCopy := hit.UpdatedManifest
+				swCopy := hit.Software
+				if a.enqueueCatalogItem(catalogQueueItem{
+					SourceID:      hit.SourceID,
+					SourceName:    "GitHub Release",
+					Entry:         pkgCopy.ToCatalogEntry(true),
+					Pkg:           &pkgCopy,
+					Installed:     &swCopy,
+					AllowOverride: true,
+				}) {
+					queued++
+				}
+			}
+			if queued > 0 {
+				a.toast(tr.Success, i18n.Fmt(tr.CatalogStandaloneUpdatesQueuedFmt, queued))
+			}
 		})
 	})
 }
@@ -481,6 +532,9 @@ func (a *App) catalogDetailModalView() {
 								ui.Checkbox(a.catalogDetailRetainArchive, tr.CatalogRetainArchiveOpt).Key("cat-detail-retain-arch")
 								if a.catalogDetailInstalled != nil {
 									ui.Checkbox(a.catalogDetailBackupBeforeUpgrade, tr.CatalogBackupBeforeUpgradeOpt).Key("cat-detail-backup-before")
+								}
+								if pkg.Update != nil && strings.TrimSpace(pkg.Update.GitHubRelease) != "" {
+									ui.Checkbox(a.catalogDetailIncludePre, tr.CatalogIncludePrereleaseOpt).Key("cat-detail-include-pre")
 								}
 							})
 						}
@@ -1034,6 +1088,242 @@ func (a *App) catalogDropSourceModalView() {
 								}
 							})
 						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) exportCatalogBundle() {
+	if a.catalogSvc == nil {
+		return
+	}
+	tr := a.tr()
+	a.runAsync(func() {
+		managed, err := a.softwareSvc.LoadManagedSoftware()
+		if err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		bundle, err := a.catalogSvc.ExportBundle(managed)
+		if err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		data, err := catalog.MarshalBundleJSON(bundle)
+		if err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		savePath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      a.win,
+			Title:       tr.CatalogBundleExportBtn,
+			DefaultPath: "carrydock-apps.cdbundle.json",
+			Filters: []mygo.FileFilter{
+				{Name: "CarryDock Install Bundle (*.cdbundle.json)", Extensions: []string{"json"}},
+			},
+		})
+		if err != nil || strings.TrimSpace(savePath) == "" {
+			return
+		}
+		if err := os.WriteFile(savePath, data, 0o644); err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		a.update(func() {
+			a.catalogBundleModalOpen.Set(false)
+			a.toast(tr.Success, tr.CatalogBundleExportSaved+": "+filepath.Base(savePath))
+		})
+	})
+}
+
+func (a *App) openCatalogBundlePicker() {
+	tr := a.tr()
+	a.runAsync(func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: a.win,
+			Title:  tr.CatalogBundleImportBtn,
+			Filters: []mygo.FileFilter{
+				{Name: "CarryDock Install Bundle (*.cdbundle.json, *.json)", Extensions: []string{"json"}},
+			},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		raw, err := os.ReadFile(paths[0])
+		if err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		bundle, err := catalog.ParseInstallBundle(raw)
+		if err != nil {
+			a.update(func() { a.logAndToastError(tr.Error, err) })
+			return
+		}
+		a.update(func() {
+			cp := bundle
+			a.catalogBundlePending = &cp
+			a.catalogBundlePendingLabel = filepath.Base(paths[0])
+			a.catalogBundleBusy = false
+			a.bumpModal()
+		})
+	})
+}
+
+func (a *App) executeCatalogBundleRestore() {
+	if a.catalogSvc == nil || a.catalogBundlePending == nil || a.catalogBundleBusy {
+		return
+	}
+	if a.settingsSvc.GetInstallPath() == "" {
+		a.showInfo(a.tr().HomeInstallDirNotConfig, a.tr().HomeInstallDirNotConfigMsg)
+		return
+	}
+	bundle := *a.catalogBundlePending
+	a.catalogBundleBusy = true
+	a.bumpModal()
+	tr := a.tr()
+
+	a.runAsync(func() {
+		toSync, err := a.catalogSvc.ApplyBundleSources(bundle)
+		if err != nil {
+			a.update(func() {
+				a.catalogBundleBusy = false
+				a.logAndToastError(tr.Error, err)
+				a.bumpModal()
+			})
+			return
+		}
+		for _, srcID := range toSync {
+			_, _ = a.catalogSvc.SyncSource(context.Background(), srcID)
+		}
+		sources, _ := a.catalogSvc.ListSources()
+		managed, _ := a.softwareSvc.LoadManagedSoftware()
+		items, _ := a.catalogSvc.ListCatalogItems(managed)
+		plan, planErr := a.catalogSvc.PlanBundleRestore(bundle, managed)
+
+		a.update(func() {
+			a.catalogBundleBusy = false
+			a.catalogBundlePending = nil
+			a.catalogBundlePendingLabel = ""
+			a.catalogBundleModalOpen.Set(false)
+			a.catalogSources = sources
+			a.setCatalogItems(items)
+			a.bumpCatalog()
+			a.requestNavigate(pageCatalog)
+
+			if planErr != nil {
+				a.logAndToastError(tr.Error, planErr)
+				return
+			}
+			queued := 0
+			for _, target := range plan.ToInstall {
+				if a.enqueueCatalogItem(catalogQueueItem{
+					SourceID:   target.SourceID,
+					SourceName: target.SourceName,
+					Entry:      target.Entry,
+					Pkg:        target.Pkg,
+				}) {
+					queued++
+				}
+			}
+			if len(plan.Missing) > 0 {
+				missingNames := make([]string, 0, len(plan.Missing))
+				for _, m := range plan.Missing {
+					missingNames = append(missingNames, fmt.Sprintf("• %s (%s)", m.Name, m.PackageID))
+				}
+				a.showInfo(tr.CatalogBundleRestoreTitle, i18n.Fmt(tr.CatalogBundleRestoreMissingFmt,
+					queued, len(plan.AlreadyInstalled), len(plan.Missing), strings.Join(missingNames, "\n")))
+				return
+			}
+			if queued == 0 {
+				a.toast(tr.Success, tr.CatalogBundleRestoreAllInstalled)
+				return
+			}
+			a.toast(tr.Success, i18n.Fmt(tr.CatalogBundleRestoreQueuedFmt, queued, len(plan.AlreadyInstalled)))
+		})
+	})
+}
+
+func (a *App) catalogBundleModalView() {
+	p := palette()
+	tr := a.tr()
+
+	ui.Dialog(a.catalogBundleModalOpen, func(panel ui.Element) {
+		panel.Key("modal-catalog-bundle").Style(style.MaxWidth(560))
+		ui.Dynamic(func() {
+			_ = a.modalRev.Get()
+			ui.Column().Style(style.Width(500), style.MinWidth(0), style.Gap(12)).Children(func() {
+				if a.catalogBundlePending != nil {
+					bundle := a.catalogBundlePending
+					label := a.catalogBundlePendingLabel
+					if label == "" {
+						label = "bundle.cdbundle.json"
+					}
+					ui.Text(tr.CatalogBundleRestoreTitle).Style(style.FontSize(16), style.FontWeight(style.Bold))
+					ui.Text(i18n.Fmt(tr.CatalogBundleRestoreDescFmt, label, len(bundle.Sources), len(bundle.Packages))).
+						Style(style.Width(style.Fill), style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+
+					ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(220)).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(6), style.Padding(0, 8, 0, 0)).Children(func() {
+							for _, bp := range bundle.Packages {
+								ui.Row().Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(6), style.Background(p.subtleBg), style.Gap(8), style.Align(style.Center)).Children(func() {
+									ui.Text(bp.Name).Style(style.Grow(1), style.MinWidth(0), style.FontSize(12), style.FontWeight(style.Bold), style.SingleLine(true))
+									if bp.Version != "" {
+										pillBadge("v"+bp.Version, p.card, style.Palette.TextMuted)
+									}
+									if bp.SourceID != "" {
+										pillBadge(bp.SourceID, p.card, style.Palette.TextMuted)
+									}
+								})
+							}
+						})
+					})
+
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(8), style.Align(style.Center)).Children(func() {
+						if a.catalogBundleBusy {
+							ui.Spinner().Style(style.Width(16), style.Height(16))
+							ui.Text(tr.CatalogBundleRestoreWorking).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+							ui.Spacer()
+						}
+						ui.Button(tr.Cancel).Key("cat-bundle-cancel").Disabled(a.catalogBundleBusy).OnClick(func() {
+							a.catalogBundlePending = nil
+							a.catalogBundleModalOpen.Set(false)
+						})
+						ui.PrimaryButton(tr.CatalogBundleRestoreConfirm).Key("cat-bundle-confirm").
+							Disabled(a.catalogBundleBusy).
+							OnClick(func() {
+								a.executeCatalogBundleRestore()
+							})
+					})
+					return
+				}
+
+				ui.Text(tr.CatalogBundleModalTitle).Style(style.FontSize(16), style.FontWeight(style.Bold))
+
+				ui.Row().Style(style.Width(style.Fill), style.Padding(12), style.Radius(8), style.Background(p.subtleBg), style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(tr.CatalogBundleExportBtn).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Text(tr.CatalogBundleExportDesc).Style(style.Width(style.Fill), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					})
+					ui.PrimaryButton(tr.CatalogBundleExportBtn).Key("cat-bundle-export").Style(style.NoShrink(true)).OnClick(func() {
+						a.exportCatalogBundle()
+					})
+				})
+
+				ui.Row().Style(style.Width(style.Fill), style.Padding(12), style.Radius(8), style.Background(p.subtleBg), style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(tr.CatalogBundleImportBtn).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Text(tr.CatalogBundleImportDesc).Style(style.Width(style.Fill), style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					})
+					ui.Button(tr.CatalogBundleImportBtn).Key("cat-bundle-import").Style(style.NoShrink(true)).OnClick(func() {
+						a.openCatalogBundlePicker()
+					})
+				})
+
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
+					ui.Button(tr.Close).Key("cat-bundle-close").OnClick(func() {
+						a.catalogBundleModalOpen.Set(false)
 					})
 				})
 			})

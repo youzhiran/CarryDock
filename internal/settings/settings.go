@@ -38,6 +38,7 @@ const (
 	KeyExternalFolderPrefs     = "external_folder_prefs"
 	KeyRetainCatalogArchives   = "retain_catalog_archives"
 	KeyCatalogGitHubMirror     = "catalog_github_mirror"
+	KeyCatalogGitHubToken      = "catalog_github_token"
 
 	DefaultExecutableSearchMaxDepth = 3
 	MinSearchDepth                  = 1
@@ -58,6 +59,7 @@ const (
 	DefaultLauncherGridCols         = 6
 	DefaultRetainCatalogArchives    = true
 	DefaultCatalogGitHubMirror      = ""
+	DefaultCatalogGitHubToken       = ""
 
 	LogLevelDebug   = "debug"
 	LogLevelInfo    = "info"
@@ -1098,4 +1100,18 @@ func (s *Service) GetCatalogGitHubMirror() string {
 // SaveCatalogGitHubMirror 保存用户配置的 GitHub 镜像前缀。
 func (s *Service) SaveCatalogGitHubMirror(mirror string) error {
 	return s.store.Set(KeyCatalogGitHubMirror, NormalizeCatalogGitHubMirror(mirror))
+}
+
+// GetCatalogGitHubToken 返回用户可选配置的 GitHub API Token（用于提升 Release 更新检测限额）。
+func (s *Service) GetCatalogGitHubToken() string {
+	v, ok := s.store.GetString(KeyCatalogGitHubToken)
+	if !ok {
+		return DefaultCatalogGitHubToken
+	}
+	return strings.TrimSpace(v)
+}
+
+// SaveCatalogGitHubToken 保存用户配置的 GitHub API Token。
+func (s *Service) SaveCatalogGitHubToken(token string) error {
+	return s.store.Set(KeyCatalogGitHubToken, strings.TrimSpace(token))
 }

@@ -325,6 +325,70 @@ func (st *Store) LoadCache(sourceID string) (CachedCatalog, error) {
 	return cache, nil
 }
 
+func (st *Store) standaloneDir() string {
+	return filepath.Join(st.cacheDir, "standalone")
+}
+
+func (st *Store) standaloneFilePath(pkgID string) string {
+	return filepath.Join(st.standaloneDir(), SanitizePackageID(pkgID)+".json")
+}
+
+// SaveStandalonePackage 持久化独立导入安装的单软件包清单（便于后续批量检查更新与装机清单导出）。
+func (st *Store) SaveStandalonePackage(pkg PackageManifest) error {
+	if strings.TrimSpace(pkg.ID) == "" {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return atomicWriteJSON(st.standaloneFilePath(pkg.ID), pkg)
+}
+
+// LoadStandalonePackage 读取已保存的独立单软件包清单。
+func (st *Store) LoadStandalonePackage(pkgID string) (PackageManifest, error) {
+	if strings.TrimSpace(pkgID) == "" {
+		return PackageManifest{}, os.ErrNotExist
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	raw, err := os.ReadFile(st.standaloneFilePath(pkgID))
+	if err != nil {
+		return PackageManifest{}, err
+	}
+	var pkg PackageManifest
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return PackageManifest{}, err
+	}
+	return pkg, nil
+}
+
+// ListStandalonePackages 返回所有已缓存的独立单软件包清单。
+func (st *Store) ListStandalonePackages() ([]PackageManifest, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	entries, err := os.ReadDir(st.standaloneDir())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	out := make([]PackageManifest, 0, len(entries))
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".json") {
+			continue
+		}
+		raw, rErr := os.ReadFile(filepath.Join(st.standaloneDir(), de.Name()))
+		if rErr != nil {
+			continue
+		}
+		var pkg PackageManifest
+		if json.Unmarshal(raw, &pkg) == nil && strings.TrimSpace(pkg.ID) != "" {
+			out = append(out, pkg)
+		}
+	}
+	return out, nil
+}
+
 func hasSourceID(list []SourceConfig, id string) bool {
 	for _, s := range list {
 		if s.ID == id {

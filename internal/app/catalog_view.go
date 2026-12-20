@@ -248,7 +248,7 @@ func (a *App) openCatalogImportPicker() {
 			Title:  tr.CatalogImportFile,
 			Filters: []mygo.FileFilter{
 				{
-					Name:       "Software Catalog / Manifest (*.cdpkg.json, *.json, *.sps, *.zip)",
+					Name:       "Software Catalog / Manifest / Bundle (*.cdpkg.json, *.cdbundle.json, *.json, *.sps, *.zip)",
 					Extensions: []string{"json", "sps", "zip"},
 				},
 			},
@@ -274,6 +274,15 @@ func (a *App) applyDetectedCatalogFile(det catalog.DetectedResult) bool {
 	}
 	if det.IsPackage() && det.Package != nil {
 		a.openCatalogPackageDetail("", det.SourceKind, *det.Package, nil)
+		return true
+	}
+	if det.IsBundle() && det.Bundle != nil {
+		cp := *det.Bundle
+		a.catalogBundlePending = &cp
+		a.catalogBundlePendingLabel = det.Label
+		a.catalogBundleBusy = false
+		a.catalogBundleModalOpen.Set(true)
+		a.bumpModal()
 		return true
 	}
 	if det.IsCatalogSource() {
@@ -520,13 +529,20 @@ func (a *App) catalogView() {
 		}).
 		Children(func() {
 			// 顶部标题与操作栏
-			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(200), s.Gap(2)).Children(func() {
 					ui.Text(tr.CatalogTitle).Style(s.FontSize(20), s.FontWeight(s.Bold))
 					ui.Text(tr.CatalogSubtitle).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Button(tr.CatalogImportFile).Key("cat-import-btn").OnClick(func() {
 					a.openCatalogImportPicker()
+				})
+				ui.Button(tr.CatalogBundleBtn).Key("cat-bundle-btn").OnClick(func() {
+					a.catalogBundlePending = nil
+					a.catalogBundlePendingLabel = ""
+					a.catalogBundleBusy = false
+					a.catalogBundleModalOpen.Set(true)
+					a.bumpModal()
 				})
 				ui.Button(tr.CatalogManageSources).Key("cat-sources-btn").OnClick(func() {
 					a.catalogSourcesModalOpen.Set(true)
@@ -648,6 +664,17 @@ func (a *App) catalogView() {
 						ui.Button(i18n.Fmt(tr.CatalogUpdateAllFmt, updatesCnt)).Key("cat-update-all-btn").OnClick(func() {
 							a.enqueueCatalogUpdates()
 						})
+					}
+					if installedCnt > 0 || len(a.managed) > 0 {
+						chkLabel := tr.CatalogCheckStandaloneBtn
+						if a.catalogStandaloneChecking {
+							chkLabel = tr.CatalogCheckingStandalone
+						}
+						ui.Button(chkLabel).Key("cat-check-standalone-btn").
+							Disabled(a.catalogStandaloneChecking).
+							OnClick(func() {
+								a.checkStandaloneCatalogUpdates()
+							})
 					}
 
 					ui.Spacer()

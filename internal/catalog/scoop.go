@@ -37,16 +37,19 @@ type scoopRawManifest struct {
 }
 
 type scoopArchOverride struct {
-	URL         json.RawMessage `json:"url"`
-	Hash        json.RawMessage `json:"hash"`
-	ExtractDir  json.RawMessage `json:"extract_dir"`
-	ExtractTo   json.RawMessage `json:"extract_to"`
-	Bin         json.RawMessage `json:"bin"`
-	Shortcuts   json.RawMessage `json:"shortcuts"`
-	PreInstall  json.RawMessage `json:"pre_install"`
-	PostInstall json.RawMessage `json:"post_install"`
-	Installer   json.RawMessage `json:"installer"`
-	Uninstaller json.RawMessage `json:"uninstaller"`
+	URL         json.RawMessage   `json:"url"`
+	Hash        json.RawMessage   `json:"hash"`
+	ExtractDir  json.RawMessage   `json:"extract_dir"`
+	ExtractTo   json.RawMessage   `json:"extract_to"`
+	Bin         json.RawMessage   `json:"bin"`
+	Shortcuts   json.RawMessage   `json:"shortcuts"`
+	Persist     json.RawMessage   `json:"persist"`
+	EnvAddPath  json.RawMessage   `json:"env_add_path"`
+	EnvSet      map[string]string `json:"env_set"`
+	PreInstall  json.RawMessage   `json:"pre_install"`
+	PostInstall json.RawMessage   `json:"post_install"`
+	Installer   json.RawMessage   `json:"installer"`
+	Uninstaller json.RawMessage   `json:"uninstaller"`
 }
 
 // ParseScoopManifest 将单个 Scoop JSON 清单转换为 CarryDock 原生 PackageManifest。
@@ -81,13 +84,9 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 	// 收集顶层被安全拦截的脚本
 	collectScoopScripts(compat, "", raw.PreInstall, raw.PostInstall, raw.Installer, raw.Uninstaller)
 
-	// 提取主程序与快捷方式名称
-	var allBins []string
-	var mainExe string
-	var launchArgs string
-	var presets []LaunchPresetSpec
-
-	parseScoopExecutables := func(shortcutsRaw, binRaw json.RawMessage) {
+	// 提取主程序、快捷方式、路径与环境变量的通用解析器
+	parseExecSpec := func(shortcutsRaw, binRaw json.RawMessage, curDisplayName string) (main string, bins []string, args string, presets []LaunchPresetSpec, newDisplayName string) {
+		newDisplayName = curDisplayName
 		for _, sc := range parseScoopNestedStringList(shortcutsRaw) {
 			if len(sc) == 0 {
 				continue
@@ -96,16 +95,16 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			if !ok {
 				continue
 			}
-			if !slices.Contains(allBins, exeRel) {
-				allBins = append(allBins, exeRel)
+			if !slices.Contains(bins, exeRel) {
+				bins = append(bins, exeRel)
 			}
-			if mainExe == "" {
-				mainExe = exeRel
+			if main == "" {
+				main = exeRel
 				if len(sc) >= 2 && strings.TrimSpace(sc[1]) != "" {
-					displayName = strings.TrimSpace(sc[1])
+					newDisplayName = strings.TrimSpace(sc[1])
 				}
-				if len(sc) >= 3 && strings.TrimSpace(sc[2]) != "" && launchArgs == "" {
-					launchArgs = strings.TrimSpace(sc[2])
+				if len(sc) >= 3 && strings.TrimSpace(sc[2]) != "" && args == "" {
+					args = strings.TrimSpace(sc[2])
 				}
 			} else if len(sc) >= 2 && strings.TrimSpace(sc[1]) != "" {
 				preset := LaunchPresetSpec{
@@ -126,19 +125,68 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			if !ok {
 				continue
 			}
-			if !slices.Contains(allBins, exeRel) {
-				allBins = append(allBins, exeRel)
+			if !slices.Contains(bins, exeRel) {
+				bins = append(bins, exeRel)
 			}
-			if mainExe == "" {
-				mainExe = exeRel
+			if main == "" {
+				main = exeRel
+			}
+		}
+		return main, bins, args, presets, newDisplayName
+	}
+
+	parsePathEntries := func(rawPaths json.RawMessage) []string {
+		var out []string
+		for _, p := range parseScoopStringList(rawPaths) {
+			trimmedPath := strings.TrimSpace(p)
+			if trimmedPath == "." {
+				if !slices.Contains(out, ".") {
+					out = append(out, ".")
+				}
+				continue
+			}
+			if clean, ok := cleanRelativeManifestPath(trimmedPath); ok && !slices.Contains(out, clean) {
+				out = append(out, clean)
+			}
+		}
+		return out
+	}
+
+	var persistRules []PersistRule
+	seenPersist := make(map[string]struct{})
+	appendPersistRules := func(rawPersist json.RawMessage) {
+		for _, item := range parseScoopNestedStringList(rawPersist) {
+			if len(item) == 0 {
+				continue
+			}
+			if clean, ok := cleanRelativeManifestPath(item[0]); ok {
+				key := strings.ToLower(clean)
+				if _, dup := seenPersist[key]; dup {
+					continue
+				}
+				seenPersist[key] = struct{}{}
+				persistRules = append(persistRules, PersistRule{
+					Path: clean,
+					Type: "auto",
+				})
 			}
 		}
 	}
 
-	parseScoopExecutables(raw.Shortcuts, raw.Bin)
+	mainExe, allBins, launchArgs, presets, displayName := parseExecSpec(raw.Shortcuts, raw.Bin, displayName)
+	appendPersistRules(raw.Persist)
+	pathEntries := parsePathEntries(raw.EnvAddPath)
+	var launchEnv map[string]string
+	if len(raw.EnvSet) > 0 {
+		launchEnv = make(map[string]string, len(raw.EnvSet))
+		for k, v := range raw.EnvSet {
+			launchEnv[k] = v
+		}
+	}
 
 	artifacts := make(map[string]ArtifactGroup)
 	unsupportedReason := ""
+	var installerExeWarnings []string
 	if raw.InnoSetup {
 		unsupportedReason = "该 Scoop 清单声明为 Inno Setup 安装程序（innosetup: true），暂不支持直接便携解包"
 	}
@@ -166,6 +214,11 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			// Scoop 常以 #/dl.7z 显式指定用 7z 解压 SFX/NSIS
 			if strings.HasSuffix(lowerFN, ".7z") {
 				packer = "7z"
+			} else if looksLikeInstallerExe(fn) {
+				warn := fmt.Sprintf("检测到下载文件 (%s) 可能是传统安装向导程序而非纯绿色单文件，安装后若启动为安装界面请改用便携压缩包。", fn)
+				if !slices.Contains(installerExeWarnings, warn) {
+					installerExeWarnings = append(installerExeWarnings, warn)
+				}
 			}
 			f := ArtifactFile{
 				URL:      u,
@@ -204,17 +257,6 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			"32bit": "386",
 			"arm64": "arm64",
 		}
-		preferredArchKeys := preferredScoopArchOrder(HostArch())
-		for _, scoopKey := range preferredArchKeys {
-			ov, exists := raw.Architecture[scoopKey]
-			if !exists {
-				continue
-			}
-			if len(ov.Shortcuts) > 0 || len(ov.Bin) > 0 {
-				parseScoopExecutables(ov.Shortcuts, ov.Bin)
-				break
-			}
-		}
 		for _, scoopKey := range []string{"64bit", "arm64", "32bit"} {
 			ov, exists := raw.Architecture[scoopKey]
 			if !exists {
@@ -222,6 +264,7 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 			}
 			targetKey := archMap[scoopKey]
 			collectScoopScripts(compat, scoopKey+".", ov.PreInstall, ov.PostInstall, ov.Installer, ov.Uninstaller)
+			appendPersistRules(ov.Persist)
 
 			urls := ov.URL
 			if len(urls) == 0 {
@@ -240,8 +283,81 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 				et = raw.ExtractTo
 			}
 			files := buildFiles(urls, hashes, ed, et)
-			if len(files) > 0 {
-				artifacts[targetKey] = ArtifactGroup{Files: files}
+			if len(files) == 0 {
+				continue
+			}
+
+			grp := ArtifactGroup{Files: files}
+			if len(ov.Shortcuts) > 0 || len(ov.Bin) > 0 {
+				ovMain, ovBins, ovArgs, ovPresets, _ := parseExecSpec(ov.Shortcuts, ov.Bin, displayName)
+				grp.Main = ovMain
+				grp.Bin = ovBins
+				grp.LaunchArgs = ovArgs
+				grp.Presets = ovPresets
+			}
+			if len(ov.EnvAddPath) > 0 {
+				grp.PathEntries = parsePathEntries(ov.EnvAddPath)
+			}
+			if len(ov.EnvSet) > 0 {
+				grp.LaunchEnv = make(map[string]string, len(ov.EnvSet))
+				for k, v := range ov.EnvSet {
+					grp.LaunchEnv[k] = v
+				}
+			}
+			artifacts[targetKey] = grp
+		}
+
+		// 顶层 Executables/Launch 仍按当前宿主偏好架构填充默认回退值，便于列表/详情展示与向后兼容
+		preferredArchKeys := preferredScoopArchOrder(HostArch())
+		for _, scoopKey := range preferredArchKeys {
+			ov, exists := raw.Architecture[scoopKey]
+			if !exists {
+				continue
+			}
+			if len(ov.Shortcuts) > 0 || len(ov.Bin) > 0 {
+				ovMain, ovBins, ovArgs, ovPresets, newName := parseExecSpec(ov.Shortcuts, ov.Bin, displayName)
+				if displayName == baseName && newName != "" {
+					displayName = newName
+				}
+				if mainExe == "" {
+					mainExe = ovMain
+				}
+				for _, b := range ovBins {
+					if !slices.Contains(allBins, b) {
+						allBins = append(allBins, b)
+					}
+				}
+				if launchArgs == "" {
+					launchArgs = ovArgs
+				}
+				presets = append(presets, ovPresets...)
+				break
+			}
+		}
+		for _, scoopKey := range preferredArchKeys {
+			ov, exists := raw.Architecture[scoopKey]
+			if !exists {
+				continue
+			}
+			if len(ov.EnvAddPath) > 0 {
+				for _, pe := range parsePathEntries(ov.EnvAddPath) {
+					if !slices.Contains(pathEntries, pe) {
+						pathEntries = append(pathEntries, pe)
+					}
+				}
+			}
+			if len(ov.EnvSet) > 0 {
+				if launchEnv == nil {
+					launchEnv = make(map[string]string, len(ov.EnvSet))
+				}
+				for k, v := range ov.EnvSet {
+					if _, exists := launchEnv[k]; !exists {
+						launchEnv[k] = v
+					}
+				}
+			}
+			if len(ov.EnvAddPath) > 0 || len(ov.EnvSet) > 0 {
+				break
 			}
 		}
 	} else {
@@ -251,39 +367,18 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 		}
 	}
 
-	// persist 规则映射
-	var persistRules []PersistRule
-	for _, item := range parseScoopNestedStringList(raw.Persist) {
-		if len(item) == 0 {
-			continue
-		}
-		if clean, ok := cleanRelativeManifestPath(item[0]); ok {
-			persistRules = append(persistRules, PersistRule{
-				Path: clean,
-				Type: "auto",
-			})
-		}
-	}
-
-	// env_add_path 映射
-	var pathEntries []string
-	for _, p := range parseScoopStringList(raw.EnvAddPath) {
-		trimmedPath := strings.TrimSpace(p)
-		if trimmedPath == "." {
-			pathEntries = append(pathEntries, ".")
-			continue
-		}
-		if clean, ok := cleanRelativeManifestPath(trimmedPath); ok {
-			pathEntries = append(pathEntries, clean)
-		}
-	}
-
 	if unsupportedReason != "" {
 		compat.Status = CompatStatusUnsupported
 		compat.Warnings = append(compat.Warnings, unsupportedReason)
-	} else if len(compat.SkippedScripts) > 0 {
-		compat.Status = CompatStatusPartial
-		compat.Warnings = append(compat.Warnings, "该 Scoop 清单包含 PowerShell 安装脚本；出于安全考虑 CarryDock 不会自动执行，请参考下方脚本摘要与说明。")
+	} else {
+		if len(compat.SkippedScripts) > 0 {
+			compat.Status = CompatStatusPartial
+			compat.Warnings = append(compat.Warnings, "该 Scoop 清单包含 PowerShell 安装脚本；出于安全考虑 CarryDock 不会自动执行，请参考下方脚本摘要与说明。")
+		}
+		if len(installerExeWarnings) > 0 {
+			compat.Status = CompatStatusPartial
+			compat.Warnings = append(compat.Warnings, installerExeWarnings...)
+		}
 	}
 
 	notes := strings.Join(parseScoopStringList(raw.Notes), "\n")
@@ -306,7 +401,7 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 		},
 		Launch: LaunchSpec{
 			Args:        launchArgs,
-			Env:         raw.EnvSet,
+			Env:         launchEnv,
 			Presets:     presets,
 			PathEntries: pathEntries,
 		},
@@ -314,6 +409,22 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 		Compat:  compat,
 	}
 	return pkg, nil
+}
+
+func looksLikeInstallerExe(filename string) bool {
+	lower := strings.ToLower(strings.TrimSpace(filename))
+	if !strings.HasSuffix(lower, ".exe") {
+		return false
+	}
+	if strings.Contains(lower, "portable") {
+		return false
+	}
+	for _, kw := range []string{"setup", "installer", "install", "websetup", "redist", "bootstrapper"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func preferredScoopArchOrder(hostArch string) []string {

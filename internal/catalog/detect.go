@@ -22,6 +22,7 @@ const (
 	DetectedScoopBucketZip
 	DetectedSPSManifest
 	DetectedSPSZip
+	DetectedBundle
 )
 
 // DetectedResult 封装本地拖入文件的识别结论与可选预解析结果。
@@ -31,12 +32,18 @@ type DetectedResult struct {
 	Path       string
 	Label      string
 	Package    *PackageManifest
+	Bundle     *InstallBundle
 	Err        error
 }
 
 // IsPackage 判断是否为可直接拉起安装弹窗的单软件包清单。
 func (r DetectedResult) IsPackage() bool {
 	return r.Kind == DetectedNativePackage || r.Kind == DetectedScoopManifest || r.Kind == DetectedSPSManifest
+}
+
+// IsBundle 判断是否为可一键批量恢复的软件库装机清单。
+func (r DetectedResult) IsBundle() bool {
+	return r.Kind == DetectedBundle
 }
 
 // IsCatalogSource 判断是否为可添加为本地软件库源的文件或压缩包。
@@ -128,6 +135,37 @@ func detectJSONFile(filePath, lowerName string) DetectedResult {
 	}
 
 	if _, hasSchemaVer := probe["schemaVersion"]; hasSchemaVer {
+		if rawKind, hasKind := probe["kind"]; hasKind {
+			var k string
+			if json.Unmarshal(rawKind, &k) == nil && k == BundleKind {
+				bundle, parseErr := ParseInstallBundle(trimmed)
+				res := DetectedResult{
+					Kind:       DetectedBundle,
+					SourceKind: SourceKindNative,
+					Path:       filePath,
+					Label:      filepath.Base(filePath),
+					Err:        parseErr,
+				}
+				if parseErr == nil {
+					res.Bundle = &bundle
+				}
+				return res
+			}
+		}
+		if strings.HasSuffix(lowerName, ".cdbundle.json") {
+			bundle, parseErr := ParseInstallBundle(trimmed)
+			res := DetectedResult{
+				Kind:       DetectedBundle,
+				SourceKind: SourceKindNative,
+				Path:       filePath,
+				Label:      filepath.Base(filePath),
+				Err:        parseErr,
+			}
+			if parseErr == nil {
+				res.Bundle = &bundle
+			}
+			return res
+		}
 		if _, hasPackages := probe["packages"]; hasPackages || lowerName == "catalog.json" {
 			idx, parseErr := ParseNativeCatalogIndex(trimmed)
 			return DetectedResult{

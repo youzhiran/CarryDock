@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -688,5 +689,119 @@ func TestCatalogMultiSourceDedupeRelevanceSortQueuePauseAndBind(t *testing.T) {
 	}
 	if edited.ID != srcSaved.ID || edited.Name != "New Name" || edited.ETag != "" {
 		t.Fatalf("expected edited source keep ID and clear ETag on location change, got %+v", edited)
+	}
+}
+
+func TestCatalogBundleDropAndStandaloneUpdateFlow(t *testing.T) {
+	zipV1 := buildCatalogTestZip(t, map[string]string{"app.exe": "v1"})
+	zipV2 := buildCatalogTestZip(t, map[string]string{"app.exe": "v2"})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/urlapp/releases/latest":
+			_, _ = fmt.Fprintf(w, `{
+				"tag_name": "v2.0.0",
+				"assets": [{"name": "urlapp-win64.zip", "browser_download_url": "%s/v2.zip"}]
+			}`, srv.URL)
+		case "/v1.zip":
+			_, _ = w.Write(zipV1)
+		case "/v2.zip":
+			_, _ = w.Write(zipV2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	a.catalogSvc.SetHTTPClient(srv.Client())
+	a.catalogSvc.SetGitHubAPIBase(srv.URL)
+	t.Cleanup(a.WaitBackground)
+
+	tt := ui.NewTester(a.View, 1020, 680)
+	tt.Frame()
+
+	// 1. 通过拖入本地 .cdpkg.json 导入并安装 v1（独立导入写入 standalone 缓存）
+	pkgPath := filepath.Join(tmp, "url-app.cdpkg.json")
+	pkgRaw := fmt.Sprintf(`{
+		"schemaVersion": 1,
+		"id": "url-app",
+		"name": "URLApp",
+		"version": "1.0.0",
+		"artifacts": {"any": {"files": [{"url": "%s/v1.zip"}]}},
+		"update": {"githubRelease": "acme/urlapp", "assetPattern": "*win*.zip"}
+	}`, srv.URL)
+	if err := os.WriteFile(pkgPath, []byte(pkgRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.handleDroppedPaths([]string{pkgPath})
+	a.WaitBackground()
+	tt.Frame()
+	if !a.catalogDetailModalOpen.Peek() || a.catalogDetailPkg == nil || a.catalogDetailPkg.ID != "url-app" {
+		t.Fatalf("expected dropped package open in detail modal, open=%v pkg=%+v", a.catalogDetailModalOpen.Peek(), a.catalogDetailPkg)
+	}
+
+	// 安装 v1（独立导入，写入 standalone 缓存）
+	a.startCatalogInstall(false)
+	for i := 0; i < 15 && (a.catalogInstalling || len(a.catalogQueue) > 0); i++ {
+		a.WaitBackground()
+		tt.Frame()
+	}
+	a.WaitBackground()
+	tt.Frame()
+
+	// 2. 触发「探测单包更新」应检测到 v2.0.0 并自动排队升级
+	a.checkStandaloneCatalogUpdates()
+	for i := 0; i < 20 && (a.catalogStandaloneChecking || a.catalogInstalling || len(a.catalogQueue) > 0); i++ {
+		a.WaitBackground()
+		tt.Frame()
+	}
+	a.WaitBackground()
+	tt.Frame()
+	managed, _ := swSvc.LoadManagedSoftware()
+	if len(managed) != 1 || managed[0].CatalogVersion != "2.0.0" {
+		t.Fatalf("expected standalone update to upgrade URLApp to 2.0.0, got %+v", managed)
+	}
+
+	// 3. 拖入 .cdbundle.json 应弹出装机清单恢复确认弹窗
+	bundlePath := filepath.Join(tmp, "restore.cdbundle.json")
+	bundleRaw := fmt.Sprintf(`{
+		"schemaVersion": 1,
+		"kind": "carrydock-bundle",
+		"packages": [
+			{"packageId": "url-app", "name": "URLApp", "version": "2.0.0"},
+			{"packageId": "extra-app", "name": "ExtraApp", "version": "1.0.0", "manifest": {
+				"schemaVersion": 1, "id": "extra-app", "name": "ExtraApp", "version": "1.0.0",
+				"artifacts": {"any": {"files": [{"url": "%s/v1.zip"}]}}
+			}}
+		]
+	}`, srv.URL)
+	if err := os.WriteFile(bundlePath, []byte(bundleRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.handleDroppedPaths([]string{bundlePath})
+	a.WaitBackground()
+	tt.Frame()
+	if !a.catalogBundleModalOpen.Peek() || a.catalogBundlePending == nil {
+		t.Fatalf("expected bundle restore modal opened on drop")
+	}
+
+	// 执行恢复：跳过已安装的 URLApp，安装缺失的 ExtraApp
+	a.executeCatalogBundleRestore()
+	for i := 0; i < 20 && (a.catalogBundleBusy || a.catalogInstalling || len(a.catalogQueue) > 0); i++ {
+		a.WaitBackground()
+		tt.Frame()
+	}
+	a.WaitBackground()
+	tt.Frame()
+	after, _ := swSvc.LoadManagedSoftware()
+	if len(after) != 2 {
+		t.Fatalf("expected ExtraApp restored alongside URLApp (total 2), got %d: %+v", len(after), after)
 	}
 }

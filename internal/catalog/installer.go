@@ -543,8 +543,44 @@ func (s *Service) InstallPackage(
 		retainArchive = *opts.RetainArchive
 	}
 
+	// 按目标架构组优先合并主程序、启动参数、环境变量、PATH 与快捷预设（支持跨架构便携缓存与手动切架构）
+	preferredExe := strings.TrimSpace(grp.Main)
+	if preferredExe == "" {
+		preferredExe = strings.TrimSpace(pkg.Executables.Main)
+	}
+	launchArgs := strings.TrimSpace(grp.LaunchArgs)
+	if launchArgs == "" {
+		launchArgs = strings.TrimSpace(pkg.Launch.Args)
+	}
+	var launchEnv map[string]string
+	if len(pkg.Launch.Env) > 0 || len(grp.LaunchEnv) > 0 {
+		launchEnv = make(map[string]string, len(pkg.Launch.Env)+len(grp.LaunchEnv))
+		for k, v := range pkg.Launch.Env {
+			launchEnv[k] = v
+		}
+		for k, v := range grp.LaunchEnv {
+			launchEnv[k] = v
+		}
+	}
+	pathEntries := append([]string(nil), pkg.Launch.PathEntries...)
+	for _, pe := range grp.PathEntries {
+		dup := false
+		for _, ex := range pathEntries {
+			if strings.EqualFold(ex, pe) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			pathEntries = append(pathEntries, pe)
+		}
+	}
+	presetSpecs := pkg.Launch.Presets
+	if len(grp.Presets) > 0 {
+		presetSpecs = grp.Presets
+	}
 	var presets []model.LaunchPreset
-	for _, p := range pkg.Launch.Presets {
+	for _, p := range presetSpecs {
 		presets = append(presets, model.LaunchPreset{
 			Name:           p.Name,
 			Args:           p.Args,
@@ -581,15 +617,15 @@ func (s *Service) InstallPackage(
 	res := s.software.InstallFromPackageArtifacts(software.PackageInstallRequest{
 		SoftwareName:           pkg.Name,
 		CustomName:             opts.CustomName,
-		PreferredExecutableRel: pkg.Executables.Main,
+		PreferredExecutableRel: preferredExe,
 		Artifacts:              localArtifacts,
 		AllowOverride:          opts.AllowOverride,
 		ReplaceTarget:          replaceTarget,
 		RetainArchive:          retainArchive,
-		LaunchArgs:             pkg.Launch.Args,
-		LaunchEnv:              pkg.Launch.Env,
+		LaunchArgs:             launchArgs,
+		LaunchEnv:              launchEnv,
 		LaunchPresets:          presets,
-		PathEntries:            pkg.Launch.PathEntries,
+		PathEntries:            pathEntries,
 		PortableData:           portableEnabled,
 		PortableDataDir:        portableDir,
 		PersistPaths:           pkg.PersistPathStrings(),
@@ -605,13 +641,18 @@ func (s *Service) InstallPackage(
 		keepDLDir = true
 	}
 
-	if res.Type == software.AddSuccess && onProgress != nil {
-		onProgress(InstallProgress{
-			Stage:     StageCompleted,
-			FileIndex: fileCount,
-			FileCount: fileCount,
-			Fraction:  1.0,
-		})
+	if res.Type == software.AddSuccess {
+		if strings.TrimSpace(opts.SourceID) == "" && strings.TrimSpace(pkg.ID) != "" {
+			_ = s.store.SaveStandalonePackage(pkg)
+		}
+		if onProgress != nil {
+			onProgress(InstallProgress{
+				Stage:     StageCompleted,
+				FileIndex: fileCount,
+				FileCount: fileCount,
+				Fraction:  1.0,
+			})
+		}
 	}
 	return res
 }

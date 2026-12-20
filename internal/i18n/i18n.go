@@ -550,6 +550,30 @@ type Strings struct {
 	CatalogSourceSPSNoHTTPErr         string
 	CatalogSourceSavedToast           string
 	CatalogQueueWaitingUser           string
+	CatalogGitHubTokenLabel           string
+	CatalogGitHubTokenDesc            string
+	CatalogGitHubTokenPlaceholder     string
+	CatalogGitHubTokenSaved           string
+	CatalogIncludePrereleaseOpt       string
+	CatalogUpdateFoundWithHashFmt     string
+	CatalogCheckStandaloneBtn         string
+	CatalogCheckingStandalone         string
+	CatalogStandaloneUpdatesQueuedFmt string
+	CatalogStandaloneUpdatesNone      string
+	CatalogBundleBtn                  string
+	CatalogBundleModalTitle           string
+	CatalogBundleExportBtn            string
+	CatalogBundleExportDesc           string
+	CatalogBundleImportBtn            string
+	CatalogBundleImportDesc           string
+	CatalogBundleExportSaved          string
+	CatalogBundleRestoreTitle         string
+	CatalogBundleRestoreDescFmt       string
+	CatalogBundleRestoreConfirm       string
+	CatalogBundleRestoreWorking       string
+	CatalogBundleRestoreQueuedFmt     string
+	CatalogBundleRestoreAllInstalled  string
+	CatalogBundleRestoreMissingFmt    string
 	SettingsRetainCatalogArchives     string
 	SettingsRetainCatalogArchivesDesc string
 	SettingsExecRecognition           string
@@ -1462,6 +1486,30 @@ var zhStrings = Strings{
 	CatalogSourceSPSNoHTTPErr:         "SPS 源仅支持导入本地 .sps 目录或离线 .zip，不支持 HTTP/HTTPS 链接",
 	CatalogSourceSavedToast:           "已更新软件库源配置",
 	CatalogQueueWaitingUser:           "等待用户确认主程序或重名处理...",
+	CatalogGitHubTokenLabel:           "GitHub API Token（可选）",
+	CatalogGitHubTokenDesc:            "可选，填写只读 Personal Access Token 可将单包 Release 更新探测限额从 60 次/小时提升至 5000 次/小时",
+	CatalogGitHubTokenPlaceholder:     "例如 ghp_xxxx 或 github_pat_xxxx（留空匿名访问）",
+	CatalogGitHubTokenSaved:           "已保存 GitHub API Token",
+	CatalogIncludePrereleaseOpt:       "检查更新时包含预发布版本（Prerelease）",
+	CatalogUpdateFoundWithHashFmt:     "发现新版本 v%s（已自动匹配校验哈希）",
+	CatalogCheckStandaloneBtn:         "探测单包更新",
+	CatalogCheckingStandalone:         "探测中...",
+	CatalogStandaloneUpdatesQueuedFmt: "发现 %d 个独立单包新版本并已加入更新队列",
+	CatalogStandaloneUpdatesNone:      "未发现可更新的独立单包（需清单配置 update.githubRelease）",
+	CatalogBundleBtn:                  "装机清单",
+	CatalogBundleModalTitle:           "软件库装机清单（导出 / 恢复）",
+	CatalogBundleExportBtn:            "导出装机清单",
+	CatalogBundleExportDesc:           "导出本机所有来自软件库的软件与远程源为 .cdbundle.json，换机时可一键恢复",
+	CatalogBundleImportBtn:            "导入装机清单",
+	CatalogBundleImportDesc:           "选择或直接拖入 .cdbundle.json，自动补齐所需源并批量安装缺失软件",
+	CatalogBundleExportSaved:          "已导出软件库装机清单",
+	CatalogBundleRestoreTitle:         "确认恢复装机清单",
+	CatalogBundleRestoreDescFmt:       "清单「%s」包含 %d 个软件库源与 %d 个软件包。确认后将自动启用/添加缺失远程源、同步索引，并将未安装软件加入后台安装队列。",
+	CatalogBundleRestoreConfirm:       "同步并批量恢复",
+	CatalogBundleRestoreWorking:       "正在同步装机清单所需源...",
+	CatalogBundleRestoreQueuedFmt:     "已将 %d 个软件加入恢复队列（跳过已安装 %d 个）",
+	CatalogBundleRestoreAllInstalled:  "装机清单中的软件均已在本机安装",
+	CatalogBundleRestoreMissingFmt:    "已加入 %d 个软件（跳过已安装 %d 个），以下 %d 个软件在已启用源中未找到：\n%s",
 	SettingsRetainCatalogArchives:     "软件库在线安装后保留源压缩包",
 	SettingsRetainCatalogArchivesDesc: "开启后将在线下载的软件包归档到归档目录以支持离线重装；关闭可节省 U 盘空间",
 	SettingsExecRecognition:           "可执行文件识别",
@@ -2368,6 +2416,30 @@ var enStrings = Strings{
 	CatalogSourceSPSNoHTTPErr:         "SPS sources only support local .sps directories or offline .zip packs, not HTTP URLs",
 	CatalogSourceSavedToast:           "Updated catalog source",
 	CatalogQueueWaitingUser:           "Waiting for executable or conflict confirmation...",
+	CatalogGitHubTokenLabel:           "GitHub API Token (Optional)",
+	CatalogGitHubTokenDesc:            "Optional read-only Personal Access Token to raise GitHub Release update check rate limit from 60/hr to 5000/hr",
+	CatalogGitHubTokenPlaceholder:     "e.g. ghp_xxxx or github_pat_xxxx (leave blank for anonymous)",
+	CatalogGitHubTokenSaved:           "Saved GitHub API Token",
+	CatalogIncludePrereleaseOpt:       "Include prerelease versions when checking updates",
+	CatalogUpdateFoundWithHashFmt:     "Found v%s (checksum hash matched automatically)",
+	CatalogCheckStandaloneBtn:         "Check Standalone Updates",
+	CatalogCheckingStandalone:         "Checking...",
+	CatalogStandaloneUpdatesQueuedFmt: "Found %d standalone package update(s) and queued for upgrade",
+	CatalogStandaloneUpdatesNone:      "No standalone package updates found (requires update.githubRelease)",
+	CatalogBundleBtn:                  "Bundle",
+	CatalogBundleModalTitle:           "Catalog Install Bundle (Export / Restore)",
+	CatalogBundleExportBtn:            "Export Bundle",
+	CatalogBundleExportDesc:           "Export installed catalog packages and remote sources to .cdbundle.json for quick migration",
+	CatalogBundleImportBtn:            "Import Bundle",
+	CatalogBundleImportDesc:           "Choose or drop a .cdbundle.json file to restore sources and batch-install missing packages",
+	CatalogBundleExportSaved:          "Exported catalog install bundle",
+	CatalogBundleRestoreTitle:         "Confirm Bundle Restore",
+	CatalogBundleRestoreDescFmt:       "Bundle \"%s\" includes %d source(s) and %d package(s). Missing remote sources will be added/enabled and synced, then uninstalled packages will be queued.",
+	CatalogBundleRestoreConfirm:       "Sync & Batch Restore",
+	CatalogBundleRestoreWorking:       "Syncing sources required by bundle...",
+	CatalogBundleRestoreQueuedFmt:     "Queued %d package(s) to restore (%d already installed)",
+	CatalogBundleRestoreAllInstalled:  "All packages in this bundle are already installed",
+	CatalogBundleRestoreMissingFmt:    "Queued %d package(s) (%d already installed). %d package(s) could not be found in enabled sources:\n%s",
 	SettingsRetainCatalogArchives:     "Retain downloaded catalog archives",
 	SettingsRetainCatalogArchivesDesc: "Save online catalog downloads to the archive directory for offline rehosting; disable to save USB drive space",
 	SettingsExecRecognition:           "Executable Recognition",
