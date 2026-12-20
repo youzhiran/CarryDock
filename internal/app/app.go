@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"carrydock/internal/catalog"
@@ -314,6 +315,8 @@ type App struct {
 	setFileLogging           *ui.Signal[bool]
 	setLogFilePath           string
 	setLogLevel              string
+	logLevelSaveMu           sync.Mutex
+	logLevelSaveSeq          atomic.Uint64
 	setCheckUpdateOnStartup  *ui.Signal[bool]
 	setCheckPrerelease       *ui.Signal[bool]
 	settingsSection          *ui.Signal[settingsSectionID]

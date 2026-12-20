@@ -949,14 +949,27 @@ func TestSettingsLogLevelStrategySwitch(t *testing.T) {
 
 	// 切换到「调试 (DEBUG)」策略
 	clickLabel(t, tt, "调试 (DEBUG)")
+	a.WaitBackground()
+	tt.Frame()
 	if a.setLogLevel != settings.LogLevelDebug || a.settingsSvc.GetLogLevel() != settings.LogLevelDebug {
 		t.Fatalf("expected log level debug, got state=%q stored=%q", a.setLogLevel, a.settingsSvc.GetLogLevel())
 	}
 
 	// 切换到「仅错误 (ERROR)」策略
 	clickLabel(t, tt, "仅错误 (ERROR)")
+	a.WaitBackground()
+	tt.Frame()
 	if a.setLogLevel != settings.LogLevelError || a.settingsSvc.GetLogLevel() != settings.LogLevelError {
 		t.Fatalf("expected log level error, got state=%q stored=%q", a.setLogLevel, a.settingsSvc.GetLogLevel())
+	}
+
+	// 连续快速切换策略时，最终落盘结果必须与最后一次选择一致（防止异步保存乱序覆盖）
+	clickLabel(t, tt, "警告 (WARN)")
+	clickLabel(t, tt, "常规 (INFO)")
+	a.WaitBackground()
+	tt.Frame()
+	if a.setLogLevel != settings.LogLevelInfo || a.settingsSvc.GetLogLevel() != settings.LogLevelInfo {
+		t.Fatalf("expected log level info after rapid switch, got state=%q stored=%q", a.setLogLevel, a.settingsSvc.GetLogLevel())
 	}
 }
 

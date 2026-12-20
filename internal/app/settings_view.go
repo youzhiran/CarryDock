@@ -1450,10 +1450,25 @@ func (a *App) logLevelPickerView() {
 							a.bumpSettings()
 							logger.SetLevel(newLevel)
 							logger.Info("已切换日志输出级别策略: %s", strings.ToUpper(newLevel))
+							seq := a.logLevelSaveSeq.Add(1)
 							a.runAsync(func() {
-								_ = a.settingsSvc.SaveLogLevel(newLevel)
+								a.logLevelSaveMu.Lock()
+								if a.logLevelSaveSeq.Load() != seq {
+									a.logLevelSaveMu.Unlock()
+									return
+								}
+								err := a.settingsSvc.SaveLogLevel(newLevel)
+								a.logLevelSaveMu.Unlock()
+								if err != nil {
+									a.update(func() {
+										a.logAndToastError(a.tr().Error, err)
+									})
+									return
+								}
 								a.update(func() {
-									a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+									if a.logLevelSaveSeq.Load() == seq {
+										a.toast(a.tr().Success, a.tr().SettingsLogSettingsSaved)
+									}
 								})
 							})
 						}).
