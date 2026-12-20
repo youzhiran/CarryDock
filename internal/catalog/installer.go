@@ -445,7 +445,7 @@ func (s *Service) InstallPackage(
 		return software.AddResult{Type: software.AddError, Err: err}
 	}
 
-	_, grp, ok := pkg.ResolveArtifact(opts.TargetArch)
+	resolvedArch, grp, ok := pkg.ResolveArtifact(opts.TargetArch)
 	if !ok || len(grp.Files) == 0 {
 		return software.AddResult{Type: software.AddError, Err: errors.New("该软件包没有适用于当前系统的下载文件")}
 	}
@@ -464,6 +464,7 @@ func (s *Service) InstallPackage(
 	mirror := s.settings.GetCatalogGitHubMirror()
 	localArtifacts := make([]software.PackageInstallArtifact, 0, len(grp.Files))
 	fileCount := len(grp.Files)
+	var totalDownloadedSize int64
 
 	for i, f := range grp.Files {
 		origName := strings.TrimSpace(f.Filename)
@@ -519,6 +520,10 @@ func (s *Service) InstallPackage(
 			return software.AddResult{Type: software.AddError, Err: dlErr}
 		}
 
+		if info, statErr := os.Stat(localPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+			totalDownloadedSize += info.Size()
+		}
+
 		localArtifacts = append(localArtifacts, software.PackageInstallArtifact{
 			LocalPath:        localPath,
 			OriginalFilename: safeBase,
@@ -527,6 +532,9 @@ func (s *Service) InstallPackage(
 			ExtractTo:        f.ExtractTo,
 			Flatten:          f.Flatten,
 		})
+	}
+	if totalDownloadedSize > 0 {
+		s.RecordPackageSize(opts.SourceID, pkg.ID, pkg.Version, resolvedArch, totalDownloadedSize)
 	}
 
 	if onProgress != nil {

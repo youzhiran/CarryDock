@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"log"
+	"path/filepath"
 
 	"carrydock/internal/app"
 	"carrydock/internal/i18n"
@@ -57,6 +58,9 @@ func main() {
 	softwareSvc := software.NewService(settingsSvc)
 	updaterSvc := updater.NewService()
 	state := app.New(settingsSvc, softwareSvc, updaterSvc, appIconPNG)
+	winStateStore := app.NewWindowStateStore(filepath.Dir(settingsSvc.ConfigFilePath()))
+	state.SetWindowStateStore(winStateStore)
+	mygo.App.SetWindowStateStore(winStateStore)
 
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 		logger.Info("检测到重复启动实例，激活已有主窗口: args=%v, workingDir=%s", args, workingDir)
@@ -76,12 +80,12 @@ func main() {
 			Vibrancy:      mygo.VibrancySidebar,
 			Content:       ui.View(state.View),
 		})
+		state.AttachWindow(win)
 		if len(appIconPNG) > 0 {
 			if err := win.SetIcon(appIconPNG); err != nil {
 				logger.Warn("设置窗口任务栏图标失败: %v", err)
 			}
 		}
-		state.AttachWindow(win)
 	})
 
 	if err := mygo.App.Run(); err != nil {

@@ -1323,3 +1323,210 @@ func TestBundleExportAndRestore(t *testing.T) {
 		t.Fatalf("PlanBundleRestore got plan=%+v err=%v", plan, err)
 	}
 }
+
+func TestInferCategoriesScoopAndLegacyCacheFallback(t *testing.T) {
+	// 1. 知名软件精确映射（含常见后缀去噪）
+	cases := []struct {
+		id      string
+		name    string
+		summary string
+		want    string
+	}{
+		{"git", "Git", "Distributed version control", CategoryDevelopment},
+		{"7zip-np", "7-Zip", "File archiver", CategoryArchive},
+		{"vlc-portable", "VLC", "Multimedia player", CategoryMedia},
+		{"keepassxc", "KeePassXC", "Password manager", CategorySecurity},
+		{"custom-pwd", "VaultBox", "Offline password manager with encryption", CategorySecurity},
+		{"custom-vid", "ClipCut", "Fast video editor and screen recorder", CategoryMedia},
+		{"mystery-app", "Mystery", "A quiet minimal thing", ""},
+	}
+	for _, tc := range cases {
+		got := InferCategories(tc.id, tc.name, tc.summary, "", "", nil, nil)
+		if tc.want == "" {
+			if len(got) != 0 {
+				t.Fatalf("InferCategories(%q) = %v, want empty", tc.id, got)
+			}
+			continue
+		}
+		if len(got) == 0 || got[0] != tc.want {
+			t.Fatalf("InferCategories(%q) = %v, want [%s]", tc.id, got, tc.want)
+		}
+	}
+
+	// 2. ParseScoopManifest 自动推断分类
+	rawScoop := `{"version":"2.47.0","description":"Fast version control","url":"https://example.com/git.zip","bin":"git.exe"}`
+	pkg, err := ParseScoopManifest([]byte(rawScoop), "git.json", "git.json")
+	if err != nil {
+		t.Fatalf("ParseScoopManifest failed: %v", err)
+	}
+	if len(pkg.Categories) != 1 || pkg.Categories[0] != CategoryDevelopment {
+		t.Fatalf("expected Development category on Scoop git manifest, got %v", pkg.Categories)
+	}
+
+	// 3. 旧 Scoop 缓存无 categories 字段时，ListCatalogItems 自动补全分类
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	src, err := catSvc.SaveSource(SourceConfig{
+		ID:       "legacy-scoop",
+		Name:     "Legacy Scoop",
+		Kind:     SourceKindScoop,
+		Location: "ScoopInstaller/Main",
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := catSvc.store.SaveCache(CachedCatalog{
+		SourceID:   src.ID,
+		SourceName: src.Name,
+		SourceKind: SourceKindScoop,
+		Packages: []CatalogEntry{
+			{ID: "ffmpeg", Name: "FFmpeg", Version: "7.0", Summary: "Audio and video converter"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := catSvc.ListCatalogItems(nil)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListCatalogItems got %+v err=%v", items, err)
+	}
+	if len(items[0].Entry.Categories) != 1 || items[0].Entry.Categories[0] != CategoryMedia {
+		t.Fatalf("expected legacy Scoop cache inferred Media category, got %v", items[0].Entry.Categories)
+	}
+}
+
+func TestPackageSizeProbeCacheAndInstallRecord(t *testing.T) {
+	// 1. ValidateNativePackage 拒绝负数 size
+	badPkg := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "bad-size",
+		Name:          "BadSize",
+		Artifacts: map[string]ArtifactGroup{
+			"any": {Files: []ArtifactFile{{URL: "https://example.com/a.zip", Size: -10}}},
+		},
+	}
+	if err := ValidateNativePackage(&badPkg); err == nil {
+		t.Fatalf("expected validation error for negative file size")
+	}
+
+	// 2. HTTP HEAD + HEAD 405 Range 回退探测 + 本地缓存命中与版本失效
+	zipPayload := createZipBytes(t, map[string]string{"app/app.exe": "hello-portable-binary"})
+	var headCalls, rangeCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/head.zip":
+			if r.Method == http.MethodHead {
+				headCalls++
+				w.Header().Set("Content-Length", "4096")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			_, _ = w.Write(zipPayload)
+		case "/range-only.zip":
+			if r.Method == http.MethodHead {
+				headCalls++
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if r.Header.Get("Range") == "bytes=0-0" {
+				rangeCalls++
+				w.Header().Set("Content-Range", "bytes 0-0/8192")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte{0})
+				return
+			}
+			_, _ = w.Write(zipPayload)
+		case "/install.zip":
+			_, _ = w.Write(zipPayload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tmp := t.TempDir()
+	setSvc := settings.NewService(storage.NewAtDir(filepath.Join(tmp, "data")))
+	_ = setSvc.SaveInstallPath(filepath.Join(tmp, "apps"))
+	_ = setSvc.SaveArchivePath(filepath.Join(tmp, "archives"))
+	swSvc := software.NewService(setSvc)
+	catSvc := NewService(setSvc, swSvc)
+	catSvc.SetHTTPClient(srv.Client())
+
+	pkgMulti := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "multi-probe",
+		Name:          "MultiProbe",
+		Version:       "1.0.0",
+		Artifacts: map[string]ArtifactGroup{
+			"any": {Files: []ArtifactFile{
+				{URL: srv.URL + "/head.zip"},
+				{URL: srv.URL + "/range-only.zip"},
+			}},
+		},
+	}
+	sz, err := catSvc.ProbePackageSize(context.Background(), "src-a", pkgMulti, "")
+	if err != nil || sz != 4096+8192 {
+		t.Fatalf("ProbePackageSize = %d err=%v, want %d", sz, err, 4096+8192)
+	}
+	if headCalls != 2 || rangeCalls != 1 {
+		t.Fatalf("expected 2 HEAD and 1 Range call, got head=%d range=%d", headCalls, rangeCalls)
+	}
+
+	// 二次探测同版本应直接命中本地缓存，不再发网络请求
+	sz2, err := catSvc.ProbePackageSize(context.Background(), "src-a", pkgMulti, "")
+	if err != nil || sz2 != 4096+8192 || headCalls != 2 || rangeCalls != 1 {
+		t.Fatalf("expected cached size hit without network, got sz=%d err=%v head=%d range=%d", sz2, err, headCalls, rangeCalls)
+	}
+
+	// 版本变化后缓存失效
+	if _, ok := catSvc.store.GetPackageSize("src-a", pkgMulti.ID, "2.0.0", "any"); ok {
+		t.Fatalf("expected size cache invalidated on version change")
+	}
+
+	// 3. InstallPackage 下载完成后自动记录实际体积，并在 ListCatalogItems 中透出
+	src, err := catSvc.SaveSource(SourceConfig{
+		ID:       "src-inst",
+		Name:     "Inst Src",
+		Kind:     SourceKindNative,
+		Location: filepath.Join(tmp, "unused"),
+		Enabled:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgInst := PackageManifest{
+		SchemaVersion: 1,
+		ID:            "inst-app",
+		Name:          "InstApp",
+		Version:       "1.0.0",
+		Artifacts:     map[string]ArtifactGroup{"any": {Files: []ArtifactFile{{URL: srv.URL + "/install.zip"}}}},
+	}
+	if err := catSvc.store.SaveCache(CachedCatalog{
+		SourceID:   src.ID,
+		SourceName: src.Name,
+		SourceKind: SourceKindNative,
+		Packages:   []CatalogEntry{pkgInst.ToCatalogEntry(true)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := catSvc.InstallPackage(context.Background(), pkgInst, InstallOptions{SourceID: src.ID}, nil); res.Type != software.AddSuccess {
+		t.Fatalf("InstallPackage failed: %+v", res)
+	}
+	items, err := catSvc.ListCatalogItems(nil)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListCatalogItems got %+v err=%v", items, err)
+	}
+	if items[0].Size != int64(len(zipPayload)) {
+		t.Fatalf("expected ListCatalogItems Size=%d after install, got %d", len(zipPayload), items[0].Size)
+	}
+
+	// 删除源时同步清理大小缓存
+	if err := catSvc.DeleteSource(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := catSvc.GetCachedPackageSize(src.ID, pkgInst.ID, pkgInst.Version, "any"); got != 0 {
+		t.Fatalf("expected cached size cleared on DeleteSource, got %d", got)
+	}
+}

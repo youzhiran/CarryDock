@@ -42,6 +42,7 @@
             "type": "array",
             "items": { "type": "string", "enum": ["amd64", "386", "arm64", "any"] }
           },
+          "size": { "type": "integer", "minimum": 0 },
           "manifest": { "type": "string" },
           "package": { "$ref": "./cdpkg.v1.schema.json" }
         }

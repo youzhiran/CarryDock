@@ -42,6 +42,7 @@ JSON Schema：`docs/schemas/cdpkg.v1.schema.json`
           "url": "https://www.voidtools.com/Everything-1.4.1.1026.x64.zip",
           "filename": "Everything-1.4.1.1026.x64.zip",
           "hash": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "size": 1785420,
           "packer": "auto",
           "extractDir": "",
           "extractTo": "",
@@ -113,6 +114,7 @@ JSON Schema：`docs/schemas/cdpkg.v1.schema.json`
 | `files[].url` | 是 | string | `https://` 或 `http://` 直链（明文 HTTP 在安装弹窗给予提示）。 |
 | `files[].filename` | 否 | string | 保存/识别用的文件名（省略时自动从 URL 路径推断）。 |
 | `files[].hash` | 否 | string | 校验和：`<algo>:<hex>`（支持 `sha256`/`sha512`/`sha1`/`md5`，无前缀默认 `sha256`）。声明后强制校验。 |
+| `files[].size` | 否 | integer | 下载文件体积（单位：字节，非负整数），用于在软件库列表与详情页展示大小并支持按体积排序。 |
 | `files[].packer` | 否 | string | 解包方式：`auto`（默认）、`zip`、`7z`、`rar`、`tar`、`tar.gz`、`tar.bz2`、`tar.xz`、`gz`、`bz2`、`xz`、`sfx`（调用 7z 解压自解压包）、`exe`、`copy`（原样复制）。 |
 | `files[].extractDir` | 否 | string | 仅提取归档内指定相对子目录中的内容。 |
 | `files[].extractTo` | 否 | string | 解压/复制到目标安装目录下的相对子目录。 |
@@ -150,6 +152,7 @@ JSON Schema：`docs/schemas/catalog.v1.schema.json`
       "summary": "极速本地文件搜索引擎",
       "categories": ["Utility"],
       "architectures": ["amd64", "386"],
+      "size": 1785420,
       "manifest": "packages/everything.cdpkg.json"
     }
   ]

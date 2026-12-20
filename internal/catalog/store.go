@@ -46,6 +46,14 @@ func PresetSources() []SourceConfig {
 	}
 }
 
+// CachedSizeEntry 记录单个软件包在本地探测或下载后缓存的安装包体积（字节）。
+type CachedSizeEntry struct {
+	Size      int64     `json:"size"`
+	Version   string    `json:"version,omitempty"`
+	Arch      string    `json:"arch,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 // Store 负责持久化管理 data/catalogs/sources.json 与各源编译后的离线索引缓存。
 type Store struct {
 	mu          sync.Mutex
@@ -53,6 +61,8 @@ type Store struct {
 	sourcesPath string
 	lockPath    string
 	cacheDir    string
+	sizesLoaded bool
+	sizes       map[string]CachedSizeEntry
 }
 
 // NewStore 在指定 CarryDock 程序数据目录（如 <baseDir>/data）下初始化软件库存储。
@@ -248,7 +258,112 @@ func (st *Store) DeleteSource(sourceID string) error {
 	}
 	_ = os.Remove(st.cacheFilePath(sourceID))
 	_ = os.RemoveAll(st.manifestCacheDir(sourceID))
+	st.deleteSourceSizesLocked(sourceID)
 	return nil
+}
+
+func (st *Store) sizesFilePath() string {
+	return filepath.Join(st.cacheDir, "sizes.json")
+}
+
+func SizeCacheKey(sourceID, pkgID string) string {
+	src := strings.ToLower(strings.TrimSpace(sourceID))
+	if src == "" {
+		src = "_standalone"
+	}
+	return src + "/" + strings.ToLower(strings.TrimSpace(pkgID))
+}
+
+func (st *Store) ensureSizesLoadedLocked() {
+	if st.sizesLoaded {
+		return
+	}
+	st.sizesLoaded = true
+	st.sizes = make(map[string]CachedSizeEntry)
+	raw, err := os.ReadFile(st.sizesFilePath())
+	if err != nil {
+		return
+	}
+	var loaded map[string]CachedSizeEntry
+	if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+		st.sizes = loaded
+	}
+}
+
+func (st *Store) deleteSourceSizesLocked(sourceID string) {
+	if strings.TrimSpace(sourceID) == "" {
+		return
+	}
+	st.ensureSizesLoadedLocked()
+	prefix := strings.ToLower(strings.TrimSpace(sourceID)) + "/"
+	changed := false
+	for k := range st.sizes {
+		if strings.HasPrefix(k, prefix) {
+			delete(st.sizes, k)
+			changed = true
+		}
+	}
+	if changed {
+		_ = atomicWriteJSON(st.sizesFilePath(), st.sizes)
+	}
+}
+
+// LoadSizeMap 返回所有本地缓存的软件包体积快照（浅拷贝，并发安全）。
+func (st *Store) LoadSizeMap() map[string]CachedSizeEntry {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.ensureSizesLoadedLocked()
+	out := make(map[string]CachedSizeEntry, len(st.sizes))
+	for k, v := range st.sizes {
+		out[k] = v
+	}
+	return out
+}
+
+// GetPackageSize 查询本地缓存的软件包体积；若版本或架构均非空且不匹配则视为缓存失效。
+func (st *Store) GetPackageSize(sourceID, pkgID, version, arch string) (int64, bool) {
+	if strings.TrimSpace(pkgID) == "" {
+		return 0, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.ensureSizesLoadedLocked()
+	entry, ok := st.sizes[SizeCacheKey(sourceID, pkgID)]
+	if !ok || entry.Size <= 0 {
+		return 0, false
+	}
+	ver := strings.TrimSpace(version)
+	if ver != "" && entry.Version != "" && !strings.EqualFold(ver, entry.Version) {
+		return 0, false
+	}
+	wantArch := strings.ToLower(strings.TrimSpace(arch))
+	if wantArch != "" && entry.Arch != "" && wantArch != strings.ToLower(entry.Arch) {
+		return 0, false
+	}
+	return entry.Size, true
+}
+
+// SavePackageSize 记录并原子持久化单个软件包的探测或下载体积。
+func (st *Store) SavePackageSize(sourceID, pkgID, version, arch string, size int64) error {
+	if strings.TrimSpace(pkgID) == "" || size <= 0 {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.ensureSizesLoadedLocked()
+	key := SizeCacheKey(sourceID, pkgID)
+	ver := strings.TrimSpace(version)
+	normArch := strings.ToLower(strings.TrimSpace(arch))
+	if prev, ok := st.sizes[key]; ok && prev.Size == size && prev.Version == ver && prev.Arch == normArch {
+		return nil
+	}
+	st.sizes[key] = CachedSizeEntry{
+		Size:      size,
+		Version:   ver,
+		Arch:      normArch,
+		UpdatedAt: time.Now().UTC(),
+	}
+	return atomicWriteJSON(st.sizesFilePath(), st.sizes)
 }
 
 func (st *Store) cacheFilePath(sourceID string) string {

@@ -145,6 +145,7 @@ var (
 	menuIconExternalLink = mustMenuIcon(iconExternalLink)
 	menuIconCheckSquare  = mustMenuIcon(iconCheckSquare)
 	menuIconPackage      = mustMenuIcon(iconPackage)
+	menuIconUpload       = mustMenuIcon(iconUpload)
 )
 
 func mustSVG(s string) *ui.SVG {

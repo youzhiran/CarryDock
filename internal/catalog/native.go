@@ -98,6 +98,9 @@ func ValidateNativePackage(pkg *PackageManifest) error {
 					return fmt.Errorf("非法的 extractTo 相对路径: %q", f.ExtractTo)
 				}
 			}
+			if f.Size < 0 {
+				return fmt.Errorf("构建物 %q 的 size 不能为负数", f.URL)
+			}
 			validFiles++
 		}
 		pkg.Artifacts[arch] = grp
@@ -187,9 +190,15 @@ func ParseNativeCatalogIndex(data []byte) (CatalogIndex, error) {
 			if len(entry.Architectures) == 0 {
 				entry.Architectures = entry.Package.AvailableArchitectures()
 			}
+			if entry.Size <= 0 {
+				entry.Size = entry.Package.EstimateSize("")
+			}
 			if entry.CompatStatus == "" {
 				entry.CompatStatus = entry.Package.EffectiveCompatStatus()
 			}
+		}
+		if entry.Size < 0 {
+			entry.Size = 0
 		}
 		if entry.CompatStatus == "" {
 			entry.CompatStatus = CompatStatusFull

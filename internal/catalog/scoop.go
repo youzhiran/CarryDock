@@ -408,6 +408,7 @@ func ParseScoopManifest(data []byte, fallbackName, originRef string) (PackageMan
 		Persist: persistRules,
 		Compat:  compat,
 	}
+	pkg.Categories = InferPackageCategories(pkg)
 	return pkg, nil
 }
 

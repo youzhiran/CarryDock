@@ -69,6 +69,8 @@ const (
 	catalogSortName      catalogSortMode = "name"
 	catalogSortInstalled catalogSortMode = "installed"
 	catalogSortCompat    catalogSortMode = "compat"
+	catalogSortSizeDesc  catalogSortMode = "size_desc"
+	catalogSortSizeAsc   catalogSortMode = "size_asc"
 )
 
 type swSetTabID string
@@ -205,16 +207,18 @@ type launcherViewState struct {
 
 // App 持有 CarryDock 原生 UI 的全部应用状态与核心服务引用。
 type App struct {
-	win         *mygo.Window
-	uiCtxMu     sync.Mutex
-	uiCtx       *ui.Context
-	appIcon     *ui.Bitmap
-	appIconPNG  []byte
-	settingsSvc *settings.Service
-	softwareSvc *software.Service
-	launcherSvc *launcher.Service
-	updaterSvc  *updater.Service
-	catalogSvc  *catalog.Service
+	win                  *mygo.Window
+	windowStateStore     *PortableWindowStateStore
+	windowStateSaveTimer *time.Timer
+	uiCtxMu              sync.Mutex
+	uiCtx                *ui.Context
+	appIcon              *ui.Bitmap
+	appIconPNG           []byte
+	settingsSvc          *settings.Service
+	softwareSvc          *software.Service
+	launcherSvc          *launcher.Service
+	updaterSvc           *updater.Service
+	catalogSvc           *catalog.Service
 
 	// 全局外观与导航状态（信号驱动）
 	lang               *ui.Signal[i18n.Lang]
@@ -647,6 +651,10 @@ type App struct {
 	catalogDetailErr                 string
 	catalogDetailReqSeq              uint64
 	catalogDetailCancel              context.CancelFunc
+	catalogDetailSize                *ui.Signal[int64]
+	catalogDetailSizeProbing         *ui.Signal[bool]
+	catalogDetailSizeReqSeq          uint64
+	catalogDetailSizeCancel          context.CancelFunc
 	catalogStandaloneChecking        bool
 	catalogBundleModalOpen           *ui.Signal[bool]
 	catalogBundlePending             *catalog.InstallBundle
@@ -718,9 +726,41 @@ func New(settingsSvc *settings.Service, softwareSvc *software.Service, updaterSv
 	return a
 }
 
+// SetWindowStateStore 注入便携窗口状态存储，用于在移动/缩放及隐藏托盘前及时持久化窗口位置。
+func (a *App) SetWindowStateStore(store *PortableWindowStateStore) {
+	a.windowStateStore = store
+}
+
+func (a *App) scheduleMainWindowStateSave() {
+	if a.windowStateStore == nil || a.win == nil {
+		return
+	}
+	if a.windowStateSaveTimer != nil {
+		a.windowStateSaveTimer.Stop()
+	}
+	a.windowStateSaveTimer = time.AfterFunc(windowSaveDebounce, func() {
+		a.update(func() {
+			a.flushMainWindowStateNow()
+		})
+	})
+}
+
+func (a *App) flushMainWindowStateNow() {
+	if a.windowStateStore == nil || a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	if !a.win.IsVisible() || a.win.IsMaximized() || a.win.IsFullScreen() || a.win.IsMinimized() {
+		return
+	}
+	a.windowStateStore.UpsertNormalBounds("main", a.win.Bounds(), safeScreenDisplays())
+}
+
 // AttachWindow 绑定主窗口并在启动时加载主页数据与系统字体。
 func (a *App) AttachWindow(win *mygo.Window) {
 	a.win = win
+	ensureWindowInWorkArea(win)
+	win.OnMove(a.scheduleMainWindowStateSave)
+	win.OnResize(a.scheduleMainWindowStateSave)
 	a.applyNativeThemeMode()
 	a.syncWindowTitle()
 	a.loadSystemFontsAsync()

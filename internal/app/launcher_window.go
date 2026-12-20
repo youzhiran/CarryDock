@@ -47,6 +47,7 @@ func (a *App) setupSystemIntegration() {
 
 	// 拦截主窗口关闭事件：选择「最小化到系统托盘」时隐藏主窗口，否则标记退出并完整结束程序
 	a.win.OnClose(func(e *mygo.CloseEvent) {
+		a.flushMainWindowStateNow()
 		a.handleMainWindowClose(e.PreventDefault, a.win.Hide, mygo.App.Quit)
 	})
 
@@ -179,6 +180,7 @@ func (a *App) ShowFloatingLauncher() {
 	}
 	a.ensureLauncherWindow()
 	if a.launcherWin != nil {
+		ensureWindowInWorkArea(a.launcherWin)
 		a.launcherWin.Show()
 		a.launcherWin.Focus()
 	}
@@ -229,6 +231,7 @@ func (a *App) ShowMainWindow() {
 	if a.win.IsMinimized() {
 		a.win.Restore()
 	}
+	ensureWindowInWorkArea(a.win)
 	a.win.Show()
 	a.win.Focus()
 }

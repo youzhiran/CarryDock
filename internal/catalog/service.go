@@ -30,6 +30,7 @@ type CatalogListItem struct {
 	SourceName         string
 	SourceKind         string
 	Entry              CatalogEntry
+	Size               int64
 	Installed          *model.Software
 	InstalledVersion   string
 	UpdateAvailable    bool
@@ -544,6 +545,8 @@ func (s *Service) ListCatalogItems(managed []model.Software) ([]CatalogListItem,
 		}
 	}
 
+	sizeMap := s.store.LoadSizeMap()
+
 	var items []CatalogListItem
 	for _, src := range sources {
 		if !src.Enabled {
@@ -554,6 +557,11 @@ func (s *Service) ListCatalogItems(managed []model.Software) ([]CatalogListItem,
 			continue
 		}
 		for _, entry := range cached.Packages {
+			// 兼容旧版已缓存的 Scoop 索引：无显式分类时自动按规则补齐分类，无需重新联网同步
+			if len(entry.Categories) == 0 && src.Kind == SourceKindScoop {
+				entry.Categories = InferEntryCategories(entry)
+			}
+
 			var installed *model.Software
 			var matchedByName bool
 			pkgKey := strings.ToLower(entry.ID)
@@ -578,11 +586,30 @@ func (s *Service) ListCatalogItems(managed []model.Software) ([]CatalogListItem,
 				}
 			}
 
+			effectiveSize := entry.Size
+			if effectiveSize <= 0 && entry.Package != nil {
+				effectiveSize = entry.Package.EstimateSize("")
+			}
+			if effectiveSize <= 0 {
+				if cachedSz, ok := sizeMap[SizeCacheKey(src.ID, entry.ID)]; ok && cachedSz.Size > 0 {
+					entryVer := strings.TrimSpace(entry.Version)
+					if entryVer == "" || cachedSz.Version == "" || strings.EqualFold(entryVer, cachedSz.Version) {
+						effectiveSize = cachedSz.Size
+					}
+				}
+			}
+			if effectiveSize <= 0 && installed != nil && strings.TrimSpace(installed.ArchivePath) != "" {
+				if info, statErr := os.Stat(installed.ArchivePath); statErr == nil && !info.IsDir() && info.Size() > 0 {
+					effectiveSize = info.Size()
+				}
+			}
+
 			items = append(items, CatalogListItem{
 				SourceID:           src.ID,
 				SourceName:         src.Name,
 				SourceKind:         src.Kind,
 				Entry:              entry,
+				Size:               effectiveSize,
 				Installed:          installed,
 				InstalledVersion:   installedVer,
 				UpdateAvailable:    updateAvail,

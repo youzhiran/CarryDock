@@ -516,10 +516,25 @@ type Strings struct {
 	CatalogBrowseFolder               string
 	CatalogHideToBackground           string
 	CatalogCategoryAll                string
+	CatalogCategoryUncategorized      string
+	CatalogCategoryDevelopment        string
+	CatalogCategoryCLI                string
+	CatalogCategoryNetwork            string
+	CatalogCategoryMedia              string
+	CatalogCategorySystem             string
+	CatalogCategoryUtility            string
+	CatalogCategoryArchive            string
+	CatalogCategoryEditor             string
+	CatalogCategorySecurity           string
+	CatalogCategoryGame               string
 	CatalogSortDefault                string
 	CatalogSortName                   string
 	CatalogSortInstalled              string
 	CatalogSortCompat                 string
+	CatalogSortSizeDesc               string
+	CatalogSortSizeAsc                string
+	CatalogDetailSizeFmt              string
+	CatalogDetailSizeProbing          string
 	CatalogSyncProgressFmt            string
 	CatalogSyncProgressBytesFmt       string
 	CatalogRowActionInstall           string
@@ -1476,10 +1491,25 @@ var zhStrings = Strings{
 	CatalogBrowseFolder:               "选择目录",
 	CatalogHideToBackground:           "后台运行",
 	CatalogCategoryAll:                "全部分类",
+	CatalogCategoryUncategorized:      "未分类",
+	CatalogCategoryDevelopment:        "开发工具",
+	CatalogCategoryCLI:                "命令行终端",
+	CatalogCategoryNetwork:            "网络传输",
+	CatalogCategoryMedia:              "影音图像",
+	CatalogCategorySystem:             "系统工具",
+	CatalogCategoryUtility:            "实用工具",
+	CatalogCategoryArchive:            "压缩备份",
+	CatalogCategoryEditor:             "文本办公",
+	CatalogCategorySecurity:           "安全隐私",
+	CatalogCategoryGame:               "游戏娱乐",
 	CatalogSortDefault:                "默认排序",
 	CatalogSortName:                   "名称 A-Z",
 	CatalogSortInstalled:              "已安装优先",
 	CatalogSortCompat:                 "纯便携优先",
+	CatalogSortSizeDesc:               "体积从大到小",
+	CatalogSortSizeAsc:                "体积从小到大",
+	CatalogDetailSizeFmt:              "安装包 %s",
+	CatalogDetailSizeProbing:          "获取体积中...",
 	CatalogSyncProgressFmt:            "正在同步：%s...",
 	CatalogSyncProgressBytesFmt:       "正在同步：%s（%s）",
 	CatalogRowActionInstall:           "安装",
@@ -2430,10 +2460,25 @@ var enStrings = Strings{
 	CatalogBrowseFolder:               "Folder",
 	CatalogHideToBackground:           "Run in Background",
 	CatalogCategoryAll:                "All Categories",
+	CatalogCategoryUncategorized:      "Uncategorized",
+	CatalogCategoryDevelopment:        "Development",
+	CatalogCategoryCLI:                "CLI & Terminal",
+	CatalogCategoryNetwork:            "Network",
+	CatalogCategoryMedia:              "Media",
+	CatalogCategorySystem:             "System",
+	CatalogCategoryUtility:            "Utilities",
+	CatalogCategoryArchive:            "Archive",
+	CatalogCategoryEditor:             "Editor & Office",
+	CatalogCategorySecurity:           "Security",
+	CatalogCategoryGame:               "Games",
 	CatalogSortDefault:                "Default Sort",
 	CatalogSortName:                   "Name A-Z",
 	CatalogSortInstalled:              "Installed First",
 	CatalogSortCompat:                 "Pure Portable First",
+	CatalogSortSizeDesc:               "Size: Large First",
+	CatalogSortSizeAsc:                "Size: Small First",
+	CatalogDetailSizeFmt:              "Package %s",
+	CatalogDetailSizeProbing:          "Fetching size...",
 	CatalogSyncProgressFmt:            "Syncing: %s...",
 	CatalogSyncProgressBytesFmt:       "Syncing: %s (%s)",
 	CatalogRowActionInstall:           "Install",

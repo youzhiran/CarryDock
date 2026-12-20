@@ -24,11 +24,126 @@ func (a *App) catalogModalsView() {
 	a.catalogBundleModalView()
 }
 
+func (a *App) cancelCatalogDetailSizeProbe() {
+	if a.catalogDetailSizeCancel != nil {
+		a.catalogDetailSizeCancel()
+		a.catalogDetailSizeCancel = nil
+	}
+	a.catalogDetailSizeProbing.Set(false)
+}
+
 func (a *App) cancelCatalogDetailLoad() {
 	if a.catalogDetailCancel != nil {
 		a.catalogDetailCancel()
 		a.catalogDetailCancel = nil
 	}
+	a.cancelCatalogDetailSizeProbe()
+}
+
+func (a *App) applyProbedCatalogItemSize(sourceID, pkgID string, size int64) {
+	if size <= 0 || strings.TrimSpace(pkgID) == "" {
+		return
+	}
+	changed := false
+	for i := range a.catalogItems {
+		it := &a.catalogItems[i]
+		if !strings.EqualFold(it.Entry.ID, pkgID) {
+			continue
+		}
+		if sourceID != "" && it.SourceID != sourceID {
+			continue
+		}
+		if it.Size <= 0 {
+			it.Size = size
+			changed = true
+		}
+	}
+	if changed {
+		a.bumpCatalog()
+	}
+}
+
+func (a *App) refreshCatalogDetailSize(arch string) {
+	a.catalogDetailSizeReqSeq++
+	reqSeq := a.catalogDetailSizeReqSeq
+	a.cancelCatalogDetailSizeProbe()
+
+	pkg := a.catalogDetailPkg
+	if pkg == nil {
+		a.catalogDetailSize.Set(0)
+		return
+	}
+
+	targetArch := strings.TrimSpace(arch)
+	if targetArch == "" {
+		targetArch = strings.TrimSpace(a.catalogDetailArch.Peek())
+	}
+	if targetArch == "" {
+		targetArch = catalog.HostArch()
+	}
+
+	resolvedArch, grp, ok := pkg.ResolveArtifact(targetArch)
+	if !ok || len(grp.Files) == 0 {
+		a.catalogDetailSize.Set(0)
+		return
+	}
+
+	// 1. 优先检查清单是否完整声明了文件大小
+	allDeclared := true
+	var declaredTotal int64
+	for _, f := range grp.Files {
+		if f.Size <= 0 {
+			allDeclared = false
+			break
+		}
+		declaredTotal += f.Size
+	}
+	if allDeclared && declaredTotal > 0 {
+		a.catalogDetailSize.Set(declaredTotal)
+		a.applyProbedCatalogItemSize(a.catalogDetailSourceID, pkg.ID, declaredTotal)
+		return
+	}
+
+	// 2. 查询本地体积缓存或已安装归档体积
+	sourceID := a.catalogDetailSourceID
+	if cached := a.catalogSvc.GetCachedPackageSize(sourceID, pkg.ID, pkg.Version, resolvedArch); cached > 0 {
+		a.catalogDetailSize.Set(cached)
+		a.applyProbedCatalogItemSize(sourceID, pkg.ID, cached)
+		return
+	}
+	if a.catalogDetailInstalled != nil && strings.TrimSpace(a.catalogDetailInstalled.ArchivePath) != "" {
+		if info, err := os.Stat(a.catalogDetailInstalled.ArchivePath); err == nil && !info.IsDir() && info.Size() > 0 {
+			a.catalogDetailSize.Set(info.Size())
+			a.applyProbedCatalogItemSize(sourceID, pkg.ID, info.Size())
+			return
+		}
+	}
+
+	a.catalogDetailSize.Set(0)
+	if pkg.EffectiveCompatStatus() == catalog.CompatStatusUnsupported {
+		return
+	}
+
+	// 3. 后台按需轻量探测远程 Content-Length 并回填列表与缓存
+	ctx, cancel := context.WithCancel(context.Background())
+	a.catalogDetailSizeCancel = cancel
+	a.catalogDetailSizeProbing.Set(true)
+	pkgCopy := *pkg
+
+	a.runAsync(func() {
+		sz, err := a.catalogSvc.ProbePackageSize(ctx, sourceID, pkgCopy, targetArch)
+		a.update(func() {
+			if reqSeq != a.catalogDetailSizeReqSeq {
+				return
+			}
+			a.catalogDetailSizeCancel = nil
+			a.catalogDetailSizeProbing.Set(false)
+			if err == nil && sz > 0 {
+				a.catalogDetailSize.Set(sz)
+				a.applyProbedCatalogItemSize(sourceID, pkgCopy.ID, sz)
+			}
+		})
+	})
 }
 
 func (a *App) initCatalogDetailOptions(pkg *catalog.PackageManifest) {
@@ -63,15 +178,20 @@ func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 
 	if it.Entry.Package != nil {
 		cp := *it.Entry.Package
+		if len(cp.Categories) == 0 && len(it.Entry.Categories) > 0 {
+			cp.Categories = append([]string(nil), it.Entry.Categories...)
+		}
 		a.catalogDetailPkg = &cp
 		a.initCatalogDetailOptions(&cp)
 		a.catalogDetailLoading = false
 		a.catalogDetailModalOpen.Set(true)
+		a.refreshCatalogDetailSize("")
 		a.bumpModal()
 		return
 	}
 
 	a.initCatalogDetailOptions(nil)
+	a.catalogDetailSize.Set(0)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.catalogDetailCancel = cancel
 	a.catalogDetailLoading = true
@@ -90,8 +210,12 @@ func (a *App) openCatalogItemDetail(it catalog.CatalogListItem) {
 				a.catalogDetailErr = err.Error()
 			} else {
 				cp := pkg
+				if len(cp.Categories) == 0 && len(it.Entry.Categories) > 0 {
+					cp.Categories = append([]string(nil), it.Entry.Categories...)
+				}
 				a.catalogDetailPkg = &cp
 				a.initCatalogDetailOptions(&cp)
+				a.refreshCatalogDetailSize("")
 			}
 			a.bumpModal()
 		})
@@ -128,6 +252,7 @@ func (a *App) openCatalogPackageDetail(sourceID, sourceName string, pkg catalog.
 		a.catalogInstallProgress.Set(0)
 	}
 	a.catalogDetailModalOpen.Set(true)
+	a.refreshCatalogDetailSize("")
 	a.bumpModal()
 }
 
@@ -369,7 +494,13 @@ func (a *App) catalogDetailModalView() {
 	ui.Watch(a.catalogDetailModalOpen.Get, func(open, prev bool) {
 		if prev && !open {
 			a.catalogDetailReqSeq++
+			a.catalogDetailSizeReqSeq++
 			a.cancelCatalogDetailLoad()
+		}
+	})
+	ui.Watch(a.catalogDetailArch.Get, func(cur, prev string) {
+		if cur != prev && a.catalogDetailModalOpen.Peek() && a.catalogDetailPkg != nil {
+			a.refreshCatalogDetailSize(cur)
 		}
 	})
 
@@ -427,6 +558,23 @@ func (a *App) catalogDetailModalView() {
 					if a.catalogDetailSourceName != "" {
 						pillBadge(a.catalogDetailSourceName, p.subtleBg, style.Palette.TextMuted)
 					}
+					for i, cat := range pkg.Categories {
+						if i >= 3 {
+							break
+						}
+						if lbl := catalogCategoryDisplayName(cat, tr); lbl != "" {
+							pillBadge(lbl, p.subtleBg, style.Palette.TextMuted)
+						}
+					}
+					ui.Dynamic(func() {
+						sz := a.catalogDetailSize.Get()
+						probing := a.catalogDetailSizeProbing.Get()
+						if sz > 0 {
+							pillBadge(i18n.Fmt(tr.CatalogDetailSizeFmt, formatBytes(sz)), p.subtleBg, style.Palette.TextMuted)
+						} else if probing {
+							pillBadge(tr.CatalogDetailSizeProbing, p.subtleBg, style.Palette.TextMuted)
+						}
+					})
 					if a.catalogDetailInstalled != nil && strings.TrimSpace(a.catalogDetailInstalled.CatalogVersion) == "" {
 						pillBadge(tr.CatalogBadgeInstalledNoVersion, p.warningTint, style.Palette.Warning)
 					}

@@ -64,6 +64,7 @@ type ArtifactFile struct {
 	URL        string `json:"url"`
 	Filename   string `json:"filename,omitempty"`
 	Hash       string `json:"hash,omitempty"`
+	Size       int64  `json:"size,omitempty"`
 	Packer     string `json:"packer,omitempty"`
 	ExtractDir string `json:"extractDir,omitempty"`
 	ExtractTo  string `json:"extractTo,omitempty"`
@@ -157,6 +158,7 @@ type CatalogEntry struct {
 	Categories    []string         `json:"categories,omitempty"`
 	Tags          []string         `json:"tags,omitempty"`
 	Architectures []string         `json:"architectures,omitempty"`
+	Size          int64            `json:"size,omitempty"`
 	Manifest      string           `json:"manifest,omitempty"`
 	Package       *PackageManifest `json:"package,omitempty"`
 	CompatStatus  string           `json:"compatStatus,omitempty"`
@@ -316,6 +318,21 @@ func (p *PackageManifest) PersistPathStrings() []string {
 	return out
 }
 
+// EstimateSize 返回指定目标架构下清单声明的下载文件总字节数；若均未声明则返回 0。
+func (p *PackageManifest) EstimateSize(targetArch string) int64 {
+	_, grp, ok := p.ResolveArtifact(targetArch)
+	if !ok || len(grp.Files) == 0 {
+		return 0
+	}
+	var total int64
+	for _, f := range grp.Files {
+		if f.Size > 0 {
+			total += f.Size
+		}
+	}
+	return total
+}
+
 // ToCatalogEntry 将完整 PackageManifest 转换为带内联清单的索引摘要项。
 func (p PackageManifest) ToCatalogEntry(inline bool) CatalogEntry {
 	summary := strings.TrimSpace(p.Summary)
@@ -335,6 +352,7 @@ func (p PackageManifest) ToCatalogEntry(inline bool) CatalogEntry {
 		Categories:    slices.Clone(p.Categories),
 		Tags:          slices.Clone(p.Tags),
 		Architectures: p.AvailableArchitectures(),
+		Size:          p.EstimateSize(""),
 		CompatStatus:  p.EffectiveCompatStatus(),
 	}
 	if inline {

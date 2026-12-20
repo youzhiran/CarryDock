@@ -46,6 +46,7 @@
                 "url": { "type": "string", "minLength": 1 },
                 "filename": { "type": "string" },
                 "hash": { "type": "string" },
+                "size": { "type": "integer", "minimum": 0 },
                 "packer": {
                   "type": "string",
                   "enum": ["", "auto", "zip", "7z", "rar", "tar", "tar.gz", "tar.bz2", "tar.xz", "gz", "bz2", "xz", "sfx", "exe", "copy"]

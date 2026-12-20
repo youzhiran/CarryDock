@@ -205,6 +205,8 @@ func (a *App) initSignals() {
 	a.catalogDetailRetainArchive = ui.NewSignal(true)
 	a.catalogDetailBackupBeforeUpgrade = ui.NewSignal(false)
 	a.catalogDetailIncludePre = ui.NewSignal(false)
+	a.catalogDetailSize = ui.NewSignal[int64](0)
+	a.catalogDetailSizeProbing = ui.NewSignal(false)
 	a.catalogBundleModalOpen = ui.NewSignal(false)
 	a.catalogInstallStatus = ui.NewSignal("")
 	a.catalogInstallProgress = ui.NewSignal(0.0)
