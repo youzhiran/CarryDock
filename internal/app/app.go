@@ -893,15 +893,6 @@ func (a *App) invalidateBothWindows() {
 	// 1.0 由共享信号自动通知主窗口与悬浮启动器窗口，无需手动 Invalidate。
 }
 
-func (a *App) toast(title, desc string) {
-	a.pendingToasts = append(a.pendingToasts, ui.Toast{
-		Title:       title,
-		Description: desc,
-		Timeout:     3500 * time.Millisecond,
-	})
-	bumpSig(a.toastSeq)
-}
-
 func (a *App) showInfo(title, body string) {
 	a.infoModalTitle = title
 	a.infoModalBody = body
@@ -1140,7 +1131,8 @@ func (a *App) View() {
 		a.applyThemeEffect(c)
 	})
 
-	// 2. 派发后台入队的 Toast（通过 Watch 的 apply 阶段调用 AddToast，避免在 Effect 追踪期写入内部信号）
+	// 2. 自定义 Toast 样式视口并派发后台入队的 Toast（通过 Watch 的 apply 阶段调用 AddToast，避免在 Effect 追踪期写入内部信号）
+	a.setupToastViewport()
 	ui.Watch(a.toastSeq.Get, func(_, _ uint64) {
 		if len(a.pendingToasts) == 0 {
 			return
@@ -1792,7 +1784,7 @@ func (a *App) logAndToastError(title string, err error) {
 		return
 	}
 	logger.Error("%s: %v", title, err)
-	a.toast(title, err.Error())
+	a.toastTyped(toastTypeError, title, err.Error())
 }
 
 func (a *App) openDirectoryAsync(dirPath string) {

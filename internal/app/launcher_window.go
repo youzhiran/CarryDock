@@ -321,6 +321,7 @@ func (a *App) LauncherOverlayView() {
 	ui.Effect(func() {
 		a.applyThemeEffect(c)
 	})
+	a.setupToastViewport()
 
 	vib := c.Vibrancy()
 	sizeR := c.Size()

@@ -37,6 +37,7 @@ type Strings struct {
 	Edit         string
 	Confirm      string
 	Close        string
+	ToastDismiss string
 	OK           string
 	Yes          string
 	No           string
@@ -703,27 +704,50 @@ type Strings struct {
 	ChangelogCollapseAll           string
 
 	// Developer Options
-	DevTitle            string
-	DevHint             string
-	DevIconTest         string
-	DevIconTestHint     string
-	DevExtractFailed    string
-	DevExtractFailedMsg string
-	DevFileName         string
-	DevFileDesc         string
-	DevFileVersion      string
-	DevMethod1          string
-	DevMethod1Desc      string
-	DevMethod2          string
-	DevMethod2Desc      string
-	DevMethod3          string
-	DevMethod3Desc      string
-	DevButtonWithIcon   string
-	DevIconHint         string
-	DevHide             string
-	DevHiddenFeature    string
-	DevHiddenFeatureMsg string
-	DevHiddenButton     string
+	DevTitle                 string
+	DevHint                  string
+	DevIconTest              string
+	DevIconTestHint          string
+	DevToastTest             string
+	DevToastTestHint         string
+	DevToastBtnSuccess       string
+	DevToastBtnInfo          string
+	DevToastBtnWarning       string
+	DevToastBtnError         string
+	DevToastBtnSingle        string
+	DevToastBtnAction        string
+	DevToastBtnLong          string
+	DevToastBtnStack         string
+	DevToastBtnClear         string
+	DevToastInfoTitle        string
+	DevToastSuccessMsg       string
+	DevToastInfoMsg          string
+	DevToastWarningMsg       string
+	DevToastErrorMsg         string
+	DevToastSingleTitle      string
+	DevToastActionTitle      string
+	DevToastActionMsg        string
+	DevToastActionBtn        string
+	DevToastActionClickedMsg string
+	DevToastLongTitle        string
+	DevToastLongMsg          string
+	DevExtractFailed         string
+	DevExtractFailedMsg      string
+	DevFileName              string
+	DevFileDesc              string
+	DevFileVersion           string
+	DevMethod1               string
+	DevMethod1Desc           string
+	DevMethod2               string
+	DevMethod2Desc           string
+	DevMethod3               string
+	DevMethod3Desc           string
+	DevButtonWithIcon        string
+	DevIconHint              string
+	DevHide                  string
+	DevHiddenFeature         string
+	DevHiddenFeatureMsg      string
+	DevHiddenButton          string
 
 	// Tile Launcher
 	NavLauncher                        string
@@ -986,6 +1010,7 @@ var zhStrings = Strings{
 	Edit:         "编辑",
 	Confirm:      "确认",
 	Close:        "关闭",
+	ToastDismiss: "关闭提示",
 	OK:           "确定",
 	Yes:          "是",
 	No:           "否",
@@ -1636,27 +1661,50 @@ var zhStrings = Strings{
 	ChangelogExpandAll:             "全部展开",
 	ChangelogCollapseAll:           "全部折叠",
 
-	DevTitle:            "开发者选项",
-	DevHint:             "隐藏调试页面，用于测试可执行文件图标和元信息提取。",
-	DevIconTest:         "图标提取测试",
-	DevIconTestHint:     "选择一个 .exe / .lnk / .ico 文件，验证图标、文件说明和原生版本号提取效果。",
-	DevExtractFailed:    "提取失败",
-	DevExtractFailedMsg: "无法从所选文件中提取图标。",
-	DevFileName:         "文件：",
-	DevFileDesc:         "文件说明：",
-	DevFileVersion:      "文件版本：",
-	DevMethod1:          "32 × 32 图标预览",
-	DevMethod1Desc:      "列表视图标准图标尺寸",
-	DevMethod2:          "64 × 64 图标预览",
-	DevMethod2Desc:      "网格视图大图标尺寸",
-	DevMethod3:          "按钮组合预览",
-	DevMethod3Desc:      "图标与原生按钮组件结合渲染效果",
-	DevButtonWithIcon:   "带图标按钮",
-	DevIconHint:         "以上图标由 Windows 原生 API / Shell 提取后经 MyGo GPU 渲染管线绘制。",
-	DevHide:             "隐藏开发者选项",
-	DevHiddenFeature:    "隐藏功能",
-	DevHiddenFeatureMsg: "这是一个保留的调试彩蛋入口。",
-	DevHiddenButton:     "彩蛋",
+	DevTitle:                 "开发者选项",
+	DevHint:                  "隐藏调试页面，用于测试可执行文件图标和元信息提取。",
+	DevIconTest:              "图标提取测试",
+	DevIconTestHint:          "选择一个 .exe / .lnk / .ico 文件，验证图标、文件说明和原生版本号提取效果。",
+	DevToastTest:             "Toast 提示样式测试",
+	DevToastTestHint:         "预览各类 Toast 通知的语义图标徽章、边框层次、单/多行排版、动作按钮、多条堆叠与进出场动效。",
+	DevToastBtnSuccess:       "成功提示",
+	DevToastBtnInfo:          "普通提示",
+	DevToastBtnWarning:       "警告提示",
+	DevToastBtnError:         "错误提示",
+	DevToastBtnSingle:        "单行简洁",
+	DevToastBtnAction:        "带动作按钮",
+	DevToastBtnLong:          "长文本换行",
+	DevToastBtnStack:         "堆叠 3 条",
+	DevToastBtnClear:         "关闭全部",
+	DevToastInfoTitle:        "提示",
+	DevToastSuccessMsg:       "配置已成功保存并应用到当前工作区。",
+	DevToastInfoMsg:          "这是一条普通信息通知，用于呈现一般状态变更与常规反馈。",
+	DevToastWarningMsg:       "检测到目标程序仍在后台运行，部分设置将在重新启动后生效。",
+	DevToastErrorMsg:         "连接远程软件源失败：请求超时，请检查网络连接或代理配置。",
+	DevToastSingleTitle:      "已复制到剪贴板",
+	DevToastActionTitle:      "已归档软件",
+	DevToastActionMsg:        "CarryDock Demo 已移入归档列表，可随时撤销。",
+	DevToastActionBtn:        "撤销",
+	DevToastActionClickedMsg: "已触发 Toast 动作按钮回调。",
+	DevToastLongTitle:        "长文本换行测试",
+	DevToastLongMsg:          "这是一段较长的说明文本，用于检验 Toast 卡片达到最大宽度后的自动换行效果、图标徽章与关闭按钮的顶部对齐以及整体视觉留白。",
+	DevExtractFailed:         "提取失败",
+	DevExtractFailedMsg:      "无法从所选文件中提取图标。",
+	DevFileName:              "文件：",
+	DevFileDesc:              "文件说明：",
+	DevFileVersion:           "文件版本：",
+	DevMethod1:               "32 × 32 图标预览",
+	DevMethod1Desc:           "列表视图标准图标尺寸",
+	DevMethod2:               "64 × 64 图标预览",
+	DevMethod2Desc:           "网格视图大图标尺寸",
+	DevMethod3:               "按钮组合预览",
+	DevMethod3Desc:           "图标与原生按钮组件结合渲染效果",
+	DevButtonWithIcon:        "带图标按钮",
+	DevIconHint:              "以上图标由 Windows 原生 API / Shell 提取后经 MyGo GPU 渲染管线绘制。",
+	DevHide:                  "隐藏开发者选项",
+	DevHiddenFeature:         "隐藏功能",
+	DevHiddenFeatureMsg:      "这是一个保留的调试彩蛋入口。",
+	DevHiddenButton:          "彩蛋",
 
 	// Tile Launcher
 	NavLauncher:                        "启动器",
@@ -1916,6 +1964,7 @@ var enStrings = Strings{
 	Edit:         "Edit",
 	Confirm:      "Confirm",
 	Close:        "Close",
+	ToastDismiss: "Dismiss notification",
 	OK:           "OK",
 	Yes:          "Yes",
 	No:           "No",
@@ -2566,27 +2615,50 @@ var enStrings = Strings{
 	ChangelogExpandAll:             "Expand All",
 	ChangelogCollapseAll:           "Collapse All",
 
-	DevTitle:            "Developer Options",
-	DevHint:             "Hidden debug screen for testing executable icon and metadata extraction.",
-	DevIconTest:         "Icon Extraction Test",
-	DevIconTestHint:     "Pick an .exe, .lnk, or .ico file to inspect icon, file description, and native version extraction.",
-	DevExtractFailed:    "Extraction Failed",
-	DevExtractFailedMsg: "Could not extract an icon from the selected file.",
-	DevFileName:         "File: ",
-	DevFileDesc:         "Description: ",
-	DevFileVersion:      "Version: ",
-	DevMethod1:          "32 × 32 Preview",
-	DevMethod1Desc:      "Standard list view icon size",
-	DevMethod2:          "64 × 64 Preview",
-	DevMethod2Desc:      "Grid view large icon size",
-	DevMethod3:          "Button Preview",
-	DevMethod3Desc:      "Icon rendered inside native buttons",
-	DevButtonWithIcon:   "Button",
-	DevIconHint:         "Icons above are extracted via Windows native API / Shell and drawn on GPU.",
-	DevHide:             "Hide Developer Options",
-	DevHiddenFeature:    "Hidden Feature",
-	DevHiddenFeatureMsg: "A placeholder easter egg entry.",
-	DevHiddenButton:     "Hidden",
+	DevTitle:                 "Developer Options",
+	DevHint:                  "Hidden debug screen for testing executable icon and metadata extraction.",
+	DevIconTest:              "Icon Extraction Test",
+	DevIconTestHint:          "Pick an .exe, .lnk, or .ico file to inspect icon, file description, and native version extraction.",
+	DevToastTest:             "Toast Notification UI Test",
+	DevToastTestHint:         "Preview semantic icon badges, border accents, single/multi-line layout, action buttons, stacking, and enter/exit transitions.",
+	DevToastBtnSuccess:       "Success",
+	DevToastBtnInfo:          "Info",
+	DevToastBtnWarning:       "Warning",
+	DevToastBtnError:         "Error",
+	DevToastBtnSingle:        "Single-line",
+	DevToastBtnAction:        "With Action",
+	DevToastBtnLong:          "Long Wrap",
+	DevToastBtnStack:         "Stack x3",
+	DevToastBtnClear:         "Clear All",
+	DevToastInfoTitle:        "Notice",
+	DevToastSuccessMsg:       "Settings have been saved and applied to the workspace.",
+	DevToastInfoMsg:          "This is an informational toast for general status updates and routine feedback.",
+	DevToastWarningMsg:       "Target process is still running in the background; some changes apply after restart.",
+	DevToastErrorMsg:         "Failed to reach remote catalog source: request timed out. Please check your network or proxy.",
+	DevToastSingleTitle:      "Copied to clipboard",
+	DevToastActionTitle:      "Software Archived",
+	DevToastActionMsg:        "CarryDock Demo was moved to archives. You can undo this action.",
+	DevToastActionBtn:        "Undo",
+	DevToastActionClickedMsg: "Toast action button callback triggered.",
+	DevToastLongTitle:        "Long Text Wrapping Test",
+	DevToastLongMsg:          "This is an intentionally long description to verify automatic wrapping at max card width, top alignment of the semantic icon badge and dismiss button, and overall breathing room.",
+	DevExtractFailed:         "Extraction Failed",
+	DevExtractFailedMsg:      "Could not extract an icon from the selected file.",
+	DevFileName:              "File: ",
+	DevFileDesc:              "Description: ",
+	DevFileVersion:           "Version: ",
+	DevMethod1:               "32 × 32 Preview",
+	DevMethod1Desc:           "Standard list view icon size",
+	DevMethod2:               "64 × 64 Preview",
+	DevMethod2Desc:           "Grid view large icon size",
+	DevMethod3:               "Button Preview",
+	DevMethod3Desc:           "Icon rendered inside native buttons",
+	DevButtonWithIcon:        "Button",
+	DevIconHint:              "Icons above are extracted via Windows native API / Shell and drawn on GPU.",
+	DevHide:                  "Hide Developer Options",
+	DevHiddenFeature:         "Hidden Feature",
+	DevHiddenFeatureMsg:      "A placeholder easter egg entry.",
+	DevHiddenButton:          "Hidden",
 
 	// Tile Launcher
 	NavLauncher:                        "Launcher",
