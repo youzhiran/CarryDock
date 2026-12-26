@@ -562,6 +562,7 @@ func TestSoftwareContextMenuIcons(t *testing.T) {
 		{"menuIconSliders", menuIconSliders},
 		{"menuIconPathEnv", menuIconPathEnv},
 		{"menuIconMainExe", menuIconMainExe},
+		{"menuIconAdminShield", menuIconAdminShield},
 	}
 	for _, tc := range menuIcons {
 		if tc.icon == nil {

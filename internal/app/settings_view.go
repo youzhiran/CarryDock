@@ -85,6 +85,8 @@ func (a *App) loadSettingsSnapshot() {
 	a.setLauncherHideOnLaunch.Set(a.settingsSvc.GetLauncherHideOnLaunch())
 	a.setLauncherHideOnBlur.Set(a.settingsSvc.GetLauncherHideOnBlur())
 	a.setCloseToTray.Set(a.settingsSvc.GetCloseToTray())
+	a.setAutoStart.Set(a.settingsSvc.GetAutoStart())
+	a.setAutoStartSilent.Set(a.settingsSvc.GetAutoStartSilent())
 	a.setLauncherGridCols = a.settingsSvc.GetLauncherGridCols()
 
 	a.bumpSettings()
@@ -688,6 +690,95 @@ func (a *App) settingsStorageCardView() {
 			ui.Button(tr.SettingsOpenFileLocation).Key("set-open-cfg").OnClick(func() {
 				a.revealInExplorerAsync(a.setConfigFilePath, true)
 			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 便携数据与配置快照（一键导出 / 还原）
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsSnapshotTitle).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsSnapshotDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Row().Style(style.Gap(8), style.NoShrink(true)).Children(func() {
+				ui.Button(tr.SettingsSnapshotExport).Key("set-snapshot-export").OnClick(func() {
+					a.startExportPortableSnapshot()
+				})
+				ui.Button(tr.SettingsSnapshotImport).Key("set-snapshot-import").OnClick(func() {
+					a.startImportPortableSnapshot()
+				})
+			})
+		})
+	})
+}
+
+func (a *App) startExportPortableSnapshot() {
+	if a.win == nil {
+		return
+	}
+	tr := a.tr()
+	defaultName := fmt.Sprintf("CarryDock-Snapshot-%s.zip", time.Now().Format("20060102-150405"))
+	a.runAsync(func() {
+		savePath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      a.win,
+			Title:       tr.SettingsSnapshotPickSaveTitle,
+			DefaultPath: defaultName,
+			Filters: []mygo.FileFilter{
+				{Name: "ZIP", Extensions: []string{"zip"}},
+			},
+		})
+		if err != nil || strings.TrimSpace(savePath) == "" {
+			return
+		}
+		a.update(func() {
+			a.busyMsg = tr.SettingsSnapshotExporting
+			a.busyOpen.Set(true)
+			a.bumpModal()
+		})
+		sum, expErr := a.softwareSvc.ExportPortableDataSnapshot(savePath)
+		a.update(func() {
+			a.busyOpen.Set(false)
+			a.bumpModal()
+			if expErr != nil {
+				a.showInfo(tr.Error, expErr.Error())
+				return
+			}
+			a.toast(tr.Success, i18n.Fmt(tr.SettingsSnapshotExportDoneFmt, sum.TotalApps, sum.PortableDirCount, sum.PersistItemCount))
+		})
+	})
+}
+
+func (a *App) startImportPortableSnapshot() {
+	if a.win == nil {
+		return
+	}
+	tr := a.tr()
+	a.runAsync(func() {
+		files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent: a.win,
+			Title:  tr.SettingsSnapshotPickOpenTitle,
+			Filters: []mygo.FileFilter{
+				{Name: "ZIP", Extensions: []string{"zip"}},
+			},
+		})
+		if err != nil || len(files) == 0 || strings.TrimSpace(files[0]) == "" {
+			return
+		}
+		a.update(func() {
+			a.busyMsg = tr.SettingsSnapshotImporting
+			a.busyOpen.Set(true)
+			a.bumpModal()
+		})
+		sum, impErr := a.softwareSvc.ImportPortableDataSnapshot(files[0])
+		a.update(func() {
+			a.busyOpen.Set(false)
+			a.bumpModal()
+			if impErr != nil {
+				a.showInfo(tr.Error, impErr.Error())
+				return
+			}
+			a.toast(tr.Success, i18n.Fmt(tr.SettingsSnapshotImportDoneFmt, sum.TotalApps, sum.PortableDirCount, sum.PersistItemCount, sum.SkippedApps))
+			a.reloadHome()
 		})
 	})
 }
@@ -2356,6 +2447,53 @@ func (a *App) launcherSettingsCardView() {
 						}
 					})
 				})
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 开机自动启动（默认关闭）与静默启动到托盘
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsAutoStart).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsAutoStartDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setAutoStart, "").Key("set-auto-start").
+				Label(tr.SettingsAutoStart).
+				OnChange(func() {
+					enabled := a.setAutoStart.Peek()
+					silent := a.setAutoStartSilent.Peek()
+					if err := winutil.SetAutoStart(enabled, "", silent); err != nil {
+						a.setAutoStart.Set(!enabled)
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					_ = a.settingsSvc.SaveAutoStart(enabled)
+					if enabled {
+						a.toast(tr.Success, tr.SettingsAutoStartEnabledToast)
+					} else {
+						a.toast(tr.Success, tr.SettingsAutoStartDisabledToast)
+					}
+				})
+		})
+
+		ui.Show(a.setAutoStart, func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Padding(0, 0, 0, 12)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(tr.SettingsAutoStartSilent).Style(style.FontSize(13), style.FontWeight(style.Bold))
+					ui.Text(tr.SettingsAutoStartSilentDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				})
+				ui.Switch(a.setAutoStartSilent, "").Key("set-auto-start-silent").
+					Label(tr.SettingsAutoStartSilent).
+					OnChange(func() {
+						silent := a.setAutoStartSilent.Peek()
+						if err := winutil.SetAutoStart(true, "", silent); err != nil {
+							a.setAutoStartSilent.Set(!silent)
+							a.logAndToastError(tr.Error, err)
+							return
+						}
+						_ = a.settingsSvc.SaveAutoStartSilent(silent)
+					})
 			})
 		})
 

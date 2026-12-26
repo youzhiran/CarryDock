@@ -41,6 +41,8 @@ type PackageUpdateHit struct {
 	CurrentVersion   string
 	UpdatedManifest  PackageManifest
 	MatchedHashCheck bool
+	ReleaseNotes     string
+	ReleaseURL       string
 }
 
 // CheckPackageUpdate 使用清单声明的 update.githubRelease / assetPattern 探测独立单软件包的 GitHub 最新版本。
@@ -177,6 +179,8 @@ func (s *Service) CheckPackageUpdateWithOptions(ctx context.Context, pkg Package
 	}}
 	newArtifacts[targetArch] = prevGroup
 	updated.Artifacts = newArtifacts
+	updated.LatestReleaseNotes = strings.TrimSpace(rel.Body)
+	updated.LatestReleaseURL = strings.TrimSpace(rel.HTMLURL)
 	return &updated, true, nil
 }
 
@@ -287,6 +291,8 @@ func (s *Service) CheckStandalonePackageUpdates(ctx context.Context, managed []m
 					CurrentVersion:   strings.TrimSpace(c.sw.CatalogVersion),
 					UpdatedManifest:  *updated,
 					MatchedHashCheck: updated.HasAllHashes(HostArch()),
+					ReleaseNotes:     updated.LatestReleaseNotes,
+					ReleaseURL:       updated.LatestReleaseURL,
 				})
 			}
 		}()

@@ -100,16 +100,42 @@ func (a *App) reloadHomeInternal(forceClearCaches, inspectMaintenance bool) {
 
 func (a *App) filteredSoftware(items []model.Software) []model.Software {
 	q := strings.ToLower(strings.TrimSpace(a.searchQuery.Peek()))
-	if q == "" {
+	tagFilter := strings.TrimSpace(a.homeTagFilter)
+	if q == "" && tagFilter == "" {
 		return items
 	}
 	out := make([]model.Software, 0, len(items))
 	for _, sw := range items {
+		if tagFilter != "" {
+			hasTag := false
+			for _, t := range sw.Tags {
+				if strings.EqualFold(t, tagFilter) {
+					hasTag = true
+					break
+				}
+			}
+			if !hasTag {
+				continue
+			}
+		}
+		if q == "" {
+			out = append(out, sw)
+			continue
+		}
 		dispName := a.displayNameFor(sw)
 		ver := strings.ToLower(a.versionFor(sw))
 		verBadge := strings.ToLower(formatVersionBadge(ver))
-		if pinyin.Matches(dispName, q) ||
+		tagMatched := false
+		for _, t := range sw.Tags {
+			if pinyin.Matches(t, q) {
+				tagMatched = true
+				break
+			}
+		}
+		if tagMatched ||
+			pinyin.Matches(dispName, q) ||
 			pinyin.Matches(sw.Name, q) ||
+			pinyin.Matches(sw.Notes, q) ||
 			pinyin.Matches(sw.InstallPath, q) ||
 			pinyin.Matches(sw.ExternalRoot, q) ||
 			pinyin.Matches(filepath.Base(sw.ExecutablePath), q) ||
@@ -118,6 +144,64 @@ func (a *App) filteredSoftware(items []model.Software) []model.Software {
 		}
 	}
 	return out
+}
+
+func (a *App) collectAllHomeTags() []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for _, sw := range a.managed {
+		for _, t := range sw.Tags {
+			trimmed := strings.TrimSpace(t)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToLower(trimmed)
+			if _, ok := seen[key]; !ok {
+				seen[key] = struct{}{}
+				out = append(out, trimmed)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i]) < strings.ToLower(out[j])
+	})
+	return out
+}
+
+func (a *App) sortHomeSoftware(items []model.Software) []model.Software {
+	if a.homeSort == "" || a.homeSort == homeSortDefault || len(items) <= 1 {
+		return items
+	}
+	sorted := slices.Clone(items)
+	switch a.homeSort {
+	case homeSortRecent:
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].LastLaunchedAt != sorted[j].LastLaunchedAt {
+				return sorted[i].LastLaunchedAt > sorted[j].LastLaunchedAt
+			}
+			return sorted[i].SortOrder < sorted[j].SortOrder
+		})
+	case homeSortFrequent:
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].LaunchCount != sorted[j].LaunchCount {
+				return sorted[i].LaunchCount > sorted[j].LaunchCount
+			}
+			if sorted[i].LastLaunchedAt != sorted[j].LastLaunchedAt {
+				return sorted[i].LastLaunchedAt > sorted[j].LastLaunchedAt
+			}
+			return sorted[i].SortOrder < sorted[j].SortOrder
+		})
+	case homeSortName:
+		sort.SliceStable(sorted, func(i, j int) bool {
+			ni := strings.ToLower(a.displayNameFor(sorted[i]))
+			nj := strings.ToLower(a.displayNameFor(sorted[j]))
+			if ni != nj {
+				return ni < nj
+			}
+			return sorted[i].SortOrder < sorted[j].SortOrder
+		})
+	}
+	return sorted
 }
 
 func (a *App) homeView() {
@@ -795,6 +879,58 @@ func (a *App) homeFilterBar() {
 						a.bumpHome()
 					})
 				}
+				if allTags := a.collectAllHomeTags(); len(allTags) > 0 {
+					tagBtnLabel := tr.HomeAllTags
+					if a.homeTagFilter != "" {
+						tagBtnLabel = i18n.Fmt(tr.HomeTagFilterFmt, a.homeTagFilter)
+					}
+					tagsCopy := allTags
+					ui.PopoverMenuButton(tagBtnLabel, func(m *ui.Menu) {
+						m.Item(tr.HomeAllTags).Radio(a.homeTagFilter == "").OnClick(func() {
+							a.homeTagFilter = ""
+							a.bumpHome()
+						})
+						m.Separator()
+						for _, tg := range tagsCopy {
+							tgCopy := tg
+							m.Item(tgCopy).Radio(strings.EqualFold(a.homeTagFilter, tgCopy)).OnClick(func() {
+								a.homeTagFilter = tgCopy
+								a.bumpHome()
+							})
+						}
+					}, ui.PopoverMenuButtonOptions{
+						Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+					})
+				}
+				sortLabel := tr.HomeSortDefault
+				switch a.homeSort {
+				case homeSortRecent:
+					sortLabel = tr.HomeSortRecent
+				case homeSortFrequent:
+					sortLabel = tr.HomeSortFrequent
+				case homeSortName:
+					sortLabel = tr.HomeSortName
+				}
+				ui.PopoverMenuButton(sortLabel, func(m *ui.Menu) {
+					m.Item(tr.HomeSortDefault).Radio(a.homeSort == "" || a.homeSort == homeSortDefault).OnClick(func() {
+						a.homeSort = homeSortDefault
+						a.bumpHome()
+					})
+					m.Item(tr.HomeSortRecent).Radio(a.homeSort == homeSortRecent).OnClick(func() {
+						a.homeSort = homeSortRecent
+						a.bumpHome()
+					})
+					m.Item(tr.HomeSortFrequent).Radio(a.homeSort == homeSortFrequent).OnClick(func() {
+						a.homeSort = homeSortFrequent
+						a.bumpHome()
+					})
+					m.Item(tr.HomeSortName).Radio(a.homeSort == homeSortName).OnClick(func() {
+						a.homeSort = homeSortName
+						a.bumpHome()
+					})
+				}, ui.PopoverMenuButtonOptions{
+					Placement: ui.Placement{Side: ui.SideBottom, Align: style.End},
+				})
 			})
 		})
 	})
@@ -809,7 +945,7 @@ func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
 				normal = append(normal, sw)
 			}
 		}
-		managed = a.filteredSoftware(normal)
+		managed = a.sortHomeSoftware(a.filteredSoftware(normal))
 	case homeFilterExternal:
 		var ext []model.Software
 		for _, sw := range a.managed {
@@ -821,11 +957,11 @@ func (a *App) visibleHomeItems() (managed, unmanaged []model.Software) {
 			}
 			ext = append(ext, sw)
 		}
-		managed = a.filteredSoftware(ext)
+		managed = a.sortHomeSoftware(a.filteredSoftware(ext))
 	case homeFilterUnmanaged:
 		unmanaged = a.filteredSoftware(a.unmanaged)
 	default:
-		managed = a.filteredSoftware(a.managed)
+		managed = a.sortHomeSoftware(a.filteredSoftware(a.managed))
 		unmanaged = a.filteredSoftware(a.unmanaged)
 	}
 	return managed, unmanaged
@@ -1308,6 +1444,12 @@ func (a *App) softwareListRow(sw model.Software, batchMode bool) {
 					if statusBadge != "" {
 						pillBadge(statusBadge, p.warningTint, style.Palette.Warning)
 					}
+					for i, tg := range sw.Tags {
+						if i >= 3 {
+							break
+						}
+						pillBadge("#"+tg, p.subtleBg, style.Palette.TextMuted)
+					}
 					if sw.Status == model.StatusManaged {
 						if sw.IsExternal {
 							pillBadgeWithTip(tr.HomeExternalBadge, p.accentTint, style.Palette.Accent, externalTooltip(sw, tr))
@@ -1330,6 +1472,9 @@ func (a *App) softwareListRow(sw model.Software, batchMode bool) {
 								statusPill(iconRestore, bakColor, bakTip)
 							})
 						}
+					}
+					if sw.RunAsAdmin {
+						statusPill(iconAdminShield, style.Palette.Warning, tr.TileRunAsAdminTip)
 					}
 					if len(sw.PathEntries) > 0 {
 						pillBadgeWithTip(tr.TilePathBadge, p.successTint, style.Palette.Success,
@@ -1590,6 +1735,9 @@ func (a *App) softwareGridCard(sw model.Software, batchMode bool) {
 					statusMiniPill(iconRestore, bakColor, bakTip)
 				}
 
+				if sw.RunAsAdmin {
+					statusMiniPill(iconAdminShield, style.Palette.Warning, tr.TileRunAsAdminTip)
+				}
 				if sw.PortableData {
 					pdDir := a.softwareSvc.ResolvePortableDataDir(sw)
 					statusMiniPill(iconShield, style.Palette.Success, i18n.Fmt(tr.TilePortableTooltipFmt, pdDir))
@@ -1654,6 +1802,9 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		m.Item(tr.Open).Icon(menuIconPlay).OnClick(func() {
 			a.launchSoftware(swCopy, "")
 		})
+		m.Item(tr.TileRunAsAdmin).Icon(menuIconAdminShield).OnClick(func() {
+			a.launchSoftwareAsAdmin(swCopy)
+		})
 		cachedAlts := a.cachedAltExecutables(swCopy)
 		if len(swCopy.LaunchPresets) > 0 || len(cachedAlts) > 0 {
 			presetsCopy := slices.Clone(swCopy.LaunchPresets)
@@ -1679,6 +1830,9 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 		})
 		m.Item(tr.TileAddToStartMenu).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).OnClick(func() {
 			a.runAddToStartMenu(swCopy)
+		})
+		m.Item(tr.TileAddToDesktop).Icon(menuIconPin).Disabled(swCopy.ExecutablePath == "" || !swCopy.InstallExists).OnClick(func() {
+			a.runAddToDesktop(swCopy)
 		})
 		if !swCopy.IsExternal && !swCopy.InstallExists && (swCopy.ArchiveExists || swCopy.IsBackupArchive) {
 			m.Item(tr.HomeRehost).Icon(menuIconRefresh).OnClick(func() {
@@ -2001,6 +2155,12 @@ func (a *App) launchSoftware(sw model.Software, altExePath string) {
 	a.launchSoftwareWithArgs(sw, target, args, "")
 }
 
+func (a *App) launchSoftwareAsAdmin(sw model.Software) {
+	swCopy := sw
+	swCopy.RunAsAdmin = true
+	a.launchSoftwareWithArgs(swCopy, swCopy.ExecutablePath, swCopy.LaunchArgs, "")
+}
+
 func (a *App) launchSoftwareWithPreset(sw model.Software, preset model.LaunchPreset) {
 	targetExe := software.ResolveSoftwareExecutablePath(sw, preset.ExecutablePath)
 	a.launchSoftwareWithArgs(sw, targetExe, preset.Args, preset.Name)
@@ -2028,7 +2188,10 @@ func (a *App) launchSoftwareWithArgs(sw model.Software, target, args, presetName
 			return
 		}
 	}
-	portableDir := a.softwareSvc.ResolvePortableDataDir(sw)
+	portableDir := ""
+	if !sw.RunAsAdmin {
+		portableDir = a.softwareSvc.ResolvePortableDataDir(sw)
+	}
 	if portableDir != "" {
 		if staleProcs := a.detectStaleBackgroundProcsForIsolatedLaunch(sw, target, portableDir); len(staleProcs) > 0 {
 			a.portableRunningSw = sw
@@ -2058,6 +2221,8 @@ func (a *App) executeSoftwareLaunch(sw model.Software, target, args, presetName,
 		Env:             sw.LaunchEnv,
 		Args:            args,
 		PortableDataDir: portableDir,
+		WorkDir:         a.softwareSvc.ResolveWorkDir(sw),
+		RunAsAdmin:      sw.RunAsAdmin,
 	}
 	launchFn := a.launchFunc
 	if launchFn == nil {
@@ -2067,6 +2232,24 @@ func (a *App) executeSoftwareLaunch(sw model.Software, target, args, presetName,
 		logger.Error("启动软件失败 (%s): %v", sw.Name, err)
 		a.showInfo(tr.HomeLaunchFailedTitle, err.Error())
 		return
+	}
+	// 异步记录启动次数与最近使用时间（同步刷新内存排序状态）
+	if sw.ID != "" {
+		nowUnix := time.Now().Unix()
+		for i := range a.managed {
+			if a.managed[i].ID == sw.ID {
+				a.managed[i].LaunchCount++
+				a.managed[i].LastLaunchedAt = nowUnix
+				break
+			}
+		}
+		if a.homeSort == homeSortRecent || a.homeSort == homeSortFrequent {
+			a.bumpHome()
+		}
+		swID := sw.ID
+		a.runAsync(func() {
+			_ = a.softwareSvc.RecordSoftwareLaunch(swID)
+		})
 	}
 	if portableDir != "" {
 		if a.isolatedLaunches == nil {
@@ -2283,6 +2466,11 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetEnvError = ""
 	a.swSetPortableData.Set(sw.PortableData)
 	a.swSetPortableDataDir.Set(sw.PortableDataDir)
+	a.swSetRunAsAdmin.Set(sw.RunAsAdmin)
+	a.swSetWorkDir.Set(sw.WorkDir)
+	a.swSetIconPath.Set(sw.IconPath)
+	a.swSetTags.Set(software.FormatTagsInput(sw.Tags))
+	a.swSetNotes.Set(sw.Notes)
 	a.swSetRunningProcs = nil
 	a.swSetProcsLoading = false
 	a.swSetProcsBusy = false
@@ -2629,13 +2817,40 @@ func (a *App) runAddToStartMenu(sw model.Software) {
 
 		safeName := software.SanitizeSoftwareName(displayName)
 		lnkPath := filepath.Join(startMenuDir, safeName+".lnk")
-		err = winutil.CreateShortcutWithArgs(sw.ExecutablePath, lnkPath, displayName, sw.LaunchArgs)
+		err = winutil.CreateShortcutWithOptions(sw.ExecutablePath, lnkPath, displayName, sw.LaunchArgs, a.softwareSvc.ResolveWorkDir(sw))
 		a.update(func() {
 			if err != nil {
 				a.showInfo(tr.Error, i18n.Fmt(tr.TileAddToStartMenuErrFmt, err.Error()))
 				return
 			}
 			a.toast(tr.Success, i18n.Fmt(tr.TileAddedToStartMenuFmt, displayName))
+		})
+	})
+}
+
+func (a *App) runAddToDesktop(sw model.Software) {
+	tr := a.tr()
+	displayName := a.displayNameFor(sw)
+	if sw.ExecutablePath == "" {
+		a.toast(tr.Warning, tr.TileNoExecutable)
+		return
+	}
+
+	a.runAsync(func() {
+		desktopDir, err := winutil.DesktopDir()
+		if err != nil {
+			a.update(func() { a.showInfo(tr.Error, i18n.Fmt(tr.TileAddToDesktopErrFmt, err.Error())) })
+			return
+		}
+		safeName := software.SanitizeSoftwareName(displayName)
+		lnkPath := filepath.Join(desktopDir, safeName+".lnk")
+		err = winutil.CreateShortcutWithOptions(sw.ExecutablePath, lnkPath, displayName, sw.LaunchArgs, a.softwareSvc.ResolveWorkDir(sw))
+		a.update(func() {
+			if err != nil {
+				a.showInfo(tr.Error, i18n.Fmt(tr.TileAddToDesktopErrFmt, err.Error()))
+				return
+			}
+			a.toast(tr.Success, i18n.Fmt(tr.TileAddedToDesktopFmt, displayName))
 		})
 	})
 }

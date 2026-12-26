@@ -36,6 +36,8 @@ const (
 	KeyLauncherHideOnLaunch    = "launcher_hide_on_launch"
 	KeyLauncherHideOnBlur      = "launcher_hide_on_blur"
 	KeyCloseToTray             = "close_to_tray"
+	KeyAutoStart               = "auto_start"
+	KeyAutoStartSilent         = "auto_start_silent"
 	KeyLauncherGridCols        = "launcher_grid_cols"
 	KeyExternalFolderPrefs     = "external_folder_prefs"
 	KeyRetainCatalogArchives   = "retain_catalog_archives"
@@ -58,6 +60,8 @@ const (
 	DefaultLauncherHideOnLaunch     = true
 	DefaultLauncherHideOnBlur       = true
 	DefaultCloseToTray              = true
+	DefaultAutoStart                = false
+	DefaultAutoStartSilent          = true
 	DefaultLauncherGridCols         = 6
 	DefaultRetainCatalogArchives    = true
 	DefaultCatalogGitHubMirror      = ""
@@ -1137,4 +1141,32 @@ func (s *Service) SaveCatalogGitHubToken(token string) error {
 		return err
 	}
 	return s.store.Set(KeyCatalogGitHubToken, protected)
+}
+
+// GetAutoStart 返回是否启用开机自启动（默认关闭）。
+func (s *Service) GetAutoStart() bool {
+	v, ok := s.store.GetBool(KeyAutoStart)
+	if !ok {
+		return DefaultAutoStart
+	}
+	return v
+}
+
+// SaveAutoStart 保存开机自启动开关状态。
+func (s *Service) SaveAutoStart(enabled bool) error {
+	return s.store.Set(KeyAutoStart, enabled)
+}
+
+// GetAutoStartSilent 返回开机自启时是否静默启动到系统托盘（默认开启）。
+func (s *Service) GetAutoStartSilent() bool {
+	v, ok := s.store.GetBool(KeyAutoStartSilent)
+	if !ok {
+		return DefaultAutoStartSilent
+	}
+	return v
+}
+
+// SaveAutoStartSilent 保存开机静默启动到系统托盘开关状态。
+func (s *Service) SaveAutoStartSilent(silent bool) error {
+	return s.store.Set(KeyAutoStartSilent, silent)
 }

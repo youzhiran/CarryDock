@@ -46,6 +46,15 @@ const (
 	homeFilterUnmanaged homeFilterMode = "unmanaged"
 )
 
+type homeSortMode string
+
+const (
+	homeSortDefault  homeSortMode = "default"
+	homeSortRecent   homeSortMode = "recent"
+	homeSortFrequent homeSortMode = "frequent"
+	homeSortName     homeSortMode = "name"
+)
+
 type archiveFilterMode string
 
 const (
@@ -260,6 +269,8 @@ type App struct {
 	reorderMode        bool
 	searchQuery        *ui.Signal[string]
 	homeFilter         homeFilterMode
+	homeSort           homeSortMode
+	homeTagFilter      string
 	homeExternalRoot   string
 	homeFocusSearchSeq *ui.Signal[uint64]
 	homeBatchMode      bool
@@ -390,6 +401,11 @@ type App struct {
 	swSetEnvError        string
 	swSetPortableData    *ui.Signal[bool]
 	swSetPortableDataDir *ui.Signal[string]
+	swSetRunAsAdmin      *ui.Signal[bool]
+	swSetWorkDir         *ui.Signal[string]
+	swSetIconPath        *ui.Signal[string]
+	swSetTags            *ui.Signal[string]
+	swSetNotes           *ui.Signal[string]
 	swSetRunningProcs    []winutil.RunningProcess
 	swSetProcsLoading    bool
 	swSetProcsBusy       bool
@@ -548,6 +564,8 @@ type App struct {
 	setLauncherHideOnLaunch *ui.Signal[bool]
 	setLauncherHideOnBlur   *ui.Signal[bool]
 	setCloseToTray          *ui.Signal[bool]
+	setAutoStart            *ui.Signal[bool]
+	setAutoStartSilent      *ui.Signal[bool]
 	setLauncherGridCols     int
 
 	// 外部文件夹扫描预览弹窗状态
@@ -676,6 +694,8 @@ type App struct {
 	catalogQueueFailed               int
 	catalogQueueErrors               []string
 	catalogQueueRev                  *ui.Signal[uint64]
+	catalogPrefetchMu                sync.Mutex
+	catalogPrefetch                  map[string]*catalogPrefetchJob
 	catalogSourcesModalOpen          *ui.Signal[bool]
 	catalogEditingSourceID           string
 	catalogNewSourceKind             *ui.Signal[string]
@@ -1596,7 +1616,12 @@ func (a *App) ensureExeMeta(exePath string) *exeMeta {
 		}
 		metaInfo := winutil.GetFileMetadata(p)
 		var pngBytes []byte
-		if b, err := winutil.ExtractIconPNG(p, 64); err == nil && len(b) > 0 {
+		ext := strings.ToLower(filepath.Ext(p))
+		if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".bmp" {
+			if raw, err := os.ReadFile(p); err == nil && len(raw) > 0 {
+				pngBytes = raw
+			}
+		} else if b, err := winutil.ExtractIconPNG(p, 64); err == nil && len(b) > 0 {
 			pngBytes = b
 		} else if hasWindow {
 			if b, err := mygo.Shell.FileIcon(p, 64); err == nil && len(b) > 0 {
@@ -1792,10 +1817,20 @@ func formatVersionBadge(ver string) string {
 	return v
 }
 
+func softwareIconSource(sw model.Software) string {
+	if p := strings.TrimSpace(sw.IconPath); p != "" {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return sw.ExecutablePath
+}
+
 func (a *App) renderSoftwareIcon(sw model.Software, size float32) {
-	if sw.Status == model.StatusManaged && sw.ExecutablePath != "" {
+	iconSrc := softwareIconSource(sw)
+	if sw.Status == model.StatusManaged && iconSrc != "" {
 		ui.Dynamic(func() {
-			meta := a.trackExeMeta(sw.ExecutablePath)
+			meta := a.trackExeMeta(iconSrc)
 			if meta != nil && meta.loading {
 				ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Spinner().Style(s.Width(min(size*0.6, 20)), s.Height(min(size*0.6, 20)))

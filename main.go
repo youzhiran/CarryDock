@@ -3,7 +3,9 @@ package main
 import (
 	_ "embed"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"carrydock/internal/app"
 	"carrydock/internal/i18n"
@@ -13,6 +15,7 @@ import (
 	"carrydock/internal/storage"
 	"carrydock/internal/updater"
 	"carrydock/internal/version"
+	"carrydock/internal/winutil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -30,10 +33,20 @@ func acquireSingleInstance(appName string) bool {
 	return mygo.App.RequestSingleInstanceLock()
 }
 
+func hasSilentLaunchFlag(args []string) bool {
+	for _, a := range args {
+		if strings.EqualFold(strings.TrimSpace(a), winutil.AutoStartSilentFlag) {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
 	if !acquireSingleInstance(singleInstanceAppName) {
 		return
 	}
+	startSilent := hasSilentLaunchFlag(os.Args[1:])
 
 	version.SetEmbeddedChangelog(embeddedChangelog)
 	settingsSvc := settings.NewService(storage.Default())
@@ -76,6 +89,7 @@ func main() {
 			MinWidth:      720,
 			MinHeight:     520,
 			StateKey:      "main",
+			Hidden:        startSilent,
 			TitleBarStyle: mygo.TitleBarHidden,
 			Vibrancy:      mygo.VibrancySidebar,
 			Content:       ui.View(state.View),

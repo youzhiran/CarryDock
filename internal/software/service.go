@@ -276,6 +276,9 @@ func (s *Service) resolveSoftwarePaths(sw *model.Software) {
 	sw.BackupPath = s.settings.ResolvePath(sw.BackupPath)
 	sw.IconPath = s.settings.ResolvePath(sw.IconPath)
 	sw.ExternalRoot = s.settings.ResolvePath(sw.ExternalRoot)
+	if trimmedWD := strings.TrimSpace(sw.WorkDir); trimmedWD != "" && !strings.ContainsRune(trimmedWD, '%') {
+		sw.WorkDir = s.settings.ResolvePath(trimmedWD)
+	}
 	if trimmedPD := strings.TrimSpace(sw.PortableDataDir); trimmedPD != "" && !strings.ContainsRune(trimmedPD, '%') {
 		sw.PortableDataDir = s.settings.ResolvePath(trimmedPD)
 	}
@@ -321,6 +324,9 @@ func (s *Service) formatSoftwarePathsForStorage(sw model.Software) (formatted mo
 	sw.BackupPath = formatField(sw.BackupPath)
 	sw.IconPath = formatField(sw.IconPath)
 	sw.ExternalRoot = formatField(sw.ExternalRoot)
+	if trimmedWD := strings.TrimSpace(sw.WorkDir); trimmedWD != "" && !strings.ContainsRune(trimmedWD, '%') {
+		sw.WorkDir = formatField(trimmedWD)
+	}
 	if trimmedPD := strings.TrimSpace(sw.PortableDataDir); trimmedPD != "" && !strings.ContainsRune(trimmedPD, '%') {
 		sw.PortableDataDir = formatField(trimmedPD)
 	}

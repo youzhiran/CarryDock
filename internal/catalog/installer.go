@@ -422,41 +422,61 @@ func DownloadFileWithMirrorFallback(
 	return DownloadFileWithHash(ctx, client, cleanURL, dstPath, expectedHash, onProgress)
 }
 
-// InstallPackage 下载、校验并安装（或原地升级）指定软件包。
-func (s *Service) InstallPackage(
+// PrefetchedPackage 保存已完成下载与哈希校验的预拉取安装包构建物，供批量队列解耦并发下载与串行安装。
+type PrefetchedPackage struct {
+	Pkg                 PackageManifest
+	Opts                InstallOptions
+	ResolvedArch        string
+	Group               ArtifactGroup
+	TempDir             string
+	LocalArtifacts      []software.PackageInstallArtifact
+	TotalDownloadedSize int64
+}
+
+// Cleanup 删除预拉取临时目录（在取消队列或异常中止时调用）。
+func (p *PrefetchedPackage) Cleanup() {
+	if p == nil || p.TempDir == "" {
+		return
+	}
+	_ = os.RemoveAll(p.TempDir)
+	p.TempDir = ""
+}
+
+// PrefetchPackage 下载并校验指定软件包的全部构建物到临时目录，不执行解压与写入，支持多包并发预拉取。
+func (s *Service) PrefetchPackage(
 	ctx context.Context,
 	pkg PackageManifest,
 	opts InstallOptions,
 	onProgress func(InstallProgress),
-) software.AddResult {
+) (*PrefetchedPackage, error) {
 	if pkg.EffectiveCompatStatus() == CompatStatusUnsupported {
 		reason := "该软件包标记为暂不支持便携安装"
 		if pkg.Compat != nil && len(pkg.Compat.Warnings) > 0 {
 			reason = pkg.Compat.Warnings[0]
 		}
-		return software.AddResult{Type: software.AddError, Err: errors.New(reason)}
+		return nil, errors.New(reason)
 	}
 
 	installRoot := s.settings.GetInstallPath()
 	if installRoot == "" {
-		return software.AddResult{Type: software.AddError, Err: errors.New("请先在设置中配置软件安装目录")}
+		return nil, errors.New("请先在设置中配置软件安装目录")
 	}
 	if err := os.MkdirAll(installRoot, 0o755); err != nil {
-		return software.AddResult{Type: software.AddError, Err: err}
+		return nil, err
 	}
 
 	resolvedArch, grp, ok := pkg.ResolveArtifact(opts.TargetArch)
 	if !ok || len(grp.Files) == 0 {
-		return software.AddResult{Type: software.AddError, Err: errors.New("该软件包没有适用于当前系统的下载文件")}
+		return nil, errors.New("该软件包没有适用于当前系统的下载文件")
 	}
 
 	dlDir, err := os.MkdirTemp(installRoot, ".carrydock_dl_")
 	if err != nil {
-		return software.AddResult{Type: software.AddError, Err: fmt.Errorf("创建临时下载目录失败: %w", err)}
+		return nil, fmt.Errorf("创建临时下载目录失败: %w", err)
 	}
-	keepDLDir := false
+	cleanup := true
 	defer func() {
-		if !keepDLDir {
+		if cleanup {
 			_ = os.RemoveAll(dlDir)
 		}
 	}()
@@ -514,10 +534,7 @@ func (s *Service) InstallPackage(
 			emit(StageDownloading, got, total)
 		})
 		if dlErr != nil {
-			if errors.Is(dlErr, context.Canceled) {
-				return software.AddResult{Type: software.AddCancelled}
-			}
-			return software.AddResult{Type: software.AddError, Err: dlErr}
+			return nil, dlErr
 		}
 
 		if info, statErr := os.Stat(localPath); statErr == nil && !info.IsDir() && info.Size() > 0 {
@@ -536,6 +553,41 @@ func (s *Service) InstallPackage(
 	if totalDownloadedSize > 0 {
 		s.RecordPackageSize(opts.SourceID, pkg.ID, pkg.Version, resolvedArch, totalDownloadedSize)
 	}
+
+	cleanup = false
+	return &PrefetchedPackage{
+		Pkg:                 pkg,
+		Opts:                opts,
+		ResolvedArch:        resolvedArch,
+		Group:               grp,
+		TempDir:             dlDir,
+		LocalArtifacts:      localArtifacts,
+		TotalDownloadedSize: totalDownloadedSize,
+	}, nil
+}
+
+// InstallPrefetchedPackage 将已完成预拉取与校验的构建物执行解压、覆盖/安装与元数据绑定，并接管清理其临时目录。
+func (s *Service) InstallPrefetchedPackage(
+	pre *PrefetchedPackage,
+	onProgress func(InstallProgress),
+) software.AddResult {
+	if pre == nil {
+		return software.AddResult{Type: software.AddError, Err: errors.New("预拉取安装包为空")}
+	}
+	pkg := pre.Pkg
+	opts := pre.Opts
+	grp := pre.Group
+	dlDir := pre.TempDir
+	localArtifacts := pre.LocalArtifacts
+	fileCount := len(localArtifacts)
+
+	keepDLDir := false
+	defer func() {
+		if !keepDLDir && dlDir != "" {
+			_ = os.RemoveAll(dlDir)
+		}
+		pre.TempDir = ""
+	}()
 
 	if onProgress != nil {
 		onProgress(InstallProgress{
@@ -663,4 +715,21 @@ func (s *Service) InstallPackage(
 		}
 	}
 	return res
+}
+
+// InstallPackage 下载、校验并安装（或原地升级）指定软件包。
+func (s *Service) InstallPackage(
+	ctx context.Context,
+	pkg PackageManifest,
+	opts InstallOptions,
+	onProgress func(InstallProgress),
+) software.AddResult {
+	pre, err := s.PrefetchPackage(ctx, pkg, opts, onProgress)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return software.AddResult{Type: software.AddCancelled}
+		}
+		return software.AddResult{Type: software.AddError, Err: err}
+	}
+	return s.InstallPrefetchedPackage(pre, onProgress)
 }

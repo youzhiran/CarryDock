@@ -614,6 +614,20 @@ func (a *App) catalogDetailModalView() {
 							})
 						})
 
+						// 探测到新版本更新日志时使用内置 Markdown 渲染预览
+						if relNotes := strings.TrimSpace(pkg.LatestReleaseNotes); relNotes != "" {
+							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(6)).Children(func() {
+								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+									ui.Text(tr.CatalogReleaseNotesTitle).Style(style.FontSize(12), style.FontWeight(style.Bold))
+									ui.Spacer()
+									if isSafeHTTPURL(pkg.LatestReleaseURL) {
+										ui.Link("GitHub Release", pkg.LatestReleaseURL).Style(style.FontSize(11))
+									}
+								})
+								a.renderMarkdownLite("cat-rel-notes-"+pkg.ID+"-"+pkg.Version, relNotes)
+							})
+						}
+
 						// 手工拖入纳管后按名称匹配但缺少软件库版本元数据时的明确提示（支持一键轻量绑定）
 						if a.catalogDetailInstalled != nil && strings.TrimSpace(a.catalogDetailInstalled.CatalogVersion) == "" {
 							ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(10, 12), style.Radius(8), style.Background(p.warningTint), style.Gap(6)).Children(func() {

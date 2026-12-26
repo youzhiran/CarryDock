@@ -32,6 +32,12 @@ type Software struct {
 	LaunchEnv        map[string]string `json:"launchEnv,omitempty"`
 	PortableData     bool              `json:"portableData,omitempty"`
 	PortableDataDir  string            `json:"portableDataDir,omitempty"`
+	RunAsAdmin       bool              `json:"runAsAdmin,omitempty"`
+	WorkDir          string            `json:"workDir,omitempty"`
+	Tags             []string          `json:"tags,omitempty"`
+	Notes            string            `json:"notes,omitempty"`
+	LaunchCount      int               `json:"launchCount,omitempty"`
+	LastLaunchedAt   int64             `json:"lastLaunchedAt,omitempty"`
 	AltLaunchArgs    map[string]string `json:"altLaunchArgs,omitempty"`
 	LaunchPresets    []LaunchPreset    `json:"launchPresets,omitempty"`
 	PathEntries      []string          `json:"pathEntries,omitempty"`

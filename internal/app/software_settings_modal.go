@@ -124,7 +124,13 @@ func (a *App) softwareSettingsModalView() {
 			presets := slices.Clone(a.swSetPresets)
 			portableEnabled := a.swSetPortableData.Peek()
 			portableDir := strings.TrimSpace(a.swSetPortableDataDir.Peek())
+			runAsAdmin := a.swSetRunAsAdmin.Peek()
+			workDir := strings.TrimSpace(a.swSetWorkDir.Peek())
+			iconPath := strings.TrimSpace(a.swSetIconPath.Peek())
+			tags := software.ParseTagsInput(a.swSetTags.Peek())
+			notes := strings.TrimSpace(a.swSetNotes.Peek())
 			portableChanged := portableEnabled != target.PortableData || strings.TrimSpace(target.PortableDataDir) != portableDir
+			iconChanged := !winutil.SamePath(iconPath, target.IconPath)
 			hasRunningOnSave := len(a.swSetRunningProcs) > 0
 			a.swSettingsModalOpen.Set(false)
 			a.runAsync(func() {
@@ -135,6 +141,12 @@ func (a *App) softwareSettingsModalView() {
 					LaunchPresets:   presets,
 					PortableData:    portableEnabled,
 					PortableDataDir: portableDir,
+					ApplyProfile:    true,
+					RunAsAdmin:      runAsAdmin,
+					WorkDir:         workDir,
+					IconPath:        iconPath,
+					Tags:            tags,
+					Notes:           notes,
 				}); updateErr != nil {
 					a.update(func() {
 						a.showInfo(a.tr().Error, updateErr.Error())
@@ -144,6 +156,9 @@ func (a *App) softwareSettingsModalView() {
 				a.update(func() {
 					if portableChanged && a.isolatedLaunches != nil {
 						delete(a.isolatedLaunches, target.ID)
+					}
+					if iconChanged {
+						a.clearSoftwareCaches()
 					}
 					tr := a.tr()
 					if portableChanged && hasRunningOnSave {
@@ -508,6 +523,9 @@ func (a *App) renderSwSetGeneralTab(
 				if ver := formatVersionBadge(a.versionFor(target)); ver != "" {
 					versionPillBadge(ver, i18n.Fmt(tr.HomeVersionTooltipFmt, a.versionFor(target)))
 				}
+				if target.RunAsAdmin {
+					pillBadgeWithTip(tr.TileRunAsAdminBadge, p.warningTint, style.Palette.Warning, tr.TileRunAsAdminTip)
+				}
 				if target.IsExternal {
 					pillBadge(tr.SwSetExternalBadge, p.accentTint, style.Palette.Accent)
 				} else {
@@ -702,7 +720,112 @@ func (a *App) renderSwSetGeneralTab(
 		})
 	})
 
-	// 4. 移除或删除危险操作区
+	// 4. 标签、备注、自定义图标与高级启动配置
+	ui.Column().Style(style.Padding(12), style.Radius(10), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Width(style.Fill)).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Icon(iconSettings).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
+			ui.Text(tr.SwSetProfileSection).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Spacer()
+			ui.Button(tr.TileAddToDesktop).Key("sw-set-desktop-lnk").OnClick(func() {
+				a.runAddToDesktop(a.swSetTarget)
+			})
+		})
+
+		// 自定义标签
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Text(tr.SwSetTagsLabel).Style(style.FontSize(12), style.FontWeight(style.Bold))
+			ui.TextInput(a.swSetTags).
+				Placeholder(tr.SwSetTagsPlaceholder).
+				Key("sw-set-tags").
+				Style(style.Width(style.Fill))
+		})
+
+		// 备注
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Text(tr.SwSetNotesLabel).Style(style.FontSize(12), style.FontWeight(style.Bold))
+			ui.TextInput(a.swSetNotes).
+				Placeholder(tr.SwSetNotesPlaceholder).
+				Key("sw-set-notes").
+				Style(style.Width(style.Fill))
+		})
+
+		// 自定义图标
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Text(tr.SwSetIconLabel).Style(style.FontSize(12), style.FontWeight(style.Bold))
+			ui.Text(tr.SwSetIconDesc).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.swSetIconPath).
+					Placeholder(tr.SwSetIconPlaceholder).
+					Key("sw-set-icon").
+					Style(style.Grow(1), style.MinWidth(0))
+				ui.Button(tr.SwSetIconPick).Key("sw-set-icon-pick").OnClick(func() {
+					if a.win == nil {
+						return
+					}
+					a.runAsync(func() {
+						files, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Parent: a.win,
+							Title:  tr.SwSetIconPick,
+							Filters: []mygo.FileFilter{
+								{Name: "Icons / Images", Extensions: []string{"png", "ico", "exe", "dll", "jpg", "jpeg", "webp"}},
+							},
+						})
+						if err == nil && len(files) > 0 && strings.TrimSpace(files[0]) != "" {
+							a.update(func() {
+								a.swSetIconPath.Set(files[0])
+							})
+						}
+					})
+				})
+				ui.Button(tr.SwSetIconClear).Key("sw-set-icon-clear").OnClick(func() {
+					a.swSetIconPath.Set("")
+				})
+			})
+		})
+
+		// 自定义工作目录
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Text(tr.SwSetWorkDirLabel).Style(style.FontSize(12), style.FontWeight(style.Bold))
+			ui.Text(tr.SwSetWorkDirDesc).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.swSetWorkDir).
+					Placeholder(tr.SwSetWorkDirPlaceholder).
+					Key("sw-set-workdir").
+					Style(style.Grow(1), style.MinWidth(0))
+				ui.Button(tr.Browse).Key("sw-set-workdir-browse").OnClick(func() {
+					if a.win == nil {
+						return
+					}
+					a.runAsync(func() {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Parent:    a.win,
+							Title:     tr.SwSetWorkDirLabel,
+							Directory: true,
+						})
+						if err == nil && len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+							a.update(func() {
+								a.swSetWorkDir.Set(paths[0])
+							})
+						}
+					})
+				})
+			})
+		})
+
+		// 默认以管理员身份运行
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconAdminShield).Style(style.FontSize(13), style.TextColor(style.Palette.Warning), style.NoShrink(true))
+					ui.Text(tr.SwSetRunAsAdminLabel).Style(style.FontSize(12), style.FontWeight(style.Bold))
+				})
+				ui.Text(tr.SwSetRunAsAdminDesc).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.swSetRunAsAdmin, "").Key("sw-set-run-admin").Label(tr.SwSetRunAsAdminLabel)
+		})
+	})
+
+	// 5. 移除或删除危险操作区
 	ui.Row().Style(
 		style.Padding(12), style.Radius(10), style.Background(p.dangerTint),
 		style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.28)),

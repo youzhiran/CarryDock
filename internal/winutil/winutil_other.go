@@ -192,13 +192,23 @@ func StartMenuDir() (string, error) {
 	return "", fmt.Errorf("仅 Windows 平台支持开始菜单")
 }
 
+// DesktopDir 非 Windows 平台返回不支持错误。
+func DesktopDir() (string, error) {
+	return "", fmt.Errorf("仅 Windows 平台支持桌面快捷方式")
+}
+
 // CreateShortcut 非 Windows 平台返回不支持错误。
 func CreateShortcut(targetPath, shortcutPath, description string) error {
-	return CreateShortcutWithArgs(targetPath, shortcutPath, description, "")
+	return CreateShortcutWithOptions(targetPath, shortcutPath, description, "", "")
 }
 
 // CreateShortcutWithArgs 非 Windows 平台返回不支持错误。
 func CreateShortcutWithArgs(targetPath, shortcutPath, description, args string) error {
+	return CreateShortcutWithOptions(targetPath, shortcutPath, description, args, "")
+}
+
+// CreateShortcutWithOptions 非 Windows 平台返回不支持错误。
+func CreateShortcutWithOptions(targetPath, shortcutPath, description, args, customWorkDir string) error {
 	return fmt.Errorf("仅 Windows 平台支持创建快捷方式: %w", errors.ErrUnsupported)
 }
 

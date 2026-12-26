@@ -173,7 +173,7 @@ func (a *App) tileExecPath(tile launcher.TileConfig, sw model.Software) string {
 			return software.ResolveSoftwareExecutablePath(sw, pr.ExecutablePath)
 		}
 	}
-	return sw.ExecutablePath
+	return softwareIconSource(sw)
 }
 
 func (a *App) tileDisplayName(tile launcher.TileConfig, sw model.Software, tr i18n.Strings) string {
@@ -2410,22 +2410,38 @@ func (a *App) renderTileContent(
 	label string,
 	fg, mutedFg style.Color,
 ) {
+	tr := a.tr()
 	exePath := a.tileExecPath(tile, sw)
 	isPreset := tile.IsPreset()
+	showAdminBadge := sw.RunAsAdmin && !isPreset
 
 	switch size {
 	case launcher.TileSizeSmall:
-		// 小 (1x1)：仅居中显示图标，不显示文字
-		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			a.renderTileSoftwareIcon(exePath, 26, fg)
+		// 小 (1x1)：仅居中显示图标，不显示文字；启用默认管理员提权时在右上角展示 UAC 盾牌提示
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				a.renderTileSoftwareIcon(exePath, 26, fg)
+			})
+			if showAdminBadge {
+				ui.Box().Style(style.Position(style.Absolute), style.Top(4), style.Right(4)).Tooltip(tr.TileRunAsAdminTip).Children(func() {
+					ui.Icon(iconAdminShield).Style(style.FontSize(10), style.TextColor(style.Palette.Warning))
+				})
+			}
 		})
 
 	case launcher.TileSizeLarge:
 		// 大 (4x4)：居中大图标 + 辅助信息 + 左下角应用名称
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			if isPreset {
-				ui.Box().Style(style.Position(style.Absolute), style.Top(8), style.Right(8)).Children(func() {
-					ui.Icon(iconTerminal).Style(style.FontSize(12), style.TextColor(mutedFg))
+			if isPreset || showAdminBadge {
+				ui.Row().Style(style.Position(style.Absolute), style.Top(8), style.Right(8), style.Gap(4), style.Align(style.Center)).Children(func() {
+					if showAdminBadge {
+						ui.Box().Tooltip(tr.TileRunAsAdminTip).Children(func() {
+							ui.Icon(iconAdminShield).Style(style.FontSize(13), style.TextColor(style.Palette.Warning))
+						})
+					}
+					if isPreset {
+						ui.Icon(iconTerminal).Style(style.FontSize(12), style.TextColor(mutedFg))
+					}
 				})
 			}
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(14, 14, 34, 14), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
@@ -2455,9 +2471,16 @@ func (a *App) renderTileContent(
 	case launcher.TileSizeWide:
 		// 宽 (4x2)：居中图标，左下角显示名称
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			if isPreset {
-				ui.Box().Style(style.Position(style.Absolute), style.Top(7), style.Right(7)).Children(func() {
-					ui.Icon(iconTerminal).Style(style.FontSize(11), style.TextColor(mutedFg))
+			if isPreset || showAdminBadge {
+				ui.Row().Style(style.Position(style.Absolute), style.Top(7), style.Right(7), style.Gap(4), style.Align(style.Center)).Children(func() {
+					if showAdminBadge {
+						ui.Box().Tooltip(tr.TileRunAsAdminTip).Children(func() {
+							ui.Icon(iconAdminShield).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
+						})
+					}
+					if isPreset {
+						ui.Icon(iconTerminal).Style(style.FontSize(11), style.TextColor(mutedFg))
+					}
 				})
 			}
 			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 12, 22, 12), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -2474,9 +2497,16 @@ func (a *App) renderTileContent(
 	default:
 		// 中 (2x2)：居中显示图标，左下角显示应用名称（完全对齐 Win10 20H2 磁贴视觉比例）
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			if isPreset {
-				ui.Box().Style(style.Position(style.Absolute), style.Top(6), style.Right(6)).Children(func() {
-					ui.Icon(iconTerminal).Style(style.FontSize(11), style.TextColor(mutedFg))
+			if isPreset || showAdminBadge {
+				ui.Row().Style(style.Position(style.Absolute), style.Top(6), style.Right(6), style.Gap(4), style.Align(style.Center)).Children(func() {
+					if showAdminBadge {
+						ui.Box().Tooltip(tr.TileRunAsAdminTip).Children(func() {
+							ui.Icon(iconAdminShield).Style(style.FontSize(12), style.TextColor(style.Palette.Warning))
+						})
+					}
+					if isPreset {
+						ui.Icon(iconTerminal).Style(style.FontSize(11), style.TextColor(mutedFg))
+					}
 				})
 			}
 			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(8, 8, 22, 8), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -2787,6 +2817,12 @@ func (a *App) buildLauncherTileContextMenu(m *ui.Menu, sw model.Software, tile l
 			a.launchTile(tile, sw, isOverlay)
 		})
 		if !tile.IsPreset() {
+			m.Item(tr.TileRunAsAdmin).Icon(menuIconAdminShield).OnClick(func() {
+				if isOverlay && a.settingsSvc.GetLauncherHideOnLaunch() {
+					a.HideFloatingLauncher()
+				}
+				a.launchSoftwareAsAdmin(sw)
+			})
 			cachedAlts := a.cachedAltExecutables(sw)
 			if len(sw.LaunchPresets) > 0 || len(cachedAlts) > 0 {
 				presetsCopy := slices.Clone(sw.LaunchPresets)

@@ -7,13 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"carrydock/internal/logger"
 	"carrydock/internal/model"
 	"carrydock/internal/winutil"
 )
 
-// LaunchConfigUpdate 聚合软件的启动参数、环境变量、快捷启动与便携数据隔离配置更新。
+// LaunchConfigUpdate 聚合软件的启动参数、环境变量、快捷启动、便携数据隔离与常规配置更新。
 type LaunchConfigUpdate struct {
 	LaunchArgs      string
 	LaunchEnv       map[string]string
@@ -21,6 +22,92 @@ type LaunchConfigUpdate struct {
 	LaunchPresets   []model.LaunchPreset
 	PortableData    bool
 	PortableDataDir string
+
+	// ApplyProfile 为 true 时同步更新常规元数据（管理员启动、自定义工作目录、自定义图标、标签与备注）。
+	ApplyProfile bool
+	RunAsAdmin   bool
+	WorkDir      string
+	IconPath     string
+	Tags         []string
+	Notes        string
+}
+
+// NormalizeTags 清洗并去重软件标签（不区分大小写去重，保留首次出现的大小写）。
+func NormalizeTags(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, t := range raw {
+		trimmed := strings.TrimSpace(t)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, trimmed)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ParseTagsInput 将逗号/分号分隔的标签文本解析为去重标签切片。
+func ParseTagsInput(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == ';' || r == '；' || r == '\n'
+	})
+	return NormalizeTags(fields)
+}
+
+// FormatTagsInput 将标签切片格式化为便于编辑的逗号分隔文本。
+func FormatTagsInput(tags []string) string {
+	return strings.Join(NormalizeTags(tags), ", ")
+}
+
+// ResolveWorkDir 解析软件实际生效的自定义工作目录（支持 %INSTALL_DIR% / %EXE_DIR% 与相对路径）。
+func (s *Service) ResolveWorkDir(sw model.Software) string {
+	raw := strings.TrimSpace(sw.WorkDir)
+	if raw == "" {
+		return ""
+	}
+	if strings.ContainsRune(raw, '%') {
+		if strings.TrimSpace(sw.InstallPath) != "" {
+			raw = replaceEnvTokenFold(raw, "%INSTALL_DIR%", filepath.Clean(sw.InstallPath))
+		}
+		if strings.TrimSpace(sw.ExecutablePath) != "" {
+			raw = replaceEnvTokenFold(raw, "%EXE_DIR%", filepath.Dir(filepath.Clean(sw.ExecutablePath)))
+		}
+	}
+	if !filepath.IsAbs(raw) && strings.TrimSpace(sw.InstallPath) != "" {
+		return filepath.Clean(filepath.Join(sw.InstallPath, raw))
+	}
+	return filepath.Clean(raw)
+}
+
+// RecordSoftwareLaunch 记录一次软件启动（递增 LaunchCount 并更新 LastLaunchedAt Unix 时间戳）。
+func (s *Service) RecordSoftwareLaunch(softwareID string) error {
+	id := strings.TrimSpace(softwareID)
+	if id == "" {
+		return nil
+	}
+	list, err := s.LoadManagedSoftware()
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		if list[i].ID == id {
+			list[i].LaunchCount++
+			list[i].LastLaunchedAt = time.Now().Unix()
+			return s.saveManagedSoftware(list)
+		}
+	}
+	return nil
 }
 
 // DefaultPortableDataDir 返回软件默认的便携数据隔离目录（位于归档目录的 _data/<软件名> 下）。
@@ -137,8 +224,15 @@ func (s *Service) UpdateSoftwareLaunchSettings(softwareID string, cfg LaunchConf
 				}
 			}
 			list[i].PortableDataDir = customPD
-			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 备选参数=%d项, 环境变量=%d项, 快捷启动=%d项, 便携隔离=%v)",
-				list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].AltLaunchArgs), len(list[i].LaunchEnv), len(list[i].LaunchPresets), list[i].PortableData)
+			if cfg.ApplyProfile {
+				list[i].RunAsAdmin = cfg.RunAsAdmin
+				list[i].WorkDir = strings.TrimSpace(cfg.WorkDir)
+				list[i].IconPath = strings.TrimSpace(cfg.IconPath)
+				list[i].Tags = NormalizeTags(cfg.Tags)
+				list[i].Notes = strings.TrimSpace(cfg.Notes)
+			}
+			logger.Info("已更新软件启动配置: 软件=%s (ID=%s, 参数=%q, 备选参数=%d项, 环境变量=%d项, 快捷启动=%d项, 便携隔离=%v, 管理员=%v)",
+				list[i].Name, softwareID, list[i].LaunchArgs, len(list[i].AltLaunchArgs), len(list[i].LaunchEnv), len(list[i].LaunchPresets), list[i].PortableData, list[i].RunAsAdmin)
 			return s.saveManagedSoftware(list)
 		}
 	}

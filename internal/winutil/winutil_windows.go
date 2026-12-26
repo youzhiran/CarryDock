@@ -654,14 +654,33 @@ func LaunchExecutable(exePath, fallbackWorkDir string) error {
 	return LaunchExecutableWithOptions(exePath, fallbackWorkDir, LaunchOptions{})
 }
 
-// LaunchExecutableWithOptions 按给定的启动参数和临时环境变量启动可执行文件或脚本。
-// 未配置临时环境变量时保留 ShellExecuteW 原生启动路径；存在临时环境变量时通过隔离的子进程环境启动。
+// LaunchExecutableWithOptions 按给定的启动参数、工作目录、管理员提权和临时环境变量启动可执行文件或脚本。
+// 当启用管理员提权（RunAsAdmin）或未配置临时环境变量/便携隔离时使用 ShellExecuteW 原生启动路径；
+// 存在临时环境变量或便携隔离且未提权时通过隔离的子进程环境启动。
 func LaunchExecutableWithOptions(exePath, fallbackWorkDir string, opts LaunchOptions) error {
-	workDir := filepath.Dir(exePath)
+	workDir := strings.TrimSpace(opts.WorkDir)
+	if workDir != "" {
+		builtins := map[string]string{
+			"EXE_DIR": filepath.Dir(filepath.Clean(exePath)),
+		}
+		if strings.TrimSpace(opts.InstallDir) != "" {
+			builtins["INSTALL_DIR"] = filepath.Clean(strings.TrimSpace(opts.InstallDir))
+		}
+		workDir = filepath.Clean(expandPercentVars(workDir, func(k string) (string, bool) {
+			v, ok := builtins[strings.ToUpper(k)]
+			return v, ok
+		}))
+	}
+	if workDir == "" || workDir == "." {
+		workDir = filepath.Dir(exePath)
+	}
 	if workDir == "" || workDir == "." {
 		workDir = fallbackWorkDir
 	}
 	args := strings.TrimSpace(opts.Args)
+	if opts.RunAsAdmin {
+		return shellExecuteW("runas", exePath, args, workDir)
+	}
 	portableDir := strings.TrimSpace(opts.PortableDataDir)
 	if len(opts.Env) == 0 && portableDir == "" {
 		return shellExecuteW("open", exePath, args, workDir)
@@ -1168,18 +1187,42 @@ func escapePSQuote(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
 }
 
+// DesktopDir 返回当前用户的 Windows 桌面目录。
+func DesktopDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		home = os.Getenv("USERPROFILE")
+	}
+	if strings.TrimSpace(home) == "" {
+		return "", fmt.Errorf("无法确定用户桌面目录")
+	}
+	dir := filepath.Join(home, "Desktop")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 // CreateShortcut 创建 Windows 快捷方式 (.lnk)，正确转义路径并设置工作目录。
 func CreateShortcut(targetPath, shortcutPath, description string) error {
-	return CreateShortcutWithArgs(targetPath, shortcutPath, description, "")
+	return CreateShortcutWithOptions(targetPath, shortcutPath, description, "", "")
 }
 
 // CreateShortcutWithArgs 创建 Windows 快捷方式 (.lnk)，并可选写入启动命令行参数。
 func CreateShortcutWithArgs(targetPath, shortcutPath, description, args string) error {
+	return CreateShortcutWithOptions(targetPath, shortcutPath, description, args, "")
+}
+
+// CreateShortcutWithOptions 创建 Windows 快捷方式 (.lnk)，支持指定启动参数与自定义工作目录。
+func CreateShortcutWithOptions(targetPath, shortcutPath, description, args, customWorkDir string) error {
 	if description == "" {
 		base := filepath.Base(targetPath)
 		description = strings.TrimSuffix(base, filepath.Ext(base))
 	}
-	workDir := filepath.Dir(targetPath)
+	workDir := strings.TrimSpace(customWorkDir)
+	if workDir == "" {
+		workDir = filepath.Dir(targetPath)
+	}
 	argsClause := ""
 	if trimmedArgs := strings.TrimSpace(args); trimmedArgs != "" {
 		argsClause = fmt.Sprintf(" $s.Arguments = '%s';", escapePSQuote(trimmedArgs))

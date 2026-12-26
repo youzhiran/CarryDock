@@ -574,3 +574,24 @@ func TestCatalogGitHubTokenEncryptedStorageAndFallback(t *testing.T) {
 		t.Fatalf("expected cleared token to be empty, got %q", got)
 	}
 }
+
+func TestAutoStartDefaultsOffAndPersists(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	if svc.GetAutoStart() {
+		t.Fatal("expected AutoStart to default to false (off)")
+	}
+	if !svc.GetAutoStartSilent() {
+		t.Fatal("expected AutoStartSilent to default to true")
+	}
+	if err := svc.SaveAutoStart(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveAutoStartSilent(false); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.GetAutoStart() || svc.GetAutoStartSilent() {
+		t.Fatalf("expected saved auto-start settings (true, false), got (%v, %v)", svc.GetAutoStart(), svc.GetAutoStartSilent())
+	}
+}

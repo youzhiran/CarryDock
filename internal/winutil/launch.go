@@ -8,12 +8,14 @@ import (
 	"strings"
 )
 
-// LaunchOptions 描述启动托管软件时的附加命令行参数、便携数据隔离目录与临时环境变量。
+// LaunchOptions 描述启动托管软件时的附加命令行参数、自定义工作目录、管理员提权、便携数据隔离目录与临时环境变量。
 type LaunchOptions struct {
 	Args            string
 	Env             map[string]string
 	InstallDir      string
 	PortableDataDir string
+	WorkDir         string
+	RunAsAdmin      bool
 }
 
 // PortableDataSubdirs 返回便携数据隔离根目录对应的 Profile、Roaming AppData 与 Local AppData 子目录路径。

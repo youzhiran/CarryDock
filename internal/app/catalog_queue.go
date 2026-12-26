@@ -16,6 +16,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const maxCatalogPrefetch = 3
+
+type catalogPrefetchJob struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	pre    *catalog.PrefetchedPackage
+	err    error
+}
+
 type catalogQueueItem struct {
 	SourceID            string
 	SourceName          string
@@ -211,8 +220,111 @@ func (a *App) enqueueCatalogItem(item catalogQueueItem) bool {
 	a.bumpCatalogQueue()
 	if !a.catalogInstalling && !a.catalogQueuePaused {
 		a.processNextCatalogQueueItem()
+	} else {
+		a.scheduleCatalogPrefetch()
 	}
 	return true
+}
+
+func (a *App) scheduleCatalogPrefetch() {
+	if len(a.catalogQueue) == 0 {
+		return
+	}
+	a.catalogPrefetchMu.Lock()
+	if a.catalogPrefetch == nil {
+		a.catalogPrefetch = make(map[string]*catalogPrefetchJob)
+	}
+	limit := min(maxCatalogPrefetch, len(a.catalogQueue))
+	var toStart []struct {
+		key  string
+		item catalogQueueItem
+		job  *catalogPrefetchJob
+		ctx  context.Context
+	}
+	for i := 0; i < limit; i++ {
+		it := a.catalogQueue[i]
+		k := it.key()
+		if _, exists := a.catalogPrefetch[k]; exists {
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		job := &catalogPrefetchJob{
+			cancel: cancel,
+			done:   make(chan struct{}),
+		}
+		a.catalogPrefetch[k] = job
+		toStart = append(toStart, struct {
+			key  string
+			item catalogQueueItem
+			job  *catalogPrefetchJob
+			ctx  context.Context
+		}{key: k, item: it, job: job, ctx: ctx})
+	}
+	a.catalogPrefetchMu.Unlock()
+
+	for _, task := range toStart {
+		t := task
+		a.runAsync(func() {
+			defer close(t.job.done)
+			var pkg catalog.PackageManifest
+			var err error
+			if t.item.Pkg != nil {
+				pkg = *t.item.Pkg
+			} else {
+				pkg, err = a.catalogSvc.ResolvePackage(t.ctx, t.item.SourceID, t.item.Entry)
+			}
+			if err != nil {
+				t.job.err = err
+				return
+			}
+			pre, preErr := a.catalogSvc.PrefetchPackage(t.ctx, pkg, catalog.InstallOptions{
+				SourceID:            t.item.SourceID,
+				CustomName:          t.item.CustomName,
+				TargetArch:          t.item.TargetArch,
+				AllowOverride:       t.item.AllowOverride || t.item.Installed != nil,
+				ReplaceTarget:       t.item.Installed,
+				RetainArchive:       t.item.RetainArchive,
+				BackupBeforeUpgrade: t.item.BackupBeforeUpgrade,
+			}, nil)
+			if preErr != nil {
+				t.job.err = preErr
+				return
+			}
+			t.job.pre = pre
+		})
+	}
+}
+
+func (a *App) takeCatalogPrefetch(key string) *catalogPrefetchJob {
+	a.catalogPrefetchMu.Lock()
+	defer a.catalogPrefetchMu.Unlock()
+	if a.catalogPrefetch == nil {
+		return nil
+	}
+	job := a.catalogPrefetch[key]
+	delete(a.catalogPrefetch, key)
+	return job
+}
+
+func (a *App) cancelAllCatalogPrefetches() {
+	a.catalogPrefetchMu.Lock()
+	jobs := a.catalogPrefetch
+	a.catalogPrefetch = nil
+	a.catalogPrefetchMu.Unlock()
+
+	for _, job := range jobs {
+		if job == nil {
+			continue
+		}
+		job.cancel()
+		j := job
+		a.runAsync(func() {
+			<-j.done
+			if j.pre != nil {
+				j.pre.Cleanup()
+			}
+		})
+	}
 }
 
 func (a *App) enqueueCatalogUpdates() {
@@ -244,12 +356,15 @@ func (a *App) enqueueCatalogUpdates() {
 	a.bumpCatalogQueue()
 	if !a.catalogInstalling && !a.catalogQueuePaused {
 		a.processNextCatalogQueueItem()
+	} else {
+		a.scheduleCatalogPrefetch()
 	}
 }
 
 func (a *App) cancelCatalogQueue(cancelAll bool) {
 	if cancelAll {
 		a.catalogQueue = nil
+		a.cancelAllCatalogPrefetches()
 	}
 	if a.catalogInstallCancel != nil {
 		a.catalogInstallCancel()
@@ -317,6 +432,10 @@ func (a *App) processNextCatalogQueueItem() {
 	a.catalogInstallProgress.Set(0)
 	a.catalogInstallStatus.Set("")
 
+	// 队列内剩余待安装项并发预下载（最多 3 路并发），缩短批量装机/升级等待时间
+	a.scheduleCatalogPrefetch()
+	prefetchedJob := a.takeCatalogPrefetch(item.key())
+
 	ctx, cancel := context.WithCancel(context.Background())
 	a.catalogInstallCancel = cancel
 	tr := a.tr()
@@ -327,67 +446,94 @@ func (a *App) processNextCatalogQueueItem() {
 	a.bumpModal()
 
 	a.runAsync(func() {
-		var pkg catalog.PackageManifest
-		var resolveErr error
-		if item.Pkg != nil {
-			pkg = *item.Pkg
-		} else {
-			pkg, resolveErr = a.catalogSvc.ResolvePackage(ctx, item.SourceID, item.Entry)
+		const uiProgressInterval = 60 * time.Millisecond
+		var lastUITime time.Time
+		var lastStatus string
+		var lastStage catalog.InstallStage
+		var speedStart time.Time
+		var speedStartBytes int64
+		var lastFileIdx int
+
+		emitProgress := func(pr catalog.InstallProgress) {
+			now := time.Now()
+			if pr.FileIndex != lastFileIdx || pr.BytesDownloaded < speedStartBytes {
+				lastFileIdx = pr.FileIndex
+				speedStart = now
+				speedStartBytes = pr.BytesDownloaded
+			}
+			var bps float64
+			if elapsed := now.Sub(speedStart).Seconds(); elapsed >= 0.2 && pr.BytesDownloaded > speedStartBytes {
+				bps = float64(pr.BytesDownloaded-speedStartBytes) / elapsed
+			}
+			status := formatCatalogProgressStatus(tr, pr, bps)
+			statusChanged := status != lastStatus
+			stageChanged := pr.Stage != lastStage
+			if !statusChanged && !stageChanged && pr.Fraction < 1.0 && !lastUITime.IsZero() && now.Sub(lastUITime) < uiProgressInterval {
+				return
+			}
+			lastUITime = now
+			lastStatus = status
+			lastStage = pr.Stage
+
+			frac := pr.Fraction
+			a.update(func() {
+				a.catalogInstallProgress.Set(frac)
+				if statusChanged {
+					a.catalogInstallStatus.Set(status)
+				}
+			})
 		}
 
+		var pkg catalog.PackageManifest
 		var res software.AddResult
-		if resolveErr != nil {
-			if errors.Is(resolveErr, context.Canceled) {
+		if prefetchedJob != nil {
+			select {
+			case <-prefetchedJob.done:
+			case <-ctx.Done():
+				prefetchedJob.cancel()
+				<-prefetchedJob.done
+				if prefetchedJob.pre != nil {
+					prefetchedJob.pre.Cleanup()
+				}
 				res = software.AddResult{Type: software.AddCancelled}
-			} else {
-				res = software.AddResult{Type: software.AddError, Err: resolveErr}
+			}
+			if res.Type == 0 {
+				if prefetchedJob.err != nil {
+					if errors.Is(prefetchedJob.err, context.Canceled) {
+						res = software.AddResult{Type: software.AddCancelled}
+					} else {
+						res = software.AddResult{Type: software.AddError, Err: prefetchedJob.err}
+					}
+				} else if prefetchedJob.pre != nil {
+					pkg = prefetchedJob.pre.Pkg
+					res = a.catalogSvc.InstallPrefetchedPackage(prefetchedJob.pre, emitProgress)
+				}
 			}
 		} else {
-			const uiProgressInterval = 60 * time.Millisecond
-			var lastUITime time.Time
-			var lastStatus string
-			var lastStage catalog.InstallStage
-			var speedStart time.Time
-			var speedStartBytes int64
-			var lastFileIdx int
+			var resolveErr error
+			if item.Pkg != nil {
+				pkg = *item.Pkg
+			} else {
+				pkg, resolveErr = a.catalogSvc.ResolvePackage(ctx, item.SourceID, item.Entry)
+			}
 
-			res = a.catalogSvc.InstallPackage(ctx, pkg, catalog.InstallOptions{
-				SourceID:            item.SourceID,
-				CustomName:          item.CustomName,
-				TargetArch:          item.TargetArch,
-				AllowOverride:       item.AllowOverride || item.Installed != nil,
-				ReplaceTarget:       item.Installed,
-				RetainArchive:       item.RetainArchive,
-				BackupBeforeUpgrade: item.BackupBeforeUpgrade,
-			}, func(pr catalog.InstallProgress) {
-				now := time.Now()
-				if pr.FileIndex != lastFileIdx || pr.BytesDownloaded < speedStartBytes {
-					lastFileIdx = pr.FileIndex
-					speedStart = now
-					speedStartBytes = pr.BytesDownloaded
+			if resolveErr != nil {
+				if errors.Is(resolveErr, context.Canceled) {
+					res = software.AddResult{Type: software.AddCancelled}
+				} else {
+					res = software.AddResult{Type: software.AddError, Err: resolveErr}
 				}
-				var bps float64
-				if elapsed := now.Sub(speedStart).Seconds(); elapsed >= 0.2 && pr.BytesDownloaded > speedStartBytes {
-					bps = float64(pr.BytesDownloaded-speedStartBytes) / elapsed
-				}
-				status := formatCatalogProgressStatus(tr, pr, bps)
-				statusChanged := status != lastStatus
-				stageChanged := pr.Stage != lastStage
-				if !statusChanged && !stageChanged && pr.Fraction < 1.0 && !lastUITime.IsZero() && now.Sub(lastUITime) < uiProgressInterval {
-					return
-				}
-				lastUITime = now
-				lastStatus = status
-				lastStage = pr.Stage
-
-				frac := pr.Fraction
-				a.update(func() {
-					a.catalogInstallProgress.Set(frac)
-					if statusChanged {
-						a.catalogInstallStatus.Set(status)
-					}
-				})
-			})
+			} else {
+				res = a.catalogSvc.InstallPackage(ctx, pkg, catalog.InstallOptions{
+					SourceID:            item.SourceID,
+					CustomName:          item.CustomName,
+					TargetArch:          item.TargetArch,
+					AllowOverride:       item.AllowOverride || item.Installed != nil,
+					ReplaceTarget:       item.Installed,
+					RetainArchive:       item.RetainArchive,
+					BackupBeforeUpgrade: item.BackupBeforeUpgrade,
+				}, emitProgress)
+			}
 		}
 
 		a.update(func() {

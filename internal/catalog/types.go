@@ -46,6 +46,10 @@ type PackageManifest struct {
 
 	// Compat 仅用于运行时与转换诊断展示，导出原生 .cdpkg.json 时默认不污染标准规范字段（按需清除）。
 	Compat *CompatReport `json:"compat,omitempty"`
+
+	// 以下为运行时更新探测结果字段（不持久化到清单 JSON）。
+	LatestReleaseNotes string `json:"-"`
+	LatestReleaseURL   string `json:"-"`
 }
 
 // ArtifactGroup 描述单一目标架构（amd64/386/arm64/any）对应的下载构建物集合及可选架构级启动覆盖。

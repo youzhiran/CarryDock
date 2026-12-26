@@ -33,25 +33,30 @@ An all-in-one portable software manager for Windows, supporting archive-backed h
 
 ## Key Features
 
+- **Software Catalog, Scoop Compatibility & Install Bundles**:
+  - Built-in portable app catalog supporting CarryDock native `.cdpkg.json` sources, Scoop buckets, and offline `.sps` packs, with category rail filtering, size/name/status sorting, Pinyin initial search, and bounded concurrent pre-downloading for batch queues.
+  - Automatic GitHub Releases update detection (`update.githubRelease`) with companion SHA256/SHA512 checksum matching, Markdown release notes preview, configurable GitHub mirror acceleration, and Windows DPAPI-encrypted GitHub API token storage.
+  - Export installed catalog apps to a portable `*.cdbundle.json` install bundle and restore them in one click on a new machine.
 - **Archive-Backed Hosting & Read-Only External Folders**:
-  - Drag and drop archives (`ZIP`, `TAR`, `TAR.GZ`, `TAR.BZ2`, `TAR.XZ`, `GZ`, `BZ2`, `XZ`, `RAR`, `7Z`), executables, or local folders to host as managed apps with safe streaming extraction (Zip-Slip protection, GB18030/UTF-8 filename compatibility, nested folder flattening), optional ZIP archiving, and in-place updates.
-  - Scan external directories read-only and link them as External Shortcuts (grouped by folder or flattened by executable without touching original files), with instant search, list/grid views, drag-and-drop sorting, and full batch management.
-- **Tile Launcher & Floating Panel**:
-  - Organize apps with Small / Medium / Wide / Large tiles, custom groups, tile folders, custom colors, pinned launch presets, and batch editing.
-  - Includes a standalone floating launcher window and system tray integration with customizable global hotkey, instant search, keyboard navigation, pin-on-top, and auto-hide on launch or blur.
+  - Drag and drop archives (`ZIP`, `TAR`, `TAR.GZ`, `TAR.BZ2`, `TAR.XZ`, `GZ`, `BZ2`, `XZ`, `RAR`, `7Z`), executables, or local folders to host as managed apps with hardened streaming extraction (Zip-Slip & symlink protection, total/per-file size and file-count limits, GB18030/UTF-8 filename compatibility, nested folder flattening), optional ZIP archiving, and in-place updates.
+  - Scan external directories read-only and link them as External Shortcuts (grouped by folder or flattened by executable without touching original files), with Pinyin/tag/notes search, tag filtering, Default / Recently Used / Most Used / Name sorting, list/grid views, drag-and-drop sorting, and full batch management.
+- **Tile Launcher, Floating Panel & Windows Desktop Integration**:
+  - Organize apps with Small / Medium / Wide / Large tiles, custom groups, tile folders, custom colors & custom icons, pinned launch presets, and batch editing.
+  - Includes a standalone floating launcher window and system tray integration with customizable global hotkey, Pinyin instant search, keyboard navigation, pin-on-top, auto-hide on launch or blur, and opt-in Windows startup launch (disabled by default, with silent-to-tray option).
 - **Health Checks & One-Click Recovery**:
   - Automatically detects missing folders, broken executables, and newly added apps in external folders on refresh; suggests replacement executables, supports one-click re-hosting from archives/backups, and remembers per-folder scan preferences and ignore lists.
-- **Portable Data Isolation & Relative Path Mode**:
+- **Portable Data Isolation, Config Snapshots & Relative Path Mode**:
   - Enable per-app portable data isolation to redirect `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, and `HOME` to an isolated folder at launch, complete with background process detection warnings and optional cleanup on removal.
-  - Atomically switch between relative and absolute paths so your configuration and apps travel seamlessly on USB or external drives.
+  - One-click export and restore of a unified Portable Data & Config Snapshot (ZIP) covering all isolated `_data` folders and `persist` configs, paired with atomic relative/absolute path switching for true USB portability.
 - **Developer Launch & Environment Configuration**:
-  - Configure custom CLI launch arguments (also applied to Start Menu `.lnk` shortcuts), multi-executable launch presets, temporary per-process environment variables (expanding `%INSTALL_DIR%`, `%EXE_DIR%`, `%PORTABLE_DATA_DIR%`, and `%PATH%`), and windowless `--help` output inspection.
+  - Configure custom CLI launch arguments (also applied to Start Menu and Desktop `.lnk` shortcuts), custom working directories, Run as Administrator (one-off context menu or per-app UAC default), custom icons/tags/notes, multi-executable launch presets, temporary per-process environment variables (expanding `%INSTALL_DIR%`, `%EXE_DIR%`, `%PORTABLE_DATA_DIR%`, and `%PATH%`), and windowless `--help` output inspection.
   - Register or remove app roots and common dev subdirectories (`bin`, `cmd`, `Scripts`, `usr\bin`, `tools`, or custom paths) in Windows User `Path` with automatic cleanup on removal, rename, or update.
 - **Archive & Backup Manager**:
   - Centrally manage original archives and timestamped ZIP backups with manual link/unlink, backup/restore, re-hosting, and batch scanning.
-- **Personalization & Auto-Updates**:
+- **Personalization, Resilient Storage & Verified Auto-Updates**:
   - Light / dark / system theme sync, preset and custom accent colors, custom fonts, and English / Chinese UI.
-  - Built-in Current / Latest / All Releases changelog viewer (with multi-version update aggregation and offline fallback), silent startup update check, opt-in beta (pre-release) update channel (off by default), and proxy-aware self-updater.
+  - Config and software lists use cross-process file locks, atomic writes, 3-generation rolling backups (`.bak.1`–`.bak.3`), and automatic recovery on JSON corruption.
+  - Built-in Current / Latest / All Releases changelog viewer (with multi-version update aggregation and offline fallback), silent startup update check, opt-in beta (pre-release) update channel (off by default), and proxy-aware self-updater with SHA256 integrity verification.
 
 ## Development & Build
 

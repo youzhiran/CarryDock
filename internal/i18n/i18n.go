@@ -435,143 +435,191 @@ type Strings struct {
 	SettingsTest7ZipTitle            string
 
 	// Catalog (软件库)
-	CatalogTitle                      string
-	CatalogSubtitle                   string
-	CatalogSearchPlaceholder          string
-	CatalogFilterAll                  string
-	CatalogFilterInstalled            string
-	CatalogFilterUpdates              string
-	CatalogFilterPortable             string
-	CatalogSourceAll                  string
-	CatalogSyncBtn                    string
-	CatalogSyncing                    string
-	CatalogManageSources              string
-	CatalogImportFile                 string
-	CatalogEmptyTitle                 string
-	CatalogEmptyDesc                  string
-	CatalogEnableScoopMain            string
-	CatalogNoMatch                    string
-	CatalogBadgeInstalled             string
-	CatalogBadgeInstalledNoVersion    string
-	CatalogVersionUntrackedHint       string
-	CatalogVersionUntrackedTitle      string
-	CatalogVersionUntrackedDesc       string
-	CatalogBadgeUpdateFmt             string
-	CatalogBadgePartial               string
-	CatalogBadgeUnsupported           string
-	CatalogBadgePortable              string
-	CatalogDetailTitle                string
-	CatalogInstallBtn                 string
-	CatalogUpgradeBtn                 string
-	CatalogExportBtn                  string
-	CatalogExportSaved                string
-	CatalogHashVerified               string
-	CatalogHashMissing                string
-	CatalogPlainHTTPWarn              string
-	CatalogScriptsWarnTitle           string
-	CatalogScriptsWarnDesc            string
-	CatalogPersistTitle               string
-	CatalogFirstInstallTitle          string
-	CatalogPortablePresetOn           string
-	CatalogArtifactsTitle             string
-	CatalogNotesTitle                 string
-	CatalogInstallingFmt              string
-	CatalogInstallDone                string
-	CatalogUpgradeDone                string
-	CatalogSourcesTitle               string
-	CatalogPresetsTitle               string
-	CatalogCustomSourcesTitle         string
-	CatalogAddSourceTitle             string
-	CatalogSourceKindNative           string
-	CatalogSourceKindScoop            string
-	CatalogSourceKindSPS              string
-	CatalogSourceNamePlaceholder      string
-	CatalogSourceLocationPlaceholder  string
-	CatalogSourceBranchPlaceholder    string
-	CatalogSourceAddBtn               string
-	CatalogSourceSyncDoneFmt          string
-	CatalogSourceSyncedCountFmt       string
-	CatalogSourceNotSynced            string
-	CatalogMirrorLabel                string
-	CatalogMirrorDesc                 string
-	CatalogMirrorPlaceholder          string
-	CatalogMirrorSaved                string
-	CatalogDropSourceTitle            string
-	CatalogDropSourceMsgFmt           string
-	CatalogDropSourceAddBtn           string
-	CatalogCancelSyncBtn              string
-	CatalogSyncMultiFailTitle         string
-	CatalogUpdateAllFmt               string
-	CatalogQueueBannerFmt             string
-	CatalogQueueCancelAll             string
-	CatalogQueueDoneFmt               string
-	CatalogQueuePartialFailTitle      string
-	CatalogQueuePartialFailFmt        string
-	CatalogQueueEnqueuedFmt           string
-	CatalogInstallingStage            string
-	CatalogCheckUpdateBtn             string
-	CatalogCheckingUpdate             string
-	CatalogUpToDate                   string
-	CatalogUpdateFoundFmt             string
-	CatalogBrowseFolder               string
-	CatalogHideToBackground           string
-	CatalogCategoryAll                string
-	CatalogCategoryUncategorized      string
-	CatalogCategoryDevelopment        string
-	CatalogCategoryCLI                string
-	CatalogCategoryNetwork            string
-	CatalogCategoryMedia              string
-	CatalogCategorySystem             string
-	CatalogCategoryUtility            string
-	CatalogCategoryArchive            string
-	CatalogCategoryEditor             string
-	CatalogCategorySecurity           string
-	CatalogCategoryGame               string
-	CatalogSortDefault                string
-	CatalogSortName                   string
-	CatalogSortInstalled              string
-	CatalogSortCompat                 string
-	CatalogSortSizeDesc               string
-	CatalogSortSizeAsc                string
-	CatalogDetailSizeFmt              string
-	CatalogDetailSizeProbing          string
-	CatalogSyncProgressFmt            string
-	CatalogSyncProgressBytesFmt       string
-	CatalogRowActionInstall           string
-	CatalogRowActionUpgrade           string
-	CatalogRowActionLaunch            string
-	CatalogBadgeInstalling            string
-	CatalogBadgeQueued                string
-	CatalogInstallOptionsTitle        string
-	CatalogArchLabel                  string
-	CatalogCustomNameLabel            string
-	CatalogCustomNamePlaceholder      string
-	CatalogRetainArchiveOpt           string
-	CatalogBackupBeforeUpgradeOpt     string
-	CatalogBindVersionBtnFmt          string
-	CatalogBindVersionBtn             string
-	CatalogBindVersionDoneFmt         string
-	CatalogOpenFolderBtn              string
-	CatalogViewInCatalog              string
-	CatalogSourceMetaFmt              string
-	CatalogSourceEditTitle            string
-	CatalogSourceSaveBtn              string
-	CatalogSourceCancelEdit           string
-	CatalogSourceSyncedAtFmt          string
-	CatalogSourceViewError            string
-	CatalogSourceErrorDetailTitle     string
-	CatalogSourceLocNativeHint        string
-	CatalogSourceLocScoopHint         string
-	CatalogSourceLocSPSHint           string
-	CatalogSourceSPSNoHTTPErr         string
-	CatalogSourceSavedToast           string
-	CatalogQueueWaitingUser           string
-	CatalogGitHubTokenLabel           string
-	CatalogGitHubTokenDesc            string
-	CatalogGitHubTokenPlaceholder     string
-	CatalogGitHubTokenSaved           string
-	CatalogGitHubTokenShow            string
-	CatalogGitHubTokenHide            string
+	CatalogTitle                     string
+	CatalogSubtitle                  string
+	CatalogSearchPlaceholder         string
+	CatalogFilterAll                 string
+	CatalogFilterInstalled           string
+	CatalogFilterUpdates             string
+	CatalogFilterPortable            string
+	CatalogSourceAll                 string
+	CatalogSyncBtn                   string
+	CatalogSyncing                   string
+	CatalogManageSources             string
+	CatalogImportFile                string
+	CatalogEmptyTitle                string
+	CatalogEmptyDesc                 string
+	CatalogEnableScoopMain           string
+	CatalogNoMatch                   string
+	CatalogBadgeInstalled            string
+	CatalogBadgeInstalledNoVersion   string
+	CatalogVersionUntrackedHint      string
+	CatalogVersionUntrackedTitle     string
+	CatalogVersionUntrackedDesc      string
+	CatalogBadgeUpdateFmt            string
+	CatalogBadgePartial              string
+	CatalogBadgeUnsupported          string
+	CatalogBadgePortable             string
+	CatalogDetailTitle               string
+	CatalogInstallBtn                string
+	CatalogUpgradeBtn                string
+	CatalogExportBtn                 string
+	CatalogExportSaved               string
+	CatalogHashVerified              string
+	CatalogHashMissing               string
+	CatalogPlainHTTPWarn             string
+	CatalogScriptsWarnTitle          string
+	CatalogScriptsWarnDesc           string
+	CatalogPersistTitle              string
+	CatalogFirstInstallTitle         string
+	CatalogPortablePresetOn          string
+	CatalogArtifactsTitle            string
+	CatalogNotesTitle                string
+	CatalogInstallingFmt             string
+	CatalogInstallDone               string
+	CatalogUpgradeDone               string
+	CatalogSourcesTitle              string
+	CatalogPresetsTitle              string
+	CatalogCustomSourcesTitle        string
+	CatalogAddSourceTitle            string
+	CatalogSourceKindNative          string
+	CatalogSourceKindScoop           string
+	CatalogSourceKindSPS             string
+	CatalogSourceNamePlaceholder     string
+	CatalogSourceLocationPlaceholder string
+	CatalogSourceBranchPlaceholder   string
+	CatalogSourceAddBtn              string
+	CatalogSourceSyncDoneFmt         string
+	CatalogSourceSyncedCountFmt      string
+	CatalogSourceNotSynced           string
+	CatalogMirrorLabel               string
+	CatalogMirrorDesc                string
+	CatalogMirrorPlaceholder         string
+	CatalogMirrorSaved               string
+	CatalogDropSourceTitle           string
+	CatalogDropSourceMsgFmt          string
+	CatalogDropSourceAddBtn          string
+	CatalogCancelSyncBtn             string
+	CatalogSyncMultiFailTitle        string
+	CatalogUpdateAllFmt              string
+	CatalogQueueBannerFmt            string
+	CatalogQueueCancelAll            string
+	CatalogQueueDoneFmt              string
+	CatalogQueuePartialFailTitle     string
+	CatalogQueuePartialFailFmt       string
+	CatalogQueueEnqueuedFmt          string
+	CatalogInstallingStage           string
+	CatalogCheckUpdateBtn            string
+	CatalogCheckingUpdate            string
+	CatalogUpToDate                  string
+	CatalogUpdateFoundFmt            string
+	CatalogBrowseFolder              string
+	CatalogHideToBackground          string
+	CatalogCategoryAll               string
+	CatalogCategoryUncategorized     string
+	CatalogCategoryDevelopment       string
+	CatalogCategoryCLI               string
+	CatalogCategoryNetwork           string
+	CatalogCategoryMedia             string
+	CatalogCategorySystem            string
+	CatalogCategoryUtility           string
+	CatalogCategoryArchive           string
+	CatalogCategoryEditor            string
+	CatalogCategorySecurity          string
+	CatalogCategoryGame              string
+	CatalogSortDefault               string
+	CatalogSortName                  string
+	CatalogSortInstalled             string
+	CatalogSortCompat                string
+	CatalogSortSizeDesc              string
+	CatalogSortSizeAsc               string
+	CatalogDetailSizeFmt             string
+	CatalogDetailSizeProbing         string
+	CatalogSyncProgressFmt           string
+	CatalogSyncProgressBytesFmt      string
+	CatalogRowActionInstall          string
+	CatalogRowActionUpgrade          string
+	CatalogRowActionLaunch           string
+	CatalogBadgeInstalling           string
+	CatalogBadgeQueued               string
+	CatalogInstallOptionsTitle       string
+	CatalogArchLabel                 string
+	CatalogCustomNameLabel           string
+	CatalogCustomNamePlaceholder     string
+	CatalogRetainArchiveOpt          string
+	CatalogBackupBeforeUpgradeOpt    string
+	CatalogBindVersionBtnFmt         string
+	CatalogBindVersionBtn            string
+	CatalogBindVersionDoneFmt        string
+	CatalogOpenFolderBtn             string
+	CatalogViewInCatalog             string
+	CatalogSourceMetaFmt             string
+	CatalogSourceEditTitle           string
+	CatalogSourceSaveBtn             string
+	CatalogSourceCancelEdit          string
+	CatalogSourceSyncedAtFmt         string
+	CatalogSourceViewError           string
+	CatalogSourceErrorDetailTitle    string
+	CatalogSourceLocNativeHint       string
+	CatalogSourceLocScoopHint        string
+	CatalogSourceLocSPSHint          string
+	CatalogSourceSPSNoHTTPErr        string
+	CatalogSourceSavedToast          string
+	CatalogQueueWaitingUser          string
+	CatalogGitHubTokenLabel          string
+	CatalogGitHubTokenDesc           string
+	CatalogGitHubTokenPlaceholder    string
+	CatalogGitHubTokenSaved          string
+	CatalogGitHubTokenShow           string
+	CatalogGitHubTokenHide           string
+	CatalogReleaseNotesTitle         string
+
+	// 开机自启动与便携数据快照
+	SettingsAutoStart              string
+	SettingsAutoStartDesc          string
+	SettingsAutoStartSilent        string
+	SettingsAutoStartSilentDesc    string
+	SettingsAutoStartEnabledToast  string
+	SettingsAutoStartDisabledToast string
+	SettingsSnapshotTitle          string
+	SettingsSnapshotDesc           string
+	SettingsSnapshotExport         string
+	SettingsSnapshotImport         string
+	SettingsSnapshotExporting      string
+	SettingsSnapshotImporting      string
+	SettingsSnapshotExportDoneFmt  string
+	SettingsSnapshotImportDoneFmt  string
+	SettingsSnapshotPickSaveTitle  string
+	SettingsSnapshotPickOpenTitle  string
+
+	// 管理员运行、桌面快捷方式、自定义工作目录、自定义图标、标签备注与主页排序
+	TileRunAsAdmin                    string
+	TileRunAsAdminBadge               string
+	TileRunAsAdminTip                 string
+	TileAddToDesktop                  string
+	TileAddedToDesktopFmt             string
+	TileAddToDesktopErrFmt            string
+	SwSetProfileSection               string
+	SwSetRunAsAdminLabel              string
+	SwSetRunAsAdminDesc               string
+	SwSetWorkDirLabel                 string
+	SwSetWorkDirDesc                  string
+	SwSetWorkDirPlaceholder           string
+	SwSetIconLabel                    string
+	SwSetIconDesc                     string
+	SwSetIconPlaceholder              string
+	SwSetIconPick                     string
+	SwSetIconClear                    string
+	SwSetTagsLabel                    string
+	SwSetTagsPlaceholder              string
+	SwSetNotesLabel                   string
+	SwSetNotesPlaceholder             string
+	HomeSortDefault                   string
+	HomeSortRecent                    string
+	HomeSortFrequent                  string
+	HomeSortName                      string
+	HomeAllTags                       string
+	HomeTagFilterFmt                  string
 	CatalogIncludePrereleaseOpt       string
 	CatalogUpdateFoundWithHashFmt     string
 	CatalogCheckStandaloneBtn         string
@@ -1412,143 +1460,189 @@ var zhStrings = Strings{
 	SettingsTest7ZipDesc:             "检查系统中是否已安装 7-Zip（用于解压 RAR 与 7Z 文件）",
 	SettingsTest7ZipTitle:            "7-Zip 路径检测结果",
 
-	CatalogTitle:                      "软件库",
-	CatalogSubtitle:                   "支持 CarryDock 原生源、Scoop Bucket 与本地 SPS 离线包",
-	CatalogSearchPlaceholder:          "搜索名称、ID、简介、标签或拼音首字母...",
-	CatalogFilterAll:                  "全部",
-	CatalogFilterInstalled:            "已安装",
-	CatalogFilterUpdates:              "有更新",
-	CatalogFilterPortable:             "纯便携",
-	CatalogSourceAll:                  "全部已启用源",
-	CatalogSyncBtn:                    "刷新索引",
-	CatalogSyncing:                    "正在同步...",
-	CatalogManageSources:              "管理源",
-	CatalogImportFile:                 "导入清单",
-	CatalogEmptyTitle:                 "尚未启用任何软件库源",
-	CatalogEmptyDesc:                  "你可以一键启用 Scoop 预设源、添加 CarryDock 原生源，或直接将 .cdpkg.json / .sps / Scoop .json / 离线 .zip 拖入窗口。",
-	CatalogEnableScoopMain:            "一键启用 Scoop Main",
-	CatalogNoMatch:                    "未找到匹配的软件包",
-	CatalogBadgeInstalled:             "已安装",
-	CatalogBadgeInstalledNoVersion:    "已安装（未记录版本）",
-	CatalogVersionUntrackedHint:       "已通过名称匹配到本机已托管软件，但缺少版本元数据，需先从软件库执行一次安装/原地升级写入版本元数据后方可检测更新",
-	CatalogVersionUntrackedTitle:      "已安装但未记录软件库版本元数据",
-	CatalogVersionUntrackedDesc:       "该软件可能是手工拖入纳管的（按名称匹配到已安装），尚未保存软件库版本号，无法自动检测更新。请点击下方「原地升级（保护数据）」先从软件库执行一次安装/原地升级以写入版本元数据。",
-	CatalogBadgeUpdateFmt:             "可更新 %s → %s",
-	CatalogBadgePartial:               "含脚本提示",
-	CatalogBadgeUnsupported:           "暂不支持",
-	CatalogBadgePortable:              "纯便携",
-	CatalogDetailTitle:                "软件包详情",
-	CatalogInstallBtn:                 "下载并安装",
-	CatalogUpgradeBtn:                 "原地升级（保护数据）",
-	CatalogExportBtn:                  "导出 .cdpkg.json",
-	CatalogExportSaved:                "已导出 CarryDock 原生清单",
-	CatalogHashVerified:               "已配置完整性哈希校验",
-	CatalogHashMissing:                "未提供哈希校验（请确认下载来源可信）",
-	CatalogPlainHTTPWarn:              "包含明文 HTTP 下载链接，传输过程未加密",
-	CatalogScriptsWarnTitle:           "检测到 Scoop 脚本（已安全拦截，不会自动执行）",
-	CatalogScriptsWarnDesc:            "出于安全考虑 CarryDock 仅解压文件并保留数据，不会运行以下脚本，请按需参考：",
-	CatalogPersistTitle:               "升级保留数据（原子迁出/迁回）",
-	CatalogFirstInstallTitle:          "首次安装自动初始化",
-	CatalogPortablePresetOn:           "清单建议开启 CarryDock 环境变量数据隔离",
-	CatalogArtifactsTitle:             "下载构建物",
-	CatalogNotesTitle:                 "注意事项",
-	CatalogInstallingFmt:              "正在处理 (%d/%d): %s",
-	CatalogInstallDone:                "软件包安装完成并已纳管",
-	CatalogUpgradeDone:                "软件已原地升级完成，保留数据已恢复",
-	CatalogSourcesTitle:               "管理软件库源",
-	CatalogPresetsTitle:               "推荐预设源（按需启用）",
-	CatalogCustomSourcesTitle:         "自定义源",
-	CatalogAddSourceTitle:             "添加软件库源",
-	CatalogSourceKindNative:           "CarryDock 原生源",
-	CatalogSourceKindScoop:            "Scoop Bucket",
-	CatalogSourceKindSPS:              "本地 SPS 包",
-	CatalogSourceNamePlaceholder:      "源显示名称（如 My Tools）",
-	CatalogSourceLocationPlaceholder:  "HTTPS catalog.json / GitHub owner/repo / 本地目录或 .zip",
-	CatalogSourceBranchPlaceholder:    "分支（默认 master）",
-	CatalogSourceAddBtn:               "添加并同步",
-	CatalogSourceSyncDoneFmt:          "已同步 %s（共 %d 个软件包）",
-	CatalogSourceSyncedCountFmt:       "%d 个软件",
-	CatalogSourceNotSynced:            "尚未同步",
-	CatalogMirrorLabel:                "GitHub 下载镜像前缀",
-	CatalogMirrorDesc:                 "可选，同步 Scoop 仓库或下载 GitHub 资产时自动拼接前缀（留空直连）",
-	CatalogMirrorPlaceholder:          "例如 https://gh-proxy.com/",
-	CatalogMirrorSaved:                "已保存 GitHub 镜像配置",
-	CatalogDropSourceTitle:            "检测到软件库源",
-	CatalogDropSourceMsgFmt:           "文件「%s」识别为 %s 软件库包，是否添加为本地软件库源并立即同步浏览？",
-	CatalogDropSourceAddBtn:           "添加为软件库源",
-	CatalogCancelSyncBtn:              "取消同步",
-	CatalogSyncMultiFailTitle:         "部分软件库源同步失败",
-	CatalogUpdateAllFmt:               "全部更新 (%d)",
-	CatalogQueueBannerFmt:             "后台任务 (%d/%d)：%s",
-	CatalogQueueCancelAll:             "取消全部",
-	CatalogQueueDoneFmt:               "已完成 %d 个软件包的安装/更新",
-	CatalogQueuePartialFailTitle:      "部分软件包安装/更新失败",
-	CatalogQueuePartialFailFmt:        "成功 %d 个，失败 %d 个：\n%s",
-	CatalogQueueEnqueuedFmt:           "已将 %d 个可更新软件加入安装队列",
-	CatalogInstallingStage:            "正在解压并安装...",
-	CatalogCheckUpdateBtn:             "检查更新",
-	CatalogCheckingUpdate:             "正在检查...",
-	CatalogUpToDate:                   "已是最新版本",
-	CatalogUpdateFoundFmt:             "发现新版本 v%s，已更新下载信息",
-	CatalogBrowseFolder:               "选择目录",
-	CatalogHideToBackground:           "后台运行",
-	CatalogCategoryAll:                "全部分类",
-	CatalogCategoryUncategorized:      "未分类",
-	CatalogCategoryDevelopment:        "开发工具",
-	CatalogCategoryCLI:                "命令行终端",
-	CatalogCategoryNetwork:            "网络传输",
-	CatalogCategoryMedia:              "影音图像",
-	CatalogCategorySystem:             "系统工具",
-	CatalogCategoryUtility:            "实用工具",
-	CatalogCategoryArchive:            "压缩备份",
-	CatalogCategoryEditor:             "文本办公",
-	CatalogCategorySecurity:           "安全隐私",
-	CatalogCategoryGame:               "游戏娱乐",
-	CatalogSortDefault:                "默认排序",
-	CatalogSortName:                   "名称 A-Z",
-	CatalogSortInstalled:              "已安装优先",
-	CatalogSortCompat:                 "纯便携优先",
-	CatalogSortSizeDesc:               "体积从大到小",
-	CatalogSortSizeAsc:                "体积从小到大",
-	CatalogDetailSizeFmt:              "安装包 %s",
-	CatalogDetailSizeProbing:          "获取体积中...",
-	CatalogSyncProgressFmt:            "正在同步：%s...",
-	CatalogSyncProgressBytesFmt:       "正在同步：%s（%s）",
-	CatalogRowActionInstall:           "安装",
-	CatalogRowActionUpgrade:           "更新",
-	CatalogRowActionLaunch:            "启动",
-	CatalogBadgeInstalling:            "安装中",
-	CatalogBadgeQueued:                "排队中",
-	CatalogInstallOptionsTitle:        "安装选项",
-	CatalogArchLabel:                  "目标架构",
-	CatalogCustomNameLabel:            "自定义名称",
-	CatalogCustomNamePlaceholder:      "留空默认使用软件名称",
-	CatalogRetainArchiveOpt:           "本次保留下载归档",
-	CatalogBackupBeforeUpgradeOpt:     "升级前先创建一份本地备份",
-	CatalogBindVersionBtnFmt:          "直接绑定为当前版本 v%s",
-	CatalogBindVersionBtn:             "绑定到此软件库条目",
-	CatalogBindVersionDoneFmt:         "已将「%s」绑定至软件库版本 %s",
-	CatalogOpenFolderBtn:              "打开目录",
-	CatalogViewInCatalog:              "在软件库中查看",
-	CatalogSourceMetaFmt:              "软件库：%s · %s",
-	CatalogSourceEditTitle:            "编辑自定义源",
-	CatalogSourceSaveBtn:              "保存修改",
-	CatalogSourceCancelEdit:           "取消编辑",
-	CatalogSourceSyncedAtFmt:          "上次同步：%s",
-	CatalogSourceViewError:            "查看错误",
-	CatalogSourceErrorDetailTitle:     "软件库源同步错误详情",
-	CatalogSourceLocNativeHint:        "HTTPS catalog.json URL / 本地目录 / 离线 .zip",
-	CatalogSourceLocScoopHint:         "GitHub owner/repo、仓库 URL 或本地 Bucket 目录/.zip",
-	CatalogSourceLocSPSHint:           "仅支持本地 .sps 目录或离线 SyMenuSuite .zip",
-	CatalogSourceSPSNoHTTPErr:         "SPS 源仅支持导入本地 .sps 目录或离线 .zip，不支持 HTTP/HTTPS 链接",
-	CatalogSourceSavedToast:           "已更新软件库源配置",
-	CatalogQueueWaitingUser:           "等待用户确认主程序或重名处理...",
-	CatalogGitHubTokenLabel:           "GitHub API Token（可选）",
-	CatalogGitHubTokenDesc:            "可选，填写只读 Personal Access Token 可将单包 Release 更新探测限额从 60 次/小时提升至 5000 次/小时（本机使用 Windows DPAPI 加密存储）",
-	CatalogGitHubTokenPlaceholder:     "例如 ghp_xxxx 或 github_pat_xxxx（留空匿名访问）",
-	CatalogGitHubTokenSaved:           "已保存 GitHub API Token",
-	CatalogGitHubTokenShow:            "显示",
-	CatalogGitHubTokenHide:            "隐藏",
+	CatalogTitle:                     "软件库",
+	CatalogSubtitle:                  "支持 CarryDock 原生源、Scoop Bucket 与本地 SPS 离线包",
+	CatalogSearchPlaceholder:         "搜索名称、ID、简介、标签或拼音首字母...",
+	CatalogFilterAll:                 "全部",
+	CatalogFilterInstalled:           "已安装",
+	CatalogFilterUpdates:             "有更新",
+	CatalogFilterPortable:            "纯便携",
+	CatalogSourceAll:                 "全部已启用源",
+	CatalogSyncBtn:                   "刷新索引",
+	CatalogSyncing:                   "正在同步...",
+	CatalogManageSources:             "管理源",
+	CatalogImportFile:                "导入清单",
+	CatalogEmptyTitle:                "尚未启用任何软件库源",
+	CatalogEmptyDesc:                 "你可以一键启用 Scoop 预设源、添加 CarryDock 原生源，或直接将 .cdpkg.json / .sps / Scoop .json / 离线 .zip 拖入窗口。",
+	CatalogEnableScoopMain:           "一键启用 Scoop Main",
+	CatalogNoMatch:                   "未找到匹配的软件包",
+	CatalogBadgeInstalled:            "已安装",
+	CatalogBadgeInstalledNoVersion:   "已安装（未记录版本）",
+	CatalogVersionUntrackedHint:      "已通过名称匹配到本机已托管软件，但缺少版本元数据，需先从软件库执行一次安装/原地升级写入版本元数据后方可检测更新",
+	CatalogVersionUntrackedTitle:     "已安装但未记录软件库版本元数据",
+	CatalogVersionUntrackedDesc:      "该软件可能是手工拖入纳管的（按名称匹配到已安装），尚未保存软件库版本号，无法自动检测更新。请点击下方「原地升级（保护数据）」先从软件库执行一次安装/原地升级以写入版本元数据。",
+	CatalogBadgeUpdateFmt:            "可更新 %s → %s",
+	CatalogBadgePartial:              "含脚本提示",
+	CatalogBadgeUnsupported:          "暂不支持",
+	CatalogBadgePortable:             "纯便携",
+	CatalogDetailTitle:               "软件包详情",
+	CatalogInstallBtn:                "下载并安装",
+	CatalogUpgradeBtn:                "原地升级（保护数据）",
+	CatalogExportBtn:                 "导出 .cdpkg.json",
+	CatalogExportSaved:               "已导出 CarryDock 原生清单",
+	CatalogHashVerified:              "已配置完整性哈希校验",
+	CatalogHashMissing:               "未提供哈希校验（请确认下载来源可信）",
+	CatalogPlainHTTPWarn:             "包含明文 HTTP 下载链接，传输过程未加密",
+	CatalogScriptsWarnTitle:          "检测到 Scoop 脚本（已安全拦截，不会自动执行）",
+	CatalogScriptsWarnDesc:           "出于安全考虑 CarryDock 仅解压文件并保留数据，不会运行以下脚本，请按需参考：",
+	CatalogPersistTitle:              "升级保留数据（原子迁出/迁回）",
+	CatalogFirstInstallTitle:         "首次安装自动初始化",
+	CatalogPortablePresetOn:          "清单建议开启 CarryDock 环境变量数据隔离",
+	CatalogArtifactsTitle:            "下载构建物",
+	CatalogNotesTitle:                "注意事项",
+	CatalogInstallingFmt:             "正在处理 (%d/%d): %s",
+	CatalogInstallDone:               "软件包安装完成并已纳管",
+	CatalogUpgradeDone:               "软件已原地升级完成，保留数据已恢复",
+	CatalogSourcesTitle:              "管理软件库源",
+	CatalogPresetsTitle:              "推荐预设源（按需启用）",
+	CatalogCustomSourcesTitle:        "自定义源",
+	CatalogAddSourceTitle:            "添加软件库源",
+	CatalogSourceKindNative:          "CarryDock 原生源",
+	CatalogSourceKindScoop:           "Scoop Bucket",
+	CatalogSourceKindSPS:             "本地 SPS 包",
+	CatalogSourceNamePlaceholder:     "源显示名称（如 My Tools）",
+	CatalogSourceLocationPlaceholder: "HTTPS catalog.json / GitHub owner/repo / 本地目录或 .zip",
+	CatalogSourceBranchPlaceholder:   "分支（默认 master）",
+	CatalogSourceAddBtn:              "添加并同步",
+	CatalogSourceSyncDoneFmt:         "已同步 %s（共 %d 个软件包）",
+	CatalogSourceSyncedCountFmt:      "%d 个软件",
+	CatalogSourceNotSynced:           "尚未同步",
+	CatalogMirrorLabel:               "GitHub 下载镜像前缀",
+	CatalogMirrorDesc:                "可选，同步 Scoop 仓库或下载 GitHub 资产时自动拼接前缀（留空直连）",
+	CatalogMirrorPlaceholder:         "例如 https://gh-proxy.com/",
+	CatalogMirrorSaved:               "已保存 GitHub 镜像配置",
+	CatalogDropSourceTitle:           "检测到软件库源",
+	CatalogDropSourceMsgFmt:          "文件「%s」识别为 %s 软件库包，是否添加为本地软件库源并立即同步浏览？",
+	CatalogDropSourceAddBtn:          "添加为软件库源",
+	CatalogCancelSyncBtn:             "取消同步",
+	CatalogSyncMultiFailTitle:        "部分软件库源同步失败",
+	CatalogUpdateAllFmt:              "全部更新 (%d)",
+	CatalogQueueBannerFmt:            "后台任务 (%d/%d)：%s",
+	CatalogQueueCancelAll:            "取消全部",
+	CatalogQueueDoneFmt:              "已完成 %d 个软件包的安装/更新",
+	CatalogQueuePartialFailTitle:     "部分软件包安装/更新失败",
+	CatalogQueuePartialFailFmt:       "成功 %d 个，失败 %d 个：\n%s",
+	CatalogQueueEnqueuedFmt:          "已将 %d 个可更新软件加入安装队列",
+	CatalogInstallingStage:           "正在解压并安装...",
+	CatalogCheckUpdateBtn:            "检查更新",
+	CatalogCheckingUpdate:            "正在检查...",
+	CatalogUpToDate:                  "已是最新版本",
+	CatalogUpdateFoundFmt:            "发现新版本 v%s，已更新下载信息",
+	CatalogBrowseFolder:              "选择目录",
+	CatalogHideToBackground:          "后台运行",
+	CatalogCategoryAll:               "全部分类",
+	CatalogCategoryUncategorized:     "未分类",
+	CatalogCategoryDevelopment:       "开发工具",
+	CatalogCategoryCLI:               "命令行终端",
+	CatalogCategoryNetwork:           "网络传输",
+	CatalogCategoryMedia:             "影音图像",
+	CatalogCategorySystem:            "系统工具",
+	CatalogCategoryUtility:           "实用工具",
+	CatalogCategoryArchive:           "压缩备份",
+	CatalogCategoryEditor:            "文本办公",
+	CatalogCategorySecurity:          "安全隐私",
+	CatalogCategoryGame:              "游戏娱乐",
+	CatalogSortDefault:               "默认排序",
+	CatalogSortName:                  "名称 A-Z",
+	CatalogSortInstalled:             "已安装优先",
+	CatalogSortCompat:                "纯便携优先",
+	CatalogSortSizeDesc:              "体积从大到小",
+	CatalogSortSizeAsc:               "体积从小到大",
+	CatalogDetailSizeFmt:             "安装包 %s",
+	CatalogDetailSizeProbing:         "获取体积中...",
+	CatalogSyncProgressFmt:           "正在同步：%s...",
+	CatalogSyncProgressBytesFmt:      "正在同步：%s（%s）",
+	CatalogRowActionInstall:          "安装",
+	CatalogRowActionUpgrade:          "更新",
+	CatalogRowActionLaunch:           "启动",
+	CatalogBadgeInstalling:           "安装中",
+	CatalogBadgeQueued:               "排队中",
+	CatalogInstallOptionsTitle:       "安装选项",
+	CatalogArchLabel:                 "目标架构",
+	CatalogCustomNameLabel:           "自定义名称",
+	CatalogCustomNamePlaceholder:     "留空默认使用软件名称",
+	CatalogRetainArchiveOpt:          "本次保留下载归档",
+	CatalogBackupBeforeUpgradeOpt:    "升级前先创建一份本地备份",
+	CatalogBindVersionBtnFmt:         "直接绑定为当前版本 v%s",
+	CatalogBindVersionBtn:            "绑定到此软件库条目",
+	CatalogBindVersionDoneFmt:        "已将「%s」绑定至软件库版本 %s",
+	CatalogOpenFolderBtn:             "打开目录",
+	CatalogViewInCatalog:             "在软件库中查看",
+	CatalogSourceMetaFmt:             "软件库：%s · %s",
+	CatalogSourceEditTitle:           "编辑自定义源",
+	CatalogSourceSaveBtn:             "保存修改",
+	CatalogSourceCancelEdit:          "取消编辑",
+	CatalogSourceSyncedAtFmt:         "上次同步：%s",
+	CatalogSourceViewError:           "查看错误",
+	CatalogSourceErrorDetailTitle:    "软件库源同步错误详情",
+	CatalogSourceLocNativeHint:       "HTTPS catalog.json URL / 本地目录 / 离线 .zip",
+	CatalogSourceLocScoopHint:        "GitHub owner/repo、仓库 URL 或本地 Bucket 目录/.zip",
+	CatalogSourceLocSPSHint:          "仅支持本地 .sps 目录或离线 SyMenuSuite .zip",
+	CatalogSourceSPSNoHTTPErr:        "SPS 源仅支持导入本地 .sps 目录或离线 .zip，不支持 HTTP/HTTPS 链接",
+	CatalogSourceSavedToast:          "已更新软件库源配置",
+	CatalogQueueWaitingUser:          "等待用户确认主程序或重名处理...",
+	CatalogGitHubTokenLabel:          "GitHub API Token（可选）",
+	CatalogGitHubTokenDesc:           "可选，填写只读 Personal Access Token 可将单包 Release 更新探测限额从 60 次/小时提升至 5000 次/小时（本机使用 Windows DPAPI 加密存储）",
+	CatalogGitHubTokenPlaceholder:    "例如 ghp_xxxx 或 github_pat_xxxx（留空匿名访问）",
+	CatalogGitHubTokenSaved:          "已保存 GitHub API Token",
+	CatalogGitHubTokenShow:           "显示",
+	CatalogGitHubTokenHide:           "隐藏",
+	CatalogReleaseNotesTitle:         "版本更新日志",
+
+	SettingsAutoStart:              "开机自动启动",
+	SettingsAutoStartDesc:          "登录 Windows 时自动运行绿驿管家（默认关闭）",
+	SettingsAutoStartSilent:        "开机时静默启动到托盘",
+	SettingsAutoStartSilentDesc:    "开机自启时不弹出主窗口，仅在系统托盘后台待命以便快捷键随时呼出",
+	SettingsAutoStartEnabledToast:  "已开启开机自动启动",
+	SettingsAutoStartDisabledToast: "已关闭开机自动启动",
+	SettingsSnapshotTitle:          "便携数据与配置快照",
+	SettingsSnapshotDesc:           "一键打包或还原所有托管软件的便携隔离数据（_data）与持久化配置，方便跨设备换机迁移",
+	SettingsSnapshotExport:         "导出快照",
+	SettingsSnapshotImport:         "还原快照",
+	SettingsSnapshotExporting:      "正在导出便携数据快照...",
+	SettingsSnapshotImporting:      "正在还原便携数据快照...",
+	SettingsSnapshotExportDoneFmt:  "已导出 %d 款软件的数据快照（隔离目录 %d 个，持久化项 %d 个）",
+	SettingsSnapshotImportDoneFmt:  "已还原 %d 款软件的数据快照（隔离目录 %d 个，持久化项 %d 个，跳过 %d 项）",
+	SettingsSnapshotPickSaveTitle:  "导出便携数据快照",
+	SettingsSnapshotPickOpenTitle:  "选择便携数据快照文件",
+
+	TileRunAsAdmin:                    "以管理员身份运行",
+	TileRunAsAdminBadge:               "管理员",
+	TileRunAsAdminTip:                 "默认以管理员身份运行（UAC）",
+	TileAddToDesktop:                  "发送到桌面快捷方式",
+	TileAddedToDesktopFmt:             "已为「%s」创建桌面快捷方式",
+	TileAddToDesktopErrFmt:            "创建桌面快捷方式失败：%s",
+	SwSetProfileSection:               "标签、备注与高级启动",
+	SwSetRunAsAdminLabel:              "默认以管理员身份运行（UAC）",
+	SwSetRunAsAdminDesc:               "启动主程序时自动请求管理员权限（启用后将通过系统提权启动，跳过子进程环境变量/便携目录注入）",
+	SwSetWorkDirLabel:                 "自定义工作目录",
+	SwSetWorkDirDesc:                  "留空则默认使用可执行文件所在目录；支持 %INSTALL_DIR% / %EXE_DIR% 与相对路径",
+	SwSetWorkDirPlaceholder:           "留空使用默认目录，或输入目录路径",
+	SwSetIconLabel:                    "自定义图标",
+	SwSetIconDesc:                     "支持 .png / .ico / .exe 文件，适合为无图标的 CLI 或脚本工具指定图标",
+	SwSetIconPlaceholder:              "留空自动提取主程序图标",
+	SwSetIconPick:                     "选择图标",
+	SwSetIconClear:                    "恢复默认",
+	SwSetTagsLabel:                    "自定义标签",
+	SwSetTagsPlaceholder:              "多个标签用逗号分隔，例如：开发, 常用, 终端",
+	SwSetNotesLabel:                   "备注",
+	SwSetNotesPlaceholder:             "记录用途、账号提示或使用说明（支持主页搜索）",
+	HomeSortDefault:                   "默认排序",
+	HomeSortRecent:                    "最近使用",
+	HomeSortFrequent:                  "最常使用",
+	HomeSortName:                      "按名称",
+	HomeAllTags:                       "全部标签",
+	HomeTagFilterFmt:                  "标签：%s",
 	CatalogIncludePrereleaseOpt:       "检查更新时包含预发布版本（Prerelease）",
 	CatalogUpdateFoundWithHashFmt:     "发现新版本 v%s（已自动匹配校验哈希）",
 	CatalogCheckStandaloneBtn:         "探测单包更新",
@@ -2383,143 +2477,189 @@ var enStrings = Strings{
 	SettingsTest7ZipDesc:             "Check if 7-Zip is installed for RAR and 7Z extraction",
 	SettingsTest7ZipTitle:            "7-Zip Path Detection",
 
-	CatalogTitle:                      "Catalog",
-	CatalogSubtitle:                   "Supports CarryDock native catalogs, Scoop buckets, and local SPS packs",
-	CatalogSearchPlaceholder:          "Search name, ID, summary, tags, or pinyin...",
-	CatalogFilterAll:                  "All",
-	CatalogFilterInstalled:            "Installed",
-	CatalogFilterUpdates:              "Updates",
-	CatalogFilterPortable:             "Pure Portable",
-	CatalogSourceAll:                  "All Enabled Sources",
-	CatalogSyncBtn:                    "Sync Index",
-	CatalogSyncing:                    "Syncing...",
-	CatalogManageSources:              "Sources",
-	CatalogImportFile:                 "Import Manifest",
-	CatalogEmptyTitle:                 "No catalog sources enabled yet",
-	CatalogEmptyDesc:                  "Enable a built-in Scoop preset, add a CarryDock native source, or drag a .cdpkg.json / .sps / Scoop .json / offline .zip onto the window.",
-	CatalogEnableScoopMain:            "Enable Scoop Main",
-	CatalogNoMatch:                    "No matching packages found",
-	CatalogBadgeInstalled:             "Installed",
-	CatalogBadgeInstalledNoVersion:    "Installed (Unversioned)",
-	CatalogVersionUntrackedHint:       "Matched a local managed app by name without version metadata; install or upgrade in-place from the catalog once to record its version for update checks",
-	CatalogVersionUntrackedTitle:      "Installed Without Catalog Version Metadata",
-	CatalogVersionUntrackedDesc:       "This app was matched by name (likely added manually) and has no catalog version recorded yet, so updates cannot be detected automatically. Click \"Upgrade In-Place (Preserve Data)\" below once to write version metadata.",
-	CatalogBadgeUpdateFmt:             "Update %s → %s",
-	CatalogBadgePartial:               "Script Notice",
-	CatalogBadgeUnsupported:           "Unsupported",
-	CatalogBadgePortable:              "Portable",
-	CatalogDetailTitle:                "Package Details",
-	CatalogInstallBtn:                 "Download & Install",
-	CatalogUpgradeBtn:                 "Upgrade In-Place (Preserve Data)",
-	CatalogExportBtn:                  "Export .cdpkg.json",
-	CatalogExportSaved:                "Exported CarryDock native manifest",
-	CatalogHashVerified:               "Integrity hash verification enabled",
-	CatalogHashMissing:                "No hash checksum provided (verify source trust)",
-	CatalogPlainHTTPWarn:              "Uses plaintext HTTP download URL",
-	CatalogScriptsWarnTitle:           "Scoop scripts detected (blocked for safety)",
-	CatalogScriptsWarnDesc:            "CarryDock never executes arbitrary PowerShell scripts automatically. Review the skipped script snippets below:",
-	CatalogPersistTitle:               "Upgrade Persistence (Atomic Move-Out/Back)",
-	CatalogFirstInstallTitle:          "First-Install Initialization",
-	CatalogPortablePresetOn:           "Manifest recommends CarryDock portable data isolation",
-	CatalogArtifactsTitle:             "Download Artifacts",
-	CatalogNotesTitle:                 "Notes",
-	CatalogInstallingFmt:              "Processing (%d/%d): %s",
-	CatalogInstallDone:                "Package installed and managed",
-	CatalogUpgradeDone:                "Package upgraded in-place with user data preserved",
-	CatalogSourcesTitle:               "Manage Catalog Sources",
-	CatalogPresetsTitle:               "Built-in Presets (Opt-in)",
-	CatalogCustomSourcesTitle:         "Custom Sources",
-	CatalogAddSourceTitle:             "Add Catalog Source",
-	CatalogSourceKindNative:           "CarryDock Native",
-	CatalogSourceKindScoop:            "Scoop Bucket",
-	CatalogSourceKindSPS:              "Local SPS Pack",
-	CatalogSourceNamePlaceholder:      "Display name (e.g. My Tools)",
-	CatalogSourceLocationPlaceholder:  "HTTPS catalog.json / GitHub owner/repo / local dir or .zip",
-	CatalogSourceBranchPlaceholder:    "Branch (default master)",
-	CatalogSourceAddBtn:               "Add & Sync",
-	CatalogSourceSyncDoneFmt:          "Synced %s (%d packages)",
-	CatalogSourceSyncedCountFmt:       "%d packages",
-	CatalogSourceNotSynced:            "Not synced",
-	CatalogMirrorLabel:                "GitHub Mirror Prefix",
-	CatalogMirrorDesc:                 "Optional prefix prepended to GitHub URLs when syncing Scoop buckets or downloading releases",
-	CatalogMirrorPlaceholder:          "e.g. https://gh-proxy.com/",
-	CatalogMirrorSaved:                "Saved GitHub mirror setting",
-	CatalogDropSourceTitle:            "Catalog Source Detected",
-	CatalogDropSourceMsgFmt:           "Detected \"%s\" as a %s catalog pack. Add it as a local source and sync now?",
-	CatalogDropSourceAddBtn:           "Add as Source",
-	CatalogCancelSyncBtn:              "Cancel Sync",
-	CatalogSyncMultiFailTitle:         "Some Catalog Sources Failed to Sync",
-	CatalogUpdateAllFmt:               "Update All (%d)",
-	CatalogQueueBannerFmt:             "Background (%d/%d): %s",
-	CatalogQueueCancelAll:             "Cancel All",
-	CatalogQueueDoneFmt:               "Completed %d package install/upgrade(s)",
-	CatalogQueuePartialFailTitle:      "Some Packages Failed",
-	CatalogQueuePartialFailFmt:        "Succeeded: %d, Failed: %d:\n%s",
-	CatalogQueueEnqueuedFmt:           "Queued %d updatable package(s)",
-	CatalogInstallingStage:            "Extracting and installing...",
-	CatalogCheckUpdateBtn:             "Check Update",
-	CatalogCheckingUpdate:             "Checking...",
-	CatalogUpToDate:                   "Already up to date",
-	CatalogUpdateFoundFmt:             "Found new version v%s; download info updated",
-	CatalogBrowseFolder:               "Folder",
-	CatalogHideToBackground:           "Run in Background",
-	CatalogCategoryAll:                "All Categories",
-	CatalogCategoryUncategorized:      "Uncategorized",
-	CatalogCategoryDevelopment:        "Development",
-	CatalogCategoryCLI:                "CLI & Terminal",
-	CatalogCategoryNetwork:            "Network",
-	CatalogCategoryMedia:              "Media",
-	CatalogCategorySystem:             "System",
-	CatalogCategoryUtility:            "Utilities",
-	CatalogCategoryArchive:            "Archive",
-	CatalogCategoryEditor:             "Editor & Office",
-	CatalogCategorySecurity:           "Security",
-	CatalogCategoryGame:               "Games",
-	CatalogSortDefault:                "Default Sort",
-	CatalogSortName:                   "Name A-Z",
-	CatalogSortInstalled:              "Installed First",
-	CatalogSortCompat:                 "Pure Portable First",
-	CatalogSortSizeDesc:               "Size: Large First",
-	CatalogSortSizeAsc:                "Size: Small First",
-	CatalogDetailSizeFmt:              "Package %s",
-	CatalogDetailSizeProbing:          "Fetching size...",
-	CatalogSyncProgressFmt:            "Syncing: %s...",
-	CatalogSyncProgressBytesFmt:       "Syncing: %s (%s)",
-	CatalogRowActionInstall:           "Install",
-	CatalogRowActionUpgrade:           "Upgrade",
-	CatalogRowActionLaunch:            "Launch",
-	CatalogBadgeInstalling:            "Installing",
-	CatalogBadgeQueued:                "Queued",
-	CatalogInstallOptionsTitle:        "Install Options",
-	CatalogArchLabel:                  "Architecture",
-	CatalogCustomNameLabel:            "Custom Name",
-	CatalogCustomNamePlaceholder:      "Leave empty to use package name",
-	CatalogRetainArchiveOpt:           "Retain downloaded archive for this install",
-	CatalogBackupBeforeUpgradeOpt:     "Create a local backup before upgrading",
-	CatalogBindVersionBtnFmt:          "Bind current version as v%s",
-	CatalogBindVersionBtn:             "Bind to this catalog entry",
-	CatalogBindVersionDoneFmt:         "Bound \"%s\" to catalog version %s",
-	CatalogOpenFolderBtn:              "Open Folder",
-	CatalogViewInCatalog:              "View in Catalog",
-	CatalogSourceMetaFmt:              "Catalog: %s · %s",
-	CatalogSourceEditTitle:            "Edit Custom Source",
-	CatalogSourceSaveBtn:              "Save Changes",
-	CatalogSourceCancelEdit:           "Cancel Edit",
-	CatalogSourceSyncedAtFmt:          "Last synced: %s",
-	CatalogSourceViewError:            "Details",
-	CatalogSourceErrorDetailTitle:     "Catalog Source Sync Error",
-	CatalogSourceLocNativeHint:        "HTTPS catalog.json URL / local directory / offline .zip",
-	CatalogSourceLocScoopHint:         "GitHub owner/repo, repo URL, or local bucket dir/.zip",
-	CatalogSourceLocSPSHint:           "Local .sps directory or offline SyMenuSuite .zip only",
-	CatalogSourceSPSNoHTTPErr:         "SPS sources only support local .sps directories or offline .zip packs, not HTTP URLs",
-	CatalogSourceSavedToast:           "Updated catalog source",
-	CatalogQueueWaitingUser:           "Waiting for executable or conflict confirmation...",
-	CatalogGitHubTokenLabel:           "GitHub API Token (Optional)",
-	CatalogGitHubTokenDesc:            "Optional read-only Personal Access Token to raise GitHub Release update check rate limit from 60/hr to 5000/hr (encrypted with Windows DPAPI on disk)",
-	CatalogGitHubTokenPlaceholder:     "e.g. ghp_xxxx or github_pat_xxxx (leave blank for anonymous)",
-	CatalogGitHubTokenSaved:           "Saved GitHub API Token",
-	CatalogGitHubTokenShow:            "Show",
-	CatalogGitHubTokenHide:            "Hide",
+	CatalogTitle:                     "Catalog",
+	CatalogSubtitle:                  "Supports CarryDock native catalogs, Scoop buckets, and local SPS packs",
+	CatalogSearchPlaceholder:         "Search name, ID, summary, tags, or pinyin...",
+	CatalogFilterAll:                 "All",
+	CatalogFilterInstalled:           "Installed",
+	CatalogFilterUpdates:             "Updates",
+	CatalogFilterPortable:            "Pure Portable",
+	CatalogSourceAll:                 "All Enabled Sources",
+	CatalogSyncBtn:                   "Sync Index",
+	CatalogSyncing:                   "Syncing...",
+	CatalogManageSources:             "Sources",
+	CatalogImportFile:                "Import Manifest",
+	CatalogEmptyTitle:                "No catalog sources enabled yet",
+	CatalogEmptyDesc:                 "Enable a built-in Scoop preset, add a CarryDock native source, or drag a .cdpkg.json / .sps / Scoop .json / offline .zip onto the window.",
+	CatalogEnableScoopMain:           "Enable Scoop Main",
+	CatalogNoMatch:                   "No matching packages found",
+	CatalogBadgeInstalled:            "Installed",
+	CatalogBadgeInstalledNoVersion:   "Installed (Unversioned)",
+	CatalogVersionUntrackedHint:      "Matched a local managed app by name without version metadata; install or upgrade in-place from the catalog once to record its version for update checks",
+	CatalogVersionUntrackedTitle:     "Installed Without Catalog Version Metadata",
+	CatalogVersionUntrackedDesc:      "This app was matched by name (likely added manually) and has no catalog version recorded yet, so updates cannot be detected automatically. Click \"Upgrade In-Place (Preserve Data)\" below once to write version metadata.",
+	CatalogBadgeUpdateFmt:            "Update %s → %s",
+	CatalogBadgePartial:              "Script Notice",
+	CatalogBadgeUnsupported:          "Unsupported",
+	CatalogBadgePortable:             "Portable",
+	CatalogDetailTitle:               "Package Details",
+	CatalogInstallBtn:                "Download & Install",
+	CatalogUpgradeBtn:                "Upgrade In-Place (Preserve Data)",
+	CatalogExportBtn:                 "Export .cdpkg.json",
+	CatalogExportSaved:               "Exported CarryDock native manifest",
+	CatalogHashVerified:              "Integrity hash verification enabled",
+	CatalogHashMissing:               "No hash checksum provided (verify source trust)",
+	CatalogPlainHTTPWarn:             "Uses plaintext HTTP download URL",
+	CatalogScriptsWarnTitle:          "Scoop scripts detected (blocked for safety)",
+	CatalogScriptsWarnDesc:           "CarryDock never executes arbitrary PowerShell scripts automatically. Review the skipped script snippets below:",
+	CatalogPersistTitle:              "Upgrade Persistence (Atomic Move-Out/Back)",
+	CatalogFirstInstallTitle:         "First-Install Initialization",
+	CatalogPortablePresetOn:          "Manifest recommends CarryDock portable data isolation",
+	CatalogArtifactsTitle:            "Download Artifacts",
+	CatalogNotesTitle:                "Notes",
+	CatalogInstallingFmt:             "Processing (%d/%d): %s",
+	CatalogInstallDone:               "Package installed and managed",
+	CatalogUpgradeDone:               "Package upgraded in-place with user data preserved",
+	CatalogSourcesTitle:              "Manage Catalog Sources",
+	CatalogPresetsTitle:              "Built-in Presets (Opt-in)",
+	CatalogCustomSourcesTitle:        "Custom Sources",
+	CatalogAddSourceTitle:            "Add Catalog Source",
+	CatalogSourceKindNative:          "CarryDock Native",
+	CatalogSourceKindScoop:           "Scoop Bucket",
+	CatalogSourceKindSPS:             "Local SPS Pack",
+	CatalogSourceNamePlaceholder:     "Display name (e.g. My Tools)",
+	CatalogSourceLocationPlaceholder: "HTTPS catalog.json / GitHub owner/repo / local dir or .zip",
+	CatalogSourceBranchPlaceholder:   "Branch (default master)",
+	CatalogSourceAddBtn:              "Add & Sync",
+	CatalogSourceSyncDoneFmt:         "Synced %s (%d packages)",
+	CatalogSourceSyncedCountFmt:      "%d packages",
+	CatalogSourceNotSynced:           "Not synced",
+	CatalogMirrorLabel:               "GitHub Mirror Prefix",
+	CatalogMirrorDesc:                "Optional prefix prepended to GitHub URLs when syncing Scoop buckets or downloading releases",
+	CatalogMirrorPlaceholder:         "e.g. https://gh-proxy.com/",
+	CatalogMirrorSaved:               "Saved GitHub mirror setting",
+	CatalogDropSourceTitle:           "Catalog Source Detected",
+	CatalogDropSourceMsgFmt:          "Detected \"%s\" as a %s catalog pack. Add it as a local source and sync now?",
+	CatalogDropSourceAddBtn:          "Add as Source",
+	CatalogCancelSyncBtn:             "Cancel Sync",
+	CatalogSyncMultiFailTitle:        "Some Catalog Sources Failed to Sync",
+	CatalogUpdateAllFmt:              "Update All (%d)",
+	CatalogQueueBannerFmt:            "Background (%d/%d): %s",
+	CatalogQueueCancelAll:            "Cancel All",
+	CatalogQueueDoneFmt:              "Completed %d package install/upgrade(s)",
+	CatalogQueuePartialFailTitle:     "Some Packages Failed",
+	CatalogQueuePartialFailFmt:       "Succeeded: %d, Failed: %d:\n%s",
+	CatalogQueueEnqueuedFmt:          "Queued %d updatable package(s)",
+	CatalogInstallingStage:           "Extracting and installing...",
+	CatalogCheckUpdateBtn:            "Check Update",
+	CatalogCheckingUpdate:            "Checking...",
+	CatalogUpToDate:                  "Already up to date",
+	CatalogUpdateFoundFmt:            "Found new version v%s; download info updated",
+	CatalogBrowseFolder:              "Folder",
+	CatalogHideToBackground:          "Run in Background",
+	CatalogCategoryAll:               "All Categories",
+	CatalogCategoryUncategorized:     "Uncategorized",
+	CatalogCategoryDevelopment:       "Development",
+	CatalogCategoryCLI:               "CLI & Terminal",
+	CatalogCategoryNetwork:           "Network",
+	CatalogCategoryMedia:             "Media",
+	CatalogCategorySystem:            "System",
+	CatalogCategoryUtility:           "Utilities",
+	CatalogCategoryArchive:           "Archive",
+	CatalogCategoryEditor:            "Editor & Office",
+	CatalogCategorySecurity:          "Security",
+	CatalogCategoryGame:              "Games",
+	CatalogSortDefault:               "Default Sort",
+	CatalogSortName:                  "Name A-Z",
+	CatalogSortInstalled:             "Installed First",
+	CatalogSortCompat:                "Pure Portable First",
+	CatalogSortSizeDesc:              "Size: Large First",
+	CatalogSortSizeAsc:               "Size: Small First",
+	CatalogDetailSizeFmt:             "Package %s",
+	CatalogDetailSizeProbing:         "Fetching size...",
+	CatalogSyncProgressFmt:           "Syncing: %s...",
+	CatalogSyncProgressBytesFmt:      "Syncing: %s (%s)",
+	CatalogRowActionInstall:          "Install",
+	CatalogRowActionUpgrade:          "Upgrade",
+	CatalogRowActionLaunch:           "Launch",
+	CatalogBadgeInstalling:           "Installing",
+	CatalogBadgeQueued:               "Queued",
+	CatalogInstallOptionsTitle:       "Install Options",
+	CatalogArchLabel:                 "Architecture",
+	CatalogCustomNameLabel:           "Custom Name",
+	CatalogCustomNamePlaceholder:     "Leave empty to use package name",
+	CatalogRetainArchiveOpt:          "Retain downloaded archive for this install",
+	CatalogBackupBeforeUpgradeOpt:    "Create a local backup before upgrading",
+	CatalogBindVersionBtnFmt:         "Bind current version as v%s",
+	CatalogBindVersionBtn:            "Bind to this catalog entry",
+	CatalogBindVersionDoneFmt:        "Bound \"%s\" to catalog version %s",
+	CatalogOpenFolderBtn:             "Open Folder",
+	CatalogViewInCatalog:             "View in Catalog",
+	CatalogSourceMetaFmt:             "Catalog: %s · %s",
+	CatalogSourceEditTitle:           "Edit Custom Source",
+	CatalogSourceSaveBtn:             "Save Changes",
+	CatalogSourceCancelEdit:          "Cancel Edit",
+	CatalogSourceSyncedAtFmt:         "Last synced: %s",
+	CatalogSourceViewError:           "Details",
+	CatalogSourceErrorDetailTitle:    "Catalog Source Sync Error",
+	CatalogSourceLocNativeHint:       "HTTPS catalog.json URL / local directory / offline .zip",
+	CatalogSourceLocScoopHint:        "GitHub owner/repo, repo URL, or local bucket dir/.zip",
+	CatalogSourceLocSPSHint:          "Local .sps directory or offline SyMenuSuite .zip only",
+	CatalogSourceSPSNoHTTPErr:        "SPS sources only support local .sps directories or offline .zip packs, not HTTP URLs",
+	CatalogSourceSavedToast:          "Updated catalog source",
+	CatalogQueueWaitingUser:          "Waiting for executable or conflict confirmation...",
+	CatalogGitHubTokenLabel:          "GitHub API Token (Optional)",
+	CatalogGitHubTokenDesc:           "Optional read-only Personal Access Token to raise GitHub Release update check rate limit from 60/hr to 5000/hr (encrypted with Windows DPAPI on disk)",
+	CatalogGitHubTokenPlaceholder:    "e.g. ghp_xxxx or github_pat_xxxx (leave blank for anonymous)",
+	CatalogGitHubTokenSaved:          "Saved GitHub API Token",
+	CatalogGitHubTokenShow:           "Show",
+	CatalogGitHubTokenHide:           "Hide",
+	CatalogReleaseNotesTitle:         "Release Notes",
+
+	SettingsAutoStart:              "Launch at Windows startup",
+	SettingsAutoStartDesc:          "Automatically start CarryDock when signing in to Windows (off by default)",
+	SettingsAutoStartSilent:        "Start minimized to tray on startup",
+	SettingsAutoStartSilentDesc:    "Keep the main window hidden on startup so the floating launcher stays ready in the tray",
+	SettingsAutoStartEnabledToast:  "Enabled launch at startup",
+	SettingsAutoStartDisabledToast: "Disabled launch at startup",
+	SettingsSnapshotTitle:          "Portable Data & Config Snapshot",
+	SettingsSnapshotDesc:           "Export or restore all managed apps' isolated portable data (_data) and persisted config files in one archive",
+	SettingsSnapshotExport:         "Export Snapshot",
+	SettingsSnapshotImport:         "Restore Snapshot",
+	SettingsSnapshotExporting:      "Exporting portable data snapshot...",
+	SettingsSnapshotImporting:      "Restoring portable data snapshot...",
+	SettingsSnapshotExportDoneFmt:  "Exported snapshot for %d app(s) (%d isolated dir(s), %d persisted item(s))",
+	SettingsSnapshotImportDoneFmt:  "Restored snapshot for %d app(s) (%d isolated dir(s), %d persisted item(s), %d skipped)",
+	SettingsSnapshotPickSaveTitle:  "Export Portable Data Snapshot",
+	SettingsSnapshotPickOpenTitle:  "Select Portable Data Snapshot",
+
+	TileRunAsAdmin:                    "Run as Administrator",
+	TileRunAsAdminBadge:               "Admin",
+	TileRunAsAdminTip:                 "Runs as Administrator by default (UAC)",
+	TileAddToDesktop:                  "Send to Desktop Shortcut",
+	TileAddedToDesktopFmt:             "Created desktop shortcut for \"%s\"",
+	TileAddToDesktopErrFmt:            "Failed to create desktop shortcut: %s",
+	SwSetProfileSection:               "Tags, Notes & Advanced Launch",
+	SwSetRunAsAdminLabel:              "Always run as Administrator (UAC)",
+	SwSetRunAsAdminDesc:               "Elevate when launching the main executable (uses Windows UAC directly without child env/portable-dir injection)",
+	SwSetWorkDirLabel:                 "Custom Working Directory",
+	SwSetWorkDirDesc:                  "Leave blank to use the executable's folder; supports %INSTALL_DIR% / %EXE_DIR% and relative paths",
+	SwSetWorkDirPlaceholder:           "Leave blank for default, or choose a folder",
+	SwSetIconLabel:                    "Custom Icon",
+	SwSetIconDesc:                     "Supports .png / .ico / .exe files — ideal for CLI tools and scripts without embedded icons",
+	SwSetIconPlaceholder:              "Leave blank to extract from executable",
+	SwSetIconPick:                     "Choose Icon",
+	SwSetIconClear:                    "Reset",
+	SwSetTagsLabel:                    "Tags",
+	SwSetTagsPlaceholder:              "Comma-separated tags, e.g. dev, utility, cli",
+	SwSetNotesLabel:                   "Notes",
+	SwSetNotesPlaceholder:             "Optional notes or usage tips (searchable on Home)",
+	HomeSortDefault:                   "Default Order",
+	HomeSortRecent:                    "Recently Used",
+	HomeSortFrequent:                  "Most Used",
+	HomeSortName:                      "Name (A-Z)",
+	HomeAllTags:                       "All Tags",
+	HomeTagFilterFmt:                  "Tag: %s",
 	CatalogIncludePrereleaseOpt:       "Include prerelease versions when checking updates",
 	CatalogUpdateFoundWithHashFmt:     "Found v%s (checksum hash matched automatically)",
 	CatalogCheckStandaloneBtn:         "Check Standalone Updates",
