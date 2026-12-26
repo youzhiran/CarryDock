@@ -390,10 +390,15 @@ type App struct {
 
 	// 软件设置弹窗（常规管理 / 系统用户 Path / 启动参数 / 快捷启动预设 / 环境变量）
 	swSettingsModalOpen  *ui.Signal[bool]
+	swSetUnsavedOpen     *ui.Signal[bool]
+	swSetAllowClose      bool
+	swSetSaving          bool
 	swSetTab             swSetTabID
 	swSetTarget          model.Software
 	swSetExecChoices     []string
 	swSetMainExeChoice   string
+	swSetInitRename      string
+	swSetInitEnvText     string
 	swSetRenameInput     *ui.Signal[string]
 	swSetRenameError     string
 	swSetRenameBusy      bool
@@ -421,6 +426,7 @@ type App struct {
 	swSetPresetError     string
 	swSetPresetSeq       uint64
 	swSetPathCandidates  []string
+	swSetPathRecommended map[string]bool
 	swSetPathChecked     map[string]bool
 	swSetPathInSystem    map[string]bool
 	swSetPathLoading     bool
@@ -1068,6 +1074,7 @@ func (a *App) anyModalOpen() bool {
 		a.deleteModalOpen.Peek() ||
 		a.renameModalOpen.Peek() ||
 		a.swSettingsModalOpen.Peek() ||
+		a.swSetUnsavedOpen.Peek() ||
 		a.helpModalOpen.Peek() ||
 		a.scanConfirmOpen.Peek() ||
 		a.scanProgressOpen.Peek() ||
@@ -1814,6 +1821,16 @@ func (a *App) versionForPath(exePath string) string {
 		return ""
 	}
 	if meta := a.ensureExeMeta(exePath); meta != nil {
+		return meta.version
+	}
+	return ""
+}
+
+func (a *App) trackedVersionForPath(exePath string) string {
+	if exePath == "" {
+		return ""
+	}
+	if meta := a.trackExeMeta(exePath); meta != nil {
 		return meta.version
 	}
 	return ""

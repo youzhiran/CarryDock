@@ -1661,16 +1661,25 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 		t.Fatalf("expected ARGS and ENV badges on software row, texts: %q", tt.Texts())
 	}
 
-	// 3. 再次打开设置弹窗，切换到「系统用户 Path」标签页并一键注册到用户 Path
+	// 3. 再次打开设置弹窗，切换到「系统用户 Path」标签页，勾选目录并通过底部统一「保存」按钮注册到用户 Path
 	a.openSoftwareSettingsModal(a.managed[0])
 	tt.Frame()
 	clickLabel(t, tt, "系统用户 Path")
-	clickLabel(t, tt, "一键注册到用户 Path")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "一键注册到用户 Path"); ok {
+		t.Fatalf("did not expect secondary Path register button after unifying save")
+	}
+	cbInfo, ok := tt.AccessByRole(ui.RoleCheckBox, ". (根目录)")
+	if !ok {
+		t.Fatalf("expected root directory checkbox in Path tab, access: %+v", tt.AccessAll())
+	}
+	tt.ClickAt(ui.Point{X: cbInfo.Bounds.X + cbInfo.Bounds.W/2, Y: cbInfo.Bounds.Y + cbInfo.Bounds.H/2})
+	tt.Frame()
+	clickLabel(t, tt, "保存")
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		entries, _ := mockPath.ListUserPath()
-		if winutil.PathListContains(entries, nodeDir) && !a.homeLoading && len(a.managed) == 1 && len(a.managed[0].PathEntries) > 0 {
+		if !a.swSettingsModalOpen.Peek() && winutil.PathListContains(entries, nodeDir) && !a.homeLoading && len(a.managed) == 1 && len(a.managed[0].PathEntries) > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1679,7 +1688,6 @@ func TestSoftwareSettingsModalAndPathActions(t *testing.T) {
 	if !winutil.PathListContains(entries, nodeDir) {
 		t.Fatalf("expected %q in mock user path, got %v", nodeDir, entries)
 	}
-	a.swSettingsModalOpen.Set(false)
 	tt.Frame()
 	if !tt.HasText("PATH") {
 		t.Fatalf("expected PATH badge on software row, texts: %q", tt.Texts())
@@ -3483,5 +3491,286 @@ func TestGlobalViewsPinyinInitialSearch(t *testing.T) {
 	gotCat = a.filteredCatalogItems("yyyl ws")
 	if len(gotCat) != 1 || gotCat[0].Entry.ID != "cloudmusic" {
 		t.Fatalf("catalog multi-token category+tag pinyin search 'yyyl ws' expected cloudmusic, got %+v", gotCat)
+	}
+}
+
+func TestSelectExecutableModalFirstOpenDisplaysAsyncIconsAndMeta(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	installDir := filepath.Join(tmp, "Portable")
+	toolDir := filepath.Join(installDir, "MultiExeApp")
+	if err := os.MkdirAll(toolDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+	mainExe := filepath.Join(toolDir, "main.exe")
+	otherExe := filepath.Join(toolDir, "helper.exe")
+	if err := os.WriteFile(mainExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	swSvc := software.NewService(setSvc)
+	if err := swSvc.CompleteSoftwareAddition(software.PendingAddition{
+		SoftwareName: "MultiExeApp",
+		InstallPath:  toolDir,
+	}, mainExe); err != nil {
+		t.Fatal(err)
+	}
+	list, err := swSvc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("LoadManagedSoftware failed: %v len=%d", err, len(list))
+	}
+
+	// 构造纯红色 16x16 PNG 图标，用于验证首次打开更改主程序弹窗时异步图标能实时渲染
+	makeSolidBmp := func(c color.RGBA) *ui.Bitmap {
+		img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+		for y := 0; y < 16; y++ {
+			for x := 0; x < 16; x++ {
+				img.SetRGBA(x, y, c)
+			}
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		bmp, err := ui.DecodeBitmap(buf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bmp
+	}
+	otherBmp := makeSolidBmp(color.RGBA{R: 235, G: 25, B: 25, A: 255})
+
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
+	a.homeNotConfigured = false
+	a.homeLoading = false
+	a.managed = list
+	// 仅预缓存主程序，备选程序故意处于 loading 状态，模拟首次打开「更改主程序」弹窗
+	a.exeCache[strings.ToLower(filepath.Clean(mainExe))] = &exeMeta{desc: "Main Program", version: "1.0.0"}
+	a.exeCache[strings.ToLower(filepath.Clean(otherExe))] = &exeMeta{loading: true, rev: ui.NewSignal(uint64(0))}
+	a.altCache[strings.ToLower(filepath.Clean(toolDir))] = &altExecEntry{paths: []string{mainExe, otherExe}}
+
+	tt := ui.NewTester(a.View, 1020, 720)
+	a.openChangeExecutableModal(a.managed[0])
+	tt.Frame()
+
+	if !a.selectExeOpen.Peek() {
+		t.Fatalf("expected select executable modal to be open")
+	}
+	if tt.HasText("Helper Utility  (helper.exe)") {
+		t.Fatalf("did not expect helper metadata before async flush")
+	}
+
+	// 异步元数据完成回调（仅递增单条目 entry.signal()，不触发全局 metaRev）
+	a.enqueueMetaResult(exeMetaResult{
+		cacheKey: strings.ToLower(filepath.Clean(otherExe)),
+		desc:     "Helper Utility",
+		version:  "2.4.0",
+		icon:     otherBmp,
+	}, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if tt.HasText("Helper Utility  (helper.exe)") && tt.HasText("v2.4.0") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tt.HasText("Helper Utility  (helper.exe)") || !tt.HasText("v2.4.0") {
+		t.Fatalf("expected helper exe desc and version to render on first open after async load, texts: %q", tt.Texts())
+	}
+
+	// 截图校验弹窗中已实际绘制备选程序的红色图标像素
+	shot := tt.Image()
+	b := shot.Bounds()
+	foundRed := false
+	for y := b.Min.Y; y < b.Max.Y && !foundRed; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			px := shot.RGBAAt(x, y)
+			if px.R > 200 && px.G < 60 && px.B < 60 {
+				foundRed = true
+				break
+			}
+		}
+	}
+	if !foundRed {
+		t.Fatalf("expected async-loaded red icon bitmap for other executable to render on first open")
+	}
+}
+
+func TestSoftwareSettingsUnifiedSaveAndUnsavedPrompt(t *testing.T) {
+	tmp := t.TempDir()
+	store := storage.NewAtDir(filepath.Join(tmp, "data"))
+	setSvc := settings.NewService(store)
+	installDir := filepath.Join(tmp, "Portable")
+	toolDir := filepath.Join(installDir, "DemoTool")
+	if err := os.MkdirAll(toolDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := setSvc.SaveInstallPath(installDir); err != nil {
+		t.Fatal(err)
+	}
+	mainExe := filepath.Join(toolDir, "app.exe")
+	altExe := filepath.Join(toolDir, "helper.exe")
+	if err := os.WriteFile(mainExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(altExe, []byte("exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mockPath := &mockAppUserPath{}
+	swSvc := software.NewService(setSvc)
+	swSvc.SetUserPathManager(mockPath)
+	if err := swSvc.CompleteSoftwareAddition(software.PendingAddition{
+		SoftwareName: "DemoTool",
+		InstallPath:  toolDir,
+	}, mainExe); err != nil {
+		t.Fatal(err)
+	}
+	list, err := swSvc.LoadManagedSoftware()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("LoadManagedSoftware failed: %v len=%d", err, len(list))
+	}
+
+	a := New(setSvc, swSvc, updater.NewService(), nil)
+	t.Cleanup(a.WaitBackground)
+	a.homeNotConfigured = false
+	a.homeLoading = false
+	a.managed = list
+	a.exeCache[strings.ToLower(mainExe)] = &exeMeta{desc: "DemoTool"}
+	a.exeCache[strings.ToLower(altExe)] = &exeMeta{desc: "DemoHelper"}
+	a.altCache[strings.ToLower(toolDir)] = &altExecEntry{paths: []string{mainExe, altExe}}
+
+	tt := ui.NewTester(a.View, 1080, 760)
+
+	// 1. 打开软件设置：不应再存在独立的二次保存按钮；未修改时点击取消应直接关闭，不弹未保存提示
+	a.openSoftwareSettingsModal(a.managed[0])
+	tt.Frame()
+	for _, removedBtn := range []string{"设为默认主程序", "重命名并迁移"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, removedBtn); ok {
+			t.Fatalf("did not expect secondary save button %q in General tab", removedBtn)
+		}
+	}
+	if a.hasUnsavedSoftwareSettings() {
+		t.Fatalf("expected clean state right after opening software settings")
+	}
+	clickLabel(t, tt, "取消")
+	if a.swSettingsModalOpen.Peek() || a.swSetUnsavedOpen.Peek() {
+		t.Fatalf("expected clean modal to close directly on Cancel, sw=%v unsaved=%v", a.swSettingsModalOpen.Peek(), a.swSetUnsavedOpen.Peek())
+	}
+
+	// 2. 更改主程序后按 Escape / 点取消：应拦截关闭并弹出未保存确认弹窗
+	a.openSoftwareSettingsModal(a.managed[0])
+	tt.Frame()
+	exeSel, ok := tt.AccessByRole(ui.RolePopUpButton, "app.exe")
+	if !ok {
+		t.Fatalf("expected main executable select in General tab, access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(ui.Point{X: exeSel.Bounds.X + exeSel.Bounds.W/2, Y: exeSel.Bounds.Y + exeSel.Bounds.H/2})
+	tt.Frame()
+	altOpt, ok := tt.AccessByRole(ui.RoleListItem, "helper.exe")
+	if !ok {
+		t.Fatalf("expected helper.exe option in main executable select")
+	}
+	tt.ClickAt(ui.Point{X: altOpt.Bounds.X + altOpt.Bounds.W/2, Y: altOpt.Bounds.Y + altOpt.Bounds.H/2})
+	tt.Frame()
+	if !a.hasUnsavedSoftwareSettings() || !tt.HasText("未保存") {
+		t.Fatalf("expected dirty state and unsaved badge after changing main executable, dirty=%v texts=%q", a.hasUnsavedSoftwareSettings(), tt.Texts())
+	}
+
+	// 按 Escape 应弹出「存在未保存的更改」确认框且保留软件设置弹窗
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !a.swSettingsModalOpen.Peek() || !a.swSetUnsavedOpen.Peek() || !tt.HasText("存在未保存的更改") {
+		t.Fatalf("expected unsaved prompt on Escape, sw=%v unsaved=%v texts=%q", a.swSettingsModalOpen.Peek(), a.swSetUnsavedOpen.Peek(), tt.Texts())
+	}
+
+	// 在确认框点击「取消」：仅关闭确认框，继续停留在软件设置中
+	clickLabel(t, tt, "取消")
+	if a.swSetUnsavedOpen.Peek() || !a.swSettingsModalOpen.Peek() || !winutil.SamePath(a.swSetMainExeChoice, altExe) {
+		t.Fatalf("expected Cancel in unsaved prompt to return to software settings with draft intact")
+	}
+
+	// 点击软件设置底部「取消」-> 在确认框点击「放弃更改」：放弃更改并关闭弹窗
+	clickLabel(t, tt, "取消")
+	if !a.swSetUnsavedOpen.Peek() {
+		t.Fatalf("expected unsaved prompt on Cancel button when dirty")
+	}
+	clickLabel(t, tt, "放弃更改")
+	if a.swSettingsModalOpen.Peek() || a.swSetUnsavedOpen.Peek() {
+		t.Fatalf("expected Discard to close both dialogs, sw=%v unsaved=%v", a.swSettingsModalOpen.Peek(), a.swSetUnsavedOpen.Peek())
+	}
+	reloaded, _ := swSvc.LoadManagedSoftware()
+	if len(reloaded) != 1 || !winutil.SamePath(reloaded[0].ExecutablePath, mainExe) {
+		t.Fatalf("expected main executable unchanged after Discard, got %+v", reloaded)
+	}
+
+	// 3. 同时修改主程序、文件夹名称、系统用户 Path 与启动参数，点右上角关闭 -> 在确认框点击「保存并关闭」统一生效
+	a.openSoftwareSettingsModal(a.managed[0])
+	tt.Frame()
+	a.swSetMainExeChoice = altExe
+	a.swSetRenameInput.Set("DemoToolRenamed")
+	a.swSetArgs.Set("--unified")
+	a.bumpModal()
+	tt.Frame()
+
+	clickLabel(t, tt, "系统用户 Path")
+	for _, removedBtn := range []string{"一键注册到用户 Path", "更新用户 Path", "从用户 Path 移除"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, removedBtn); ok {
+			t.Fatalf("did not expect secondary Path button %q", removedBtn)
+		}
+	}
+	cbInfo, ok := tt.AccessByRole(ui.RoleCheckBox, ". (根目录)")
+	if !ok {
+		t.Fatalf("expected root Path checkbox, access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(ui.Point{X: cbInfo.Bounds.X + cbInfo.Bounds.W/2, Y: cbInfo.Bounds.Y + cbInfo.Bounds.H/2})
+	tt.Frame()
+
+	clickLabel(t, tt, "关闭")
+	if !a.swSetUnsavedOpen.Peek() {
+		t.Fatalf("expected unsaved prompt on header Close button when dirty")
+	}
+	clickLabel(t, tt, "保存并关闭")
+
+	expectedNewDir := filepath.Join(installDir, "DemoToolRenamed")
+	expectedNewExe := filepath.Join(expectedNewDir, "helper.exe")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !a.swSettingsModalOpen.Peek() && !a.swSetSaving && !a.homeLoading && len(a.managed) == 1 && winutil.SamePath(a.managed[0].InstallPath, expectedNewDir) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if a.swSettingsModalOpen.Peek() || a.swSetUnsavedOpen.Peek() {
+		t.Fatalf("expected modals closed after Save & Close, sw=%v unsaved=%v", a.swSettingsModalOpen.Peek(), a.swSetUnsavedOpen.Peek())
+	}
+	persisted, err := swSvc.LoadManagedSoftware()
+	if err != nil || len(persisted) != 1 {
+		t.Fatalf("LoadManagedSoftware after unified save failed: %v len=%d", err, len(persisted))
+	}
+	got := persisted[0]
+	if !winutil.SamePath(got.InstallPath, expectedNewDir) {
+		t.Fatalf("expected renamed InstallPath %q, got %q", expectedNewDir, got.InstallPath)
+	}
+	if !winutil.SamePath(got.ExecutablePath, expectedNewExe) {
+		t.Fatalf("expected updated & remapped ExecutablePath %q, got %q", expectedNewExe, got.ExecutablePath)
+	}
+	if got.LaunchArgs != "--unified" {
+		t.Fatalf("expected LaunchArgs '--unified', got %q", got.LaunchArgs)
+	}
+	pathEntries, _ := mockPath.ListUserPath()
+	if !winutil.PathListContains(pathEntries, expectedNewDir) {
+		t.Fatalf("expected remapped dir %q registered in mock user path, got %v", expectedNewDir, pathEntries)
 	}
 }

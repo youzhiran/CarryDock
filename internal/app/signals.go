@@ -133,6 +133,7 @@ func (a *App) initSignals() {
 	a.renameInput = ui.NewSignal("")
 
 	a.swSettingsModalOpen = ui.NewSignal(false)
+	a.swSetUnsavedOpen = ui.NewSignal(false)
 	a.swSetRenameInput = ui.NewSignal("")
 	a.swSetArgs = ui.NewSignal("")
 	a.swSetEnvText = ui.NewSignal("")

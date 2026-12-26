@@ -2440,31 +2440,42 @@ func (a *App) openRenameFolderModal(sw model.Software) {
 }
 
 func (a *App) openSoftwareSettingsModal(sw model.Software) {
-	candidates, defaults := a.softwareSvc.SuggestPathCandidates(sw)
-	checked := make(map[string]bool, len(candidates))
-	for _, d := range defaults {
-		norm := winutil.NormalizePathEntry(d)
-		if norm != "" {
+	candidates, recommended := a.softwareSvc.SuggestPathCandidates(sw)
+	recMap := make(map[string]bool, len(recommended))
+	for _, d := range recommended {
+		if norm := winutil.NormalizePathEntry(d); norm != "" {
+			recMap[strings.ToLower(norm)] = true
+		}
+	}
+	checked := make(map[string]bool, len(sw.PathEntries))
+	for _, saved := range sw.PathEntries {
+		if norm := winutil.NormalizePathEntry(saved); norm != "" {
 			checked[strings.ToLower(norm)] = true
 		}
 	}
+	a.swSetAllowClose = false
+	a.swSetSaving = false
+	a.swSetUnsavedOpen.Set(false)
 	a.swSetTarget = sw
 	a.swSetTab = swSetTabGeneral
 	a.swSetExecChoices = a.collectSoftwareExecutables(sw)
 	a.swSetMainExeChoice = sw.ExecutablePath
+	initRename := ""
 	if sw.IsExternal {
-		a.swSetRenameInput.Set(a.displayNameFor(sw))
+		initRename = strings.TrimSpace(a.displayNameFor(sw))
 	} else if sw.InstallPath != "" {
-		a.swSetRenameInput.Set(filepath.Base(sw.InstallPath))
-	} else {
-		a.swSetRenameInput.Set("")
+		initRename = filepath.Base(sw.InstallPath)
 	}
+	a.swSetInitRename = initRename
+	a.swSetRenameInput.Set(initRename)
 	a.swSetRenameError = ""
 	a.swSetRenameBusy = false
 	a.swSetArgs.Set(sw.LaunchArgs)
 	a.swSetArgsExe = ""
 	a.swSetAltArgs = cloneAltLaunchArgs(sw.AltLaunchArgs)
-	a.swSetEnvText.Set(winutil.FormatEnvText(sw.LaunchEnv))
+	initEnv := winutil.FormatEnvText(sw.LaunchEnv)
+	a.swSetInitEnvText = initEnv
+	a.swSetEnvText.Set(initEnv)
 	a.swSetEnvError = ""
 	a.swSetPortableData.Set(sw.PortableData)
 	a.swSetPortableDataDir.Set(sw.PortableDataDir)
@@ -2483,6 +2494,7 @@ func (a *App) openSoftwareSettingsModal(sw model.Software) {
 	a.swSetPresetExe = ""
 	a.swSetPresetError = ""
 	a.swSetPathCandidates = candidates
+	a.swSetPathRecommended = recMap
 	a.swSetPathChecked = checked
 	a.swSetPathInSystem = make(map[string]bool)
 	a.swSetPathBusy = false

@@ -19,10 +19,553 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) draftSoftwareTarget() model.Software {
+	target := a.swSetTarget
+	if a.swSetMainExeChoice != "" {
+		target.ExecutablePath = a.swSetMainExeChoice
+	}
+	return target
+}
+
+func (a *App) checkedSoftwarePathDirs() []string {
+	var out []string
+	for _, dir := range a.swSetPathCandidates {
+		key := strings.ToLower(winutil.NormalizePathEntry(dir))
+		if a.swSetPathChecked[key] {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+func sameOptionalPath(a, b string) bool {
+	ta, tb := strings.TrimSpace(a), strings.TrimSpace(b)
+	if ta == "" && tb == "" {
+		return true
+	}
+	if ta == "" || tb == "" {
+		return false
+	}
+	return winutil.SamePath(ta, tb)
+}
+
+func samePathSet(a, b []string) bool {
+	setA := make(map[string]struct{}, len(a))
+	for _, p := range a {
+		if norm := strings.ToLower(winutil.NormalizePathEntry(p)); norm != "" {
+			setA[norm] = struct{}{}
+		}
+	}
+	setB := make(map[string]struct{}, len(b))
+	for _, p := range b {
+		if norm := strings.ToLower(winutil.NormalizePathEntry(p)); norm != "" {
+			setB[norm] = struct{}{}
+		}
+	}
+	if len(setA) != len(setB) {
+		return false
+	}
+	for k := range setA {
+		if _, ok := setB[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func sameAltArgsMap(a, b map[string]string) bool {
+	normMap := func(m map[string]string) map[string]string {
+		out := make(map[string]string, len(m))
+		for k, v := range m {
+			tv := strings.TrimSpace(v)
+			tk := strings.ToLower(strings.TrimSpace(k))
+			if tk != "" && tv != "" {
+				out[tk] = tv
+			}
+		}
+		return out
+	}
+	na, nb := normMap(a), normMap(b)
+	if len(na) != len(nb) {
+		return false
+	}
+	for k, va := range na {
+		if nb[k] != va {
+			return false
+		}
+	}
+	return true
+}
+
+func sameLaunchPresets(a, b []model.LaunchPreset) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.TrimSpace(a[i].Name) != strings.TrimSpace(b[i].Name) ||
+			strings.TrimSpace(a[i].Args) != strings.TrimSpace(b[i].Args) ||
+			!strings.EqualFold(strings.TrimSpace(a[i].ExecutablePath), strings.TrimSpace(b[i].ExecutablePath)) {
+			return false
+		}
+	}
+	return true
+}
+
+func isWindowsReservedFolderName(name string) bool {
+	base := strings.ToUpper(strings.TrimRight(name, ". "))
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) computeSoftwareSettingsDirty(
+	renameVal, argsVal, envVal, portableDir, workDir, iconPath, tagsVal, notesVal, presetName, presetArgs string,
+	portableOn, runAsAdmin bool,
+) bool {
+	target := a.swSetTarget
+	if a.swSetMainExeChoice != "" && !winutil.SamePath(a.swSetMainExeChoice, target.ExecutablePath) {
+		return true
+	}
+	if (target.IsExternal || target.InstallExists) && strings.TrimSpace(renameVal) != a.swSetInitRename {
+		return true
+	}
+	if !slices.Equal(software.NormalizeTags(software.ParseTagsInput(tagsVal)), software.NormalizeTags(target.Tags)) {
+		return true
+	}
+	if strings.TrimSpace(notesVal) != strings.TrimSpace(target.Notes) {
+		return true
+	}
+	if !sameOptionalPath(iconPath, target.IconPath) {
+		return true
+	}
+	if !sameOptionalPath(workDir, target.WorkDir) {
+		return true
+	}
+	if runAsAdmin != target.RunAsAdmin {
+		return true
+	}
+	if !samePathSet(a.checkedSoftwarePathDirs(), target.PathEntries) {
+		return true
+	}
+	if strings.TrimSpace(argsVal) != strings.TrimSpace(target.LaunchArgs) {
+		return true
+	}
+	if !sameAltArgsMap(a.swSetAltArgs, target.AltLaunchArgs) {
+		return true
+	}
+	if !sameLaunchPresets(a.swSetPresets, target.LaunchPresets) {
+		return true
+	}
+	pName := strings.TrimSpace(presetName)
+	pArgs := strings.TrimSpace(presetArgs)
+	pExe := strings.TrimSpace(a.swSetPresetExe)
+	if a.swSetPresetEditID == "" {
+		if pName != "" || pArgs != "" || pExe != "" {
+			return true
+		}
+	} else {
+		found := false
+		for _, pr := range a.swSetPresets {
+			if pr.ID == a.swSetPresetEditID {
+				found = true
+				if pName != strings.TrimSpace(pr.Name) || pArgs != strings.TrimSpace(pr.Args) || !strings.EqualFold(pExe, strings.TrimSpace(pr.ExecutablePath)) {
+					return true
+				}
+				break
+			}
+		}
+		if !found && (pName != "" || pArgs != "" || pExe != "") {
+			return true
+		}
+	}
+	if portableOn != target.PortableData || strings.TrimSpace(portableDir) != strings.TrimSpace(target.PortableDataDir) {
+		return true
+	}
+	if strings.TrimSpace(envVal) != strings.TrimSpace(a.swSetInitEnvText) {
+		return true
+	}
+	return false
+}
+
+func (a *App) hasUnsavedSoftwareSettings() bool {
+	return a.computeSoftwareSettingsDirty(
+		a.swSetRenameInput.Peek(),
+		a.swSetArgs.Peek(),
+		a.swSetEnvText.Peek(),
+		a.swSetPortableDataDir.Peek(),
+		a.swSetWorkDir.Peek(),
+		a.swSetIconPath.Peek(),
+		a.swSetTags.Peek(),
+		a.swSetNotes.Peek(),
+		a.swSetPresetName.Peek(),
+		a.swSetPresetArgs.Peek(),
+		a.swSetPortableData.Peek(),
+		a.swSetRunAsAdmin.Peek(),
+	)
+}
+
+func (a *App) trackSoftwareSettingsDirty() bool {
+	_ = a.modalRev.Get()
+	return a.computeSoftwareSettingsDirty(
+		a.swSetRenameInput.Get(),
+		a.swSetArgs.Get(),
+		a.swSetEnvText.Get(),
+		a.swSetPortableDataDir.Get(),
+		a.swSetWorkDir.Get(),
+		a.swSetIconPath.Get(),
+		a.swSetTags.Get(),
+		a.swSetNotes.Get(),
+		a.swSetPresetName.Get(),
+		a.swSetPresetArgs.Get(),
+		a.swSetPortableData.Get(),
+		a.swSetRunAsAdmin.Get(),
+	)
+}
+
+func (a *App) closeSoftwareSettingsNow() {
+	a.swSetUnsavedOpen.Set(false)
+	a.swSetAllowClose = true
+	a.swSettingsModalOpen.Set(false)
+}
+
+func (a *App) requestCloseSoftwareSettings() {
+	if a.swSetSaving {
+		return
+	}
+	if a.hasUnsavedSoftwareSettings() {
+		a.swSetUnsavedOpen.Set(true)
+		return
+	}
+	a.closeSoftwareSettingsNow()
+}
+
+func (a *App) commitSoftwarePresetDraft() bool {
+	tr := a.tr()
+	target := a.draftSoftwareTarget()
+	name := strings.TrimSpace(a.swSetPresetName.Peek())
+	args := strings.TrimSpace(a.swSetPresetArgs.Peek())
+	if name == "" {
+		a.swSetPresetError = tr.SwSetPresetNameRequired
+		a.bumpModal()
+		return false
+	}
+	a.swSetPresetError = ""
+	targetExe := software.NormalizeRelativeExecutablePath(target.InstallPath, a.swSetPresetExe)
+	if targetExe != "" && target.ExecutablePath != "" {
+		resolved := software.ResolveSoftwareExecutablePath(target, targetExe)
+		if winutil.SamePath(resolved, target.ExecutablePath) {
+			targetExe = ""
+		}
+	}
+	if a.swSetPresetEditID != "" {
+		for i := range a.swSetPresets {
+			if a.swSetPresets[i].ID == a.swSetPresetEditID {
+				a.swSetPresets[i].Name = name
+				a.swSetPresets[i].Args = args
+				a.swSetPresets[i].ExecutablePath = targetExe
+				break
+			}
+		}
+		a.swSetPresetEditID = ""
+	} else {
+		a.swSetPresetSeq++
+		a.swSetPresets = append(a.swSetPresets, model.LaunchPreset{
+			ID:             fmt.Sprintf("draft-%d", a.swSetPresetSeq),
+			Name:           name,
+			Args:           args,
+			ExecutablePath: targetExe,
+		})
+	}
+	a.swSetPresetName.Set("")
+	a.swSetPresetArgs.Set("")
+	a.swSetPresetExe = ""
+	a.bumpModal()
+	return true
+}
+
+func (a *App) validateSoftwareRenameDraft(target model.Software, newName string) string {
+	if target.IsExternal {
+		if newName == "" {
+			return "快捷方式名称不能为空"
+		}
+		if strings.ContainsAny(newName, "\r\n") {
+			return "快捷方式名称不能包含换行符"
+		}
+		return ""
+	}
+	if newName == "" {
+		return "文件夹名称不能为空"
+	}
+	if strings.ContainsAny(newName, `\/:*?"<>|`) || newName == "." || newName == ".." {
+		return "文件夹名称包含非法字符或路径分隔符"
+	}
+	if isWindowsReservedFolderName(newName) {
+		return fmt.Sprintf("文件夹名称不能为系统保留名: %s", newName)
+	}
+	if target.InstallPath == "" {
+		return "当前软件文件夹不存在，无法迁移"
+	}
+	newInstallPath := filepath.Join(filepath.Dir(target.InstallPath), newName)
+	if !winutil.SamePath(target.InstallPath, newInstallPath) {
+		if _, err := os.Stat(newInstallPath); err == nil {
+			return "目标文件夹已存在，请选择其他名称"
+		}
+	}
+	return ""
+}
+
+func (a *App) saveSoftwareSettings() {
+	if a.swSetSaving {
+		return
+	}
+	target := a.swSetTarget
+	if strings.TrimSpace(a.swSetPresetName.Peek()) != "" || strings.TrimSpace(a.swSetPresetArgs.Peek()) != "" {
+		if !a.commitSoftwarePresetDraft() {
+			a.swSetTab = swSetTabPresets
+			a.bumpModal()
+			return
+		}
+	}
+	envMap, err := winutil.ParseEnvText(a.swSetEnvText.Peek())
+	if err != nil {
+		a.swSetEnvError = err.Error()
+		a.swSetTab = swSetTabEnv
+		a.bumpModal()
+		return
+	}
+	a.swSetEnvError = ""
+
+	newName := strings.TrimSpace(a.swSetRenameInput.Peek())
+	renameChanged := (target.IsExternal || target.InstallExists) && newName != a.swSetInitRename
+	if renameChanged {
+		if errMsg := a.validateSoftwareRenameDraft(target, newName); errMsg != "" {
+			a.swSetRenameError = errMsg
+			a.swSetTab = swSetTabGeneral
+			a.bumpModal()
+			return
+		}
+	}
+	a.swSetRenameError = ""
+
+	mainExe := a.swSetMainExeChoice
+	mainExeChanged := mainExe != "" && !winutil.SamePath(mainExe, target.ExecutablePath)
+
+	checkedPathDirs := a.checkedSoftwarePathDirs()
+	pathChanged := !samePathSet(checkedPathDirs, target.PathEntries)
+	pathOutOfSync := false
+	if !a.swSetPathLoading && len(target.PathEntries) > 0 && len(checkedPathDirs) > 0 {
+		for _, dir := range target.PathEntries {
+			key := strings.ToLower(winutil.NormalizePathEntry(dir))
+			if !a.swSetPathInSystem[key] {
+				pathOutOfSync = true
+				break
+			}
+		}
+	}
+	needPathSync := pathChanged || pathOutOfSync
+
+	args := strings.TrimSpace(a.swSetArgs.Peek())
+	altArgs := cloneAltLaunchArgs(a.swSetAltArgs)
+	presets := slices.Clone(a.swSetPresets)
+	portableEnabled := a.swSetPortableData.Peek()
+	portableDir := strings.TrimSpace(a.swSetPortableDataDir.Peek())
+	runAsAdmin := a.swSetRunAsAdmin.Peek()
+	workDir := strings.TrimSpace(a.swSetWorkDir.Peek())
+	iconPath := strings.TrimSpace(a.swSetIconPath.Peek())
+	tags := software.ParseTagsInput(a.swSetTags.Peek())
+	notes := strings.TrimSpace(a.swSetNotes.Peek())
+	portableChanged := portableEnabled != target.PortableData || strings.TrimSpace(target.PortableDataDir) != portableDir
+	iconChanged := !sameOptionalPath(iconPath, target.IconPath)
+	hasRunningOnSave := len(a.swSetRunningProcs) > 0
+
+	a.swSetSaving = true
+	a.bumpModal()
+
+	a.runAsync(func() {
+		curTarget := target
+		mutated := false
+		oldInstallPath := target.InstallPath
+		newInstallPath := oldInstallPath
+
+		syncPartialOnErr := func(err error, isRenameErr bool) {
+			a.update(func() {
+				a.swSetSaving = false
+				if mutated {
+					a.swSetTarget = curTarget
+					a.swSetMainExeChoice = curTarget.ExecutablePath
+					a.swSetExecChoices = a.collectSoftwareExecutables(curTarget)
+					if curTarget.IsExternal {
+						a.swSetInitRename = strings.TrimSpace(curTarget.CustomName)
+						if a.swSetInitRename == "" {
+							a.swSetInitRename = curTarget.Name
+						}
+					} else if curTarget.InstallPath != "" {
+						a.swSetInitRename = filepath.Base(curTarget.InstallPath)
+					}
+					a.clearSoftwareCaches()
+					a.reloadHome()
+				}
+				if isRenameErr {
+					a.swSetRenameError = err.Error()
+					a.swSetTab = swSetTabGeneral
+					a.bumpModal()
+					return
+				}
+				a.bumpModal()
+				a.showInfo(a.tr().Error, err.Error())
+			})
+		}
+
+		// 1. 先更新主程序，确保后续目录重命名按新主程序重映射路径
+		if mainExeChanged {
+			if err := a.softwareSvc.UpdateSoftwareExecutable(target.ID, mainExe); err != nil {
+				syncPartialOnErr(err, false)
+				return
+			}
+			curTarget.ExecutablePath = mainExe
+			mutated = true
+		}
+
+		// 2. 重命名外部快捷方式或迁移软件安装文件夹
+		if renameChanged {
+			if target.IsExternal {
+				if err := a.softwareSvc.RenameExternalSoftware(target.ID, newName); err != nil {
+					syncPartialOnErr(err, true)
+					return
+				}
+				curTarget.Name = newName
+				curTarget.CustomName = newName
+				mutated = true
+			} else {
+				if err := a.softwareSvc.RenameSoftwareFolder(curTarget, newName); err != nil {
+					syncPartialOnErr(err, true)
+					return
+				}
+				mutated = true
+				if updatedList, loadErr := a.softwareSvc.LoadManagedSoftware(); loadErr == nil {
+					for i := range updatedList {
+						if updatedList[i].ID == target.ID {
+							swCopy := updatedList[i]
+							swCopy.InstallExists = true
+							curTarget = swCopy
+							newInstallPath = swCopy.InstallPath
+							break
+						}
+					}
+				}
+			}
+		}
+
+		// 3. 同步系统用户 Path（若同时迁移了目录，则自动将勾选路径映射到新目录）
+		if needPathSync {
+			dirsToSync := make([]string, 0, len(checkedPathDirs))
+			for _, dir := range checkedPathDirs {
+				mapped := dir
+				if !target.IsExternal && renameChanged && oldInstallPath != "" && newInstallPath != "" && !winutil.SamePath(oldInstallPath, newInstallPath) {
+					if winutil.IsPathUnderOrEqual(dir, oldInstallPath) {
+						if rel, relErr := filepath.Rel(oldInstallPath, dir); relErr == nil && !strings.HasPrefix(rel, "..") {
+							if rel == "." || rel == "" {
+								mapped = newInstallPath
+							} else {
+								mapped = filepath.Join(newInstallPath, rel)
+							}
+						}
+					}
+				}
+				dirsToSync = append(dirsToSync, mapped)
+			}
+			if len(dirsToSync) > 0 {
+				synced, pathErr := a.softwareSvc.RegisterSoftwarePath(target.ID, dirsToSync)
+				if pathErr != nil {
+					syncPartialOnErr(pathErr, false)
+					return
+				}
+				curTarget.PathEntries = slices.Clone(synced)
+				mutated = true
+			} else {
+				if _, pathErr := a.softwareSvc.UnregisterSoftwarePath(target.ID); pathErr != nil {
+					syncPartialOnErr(pathErr, false)
+					return
+				}
+				curTarget.PathEntries = nil
+				mutated = true
+			}
+		}
+
+		// 4. 保存启动参数、环境变量、快捷启动方式、便携隔离与个性化配置
+		if updateErr := a.softwareSvc.UpdateSoftwareLaunchSettings(target.ID, software.LaunchConfigUpdate{
+			LaunchArgs:      args,
+			LaunchEnv:       envMap,
+			AltLaunchArgs:   altArgs,
+			LaunchPresets:   presets,
+			PortableData:    portableEnabled,
+			PortableDataDir: portableDir,
+			ApplyProfile:    true,
+			RunAsAdmin:      runAsAdmin,
+			WorkDir:         workDir,
+			IconPath:        iconPath,
+			Tags:            tags,
+			Notes:           notes,
+		}); updateErr != nil {
+			syncPartialOnErr(updateErr, false)
+			return
+		}
+
+		a.update(func() {
+			a.swSetSaving = false
+			a.closeSoftwareSettingsNow()
+			if portableChanged && a.isolatedLaunches != nil {
+				delete(a.isolatedLaunches, target.ID)
+			}
+			if iconChanged || mainExeChanged || renameChanged {
+				a.clearSoftwareCaches()
+			}
+			tr := a.tr()
+			if portableChanged && hasRunningOnSave {
+				a.toast(tr.Warning, tr.SwSetPortableSavedRunningWarn)
+			} else {
+				a.toast(tr.Success, tr.SwSetSavedToast)
+			}
+			a.reloadHome()
+		})
+	})
+}
+
 func (a *App) softwareSettingsModalView() {
 	c := ui.Current()
 	sizeR := c.Size()
 	tr := a.tr()
+
+	// 拦截 Esc / 点击遮罩等关闭动作：保存中或存在未保存更改时保持弹窗并询问是否保存
+	ui.Watch(a.swSettingsModalOpen.Get, func(open, prev bool) {
+		if open {
+			a.swSetAllowClose = false
+			return
+		}
+		if prev && !open {
+			if a.swSetAllowClose {
+				a.swSetAllowClose = false
+				return
+			}
+			if a.swSetSaving {
+				a.swSettingsModalOpen.Set(true)
+				return
+			}
+			if a.hasUnsavedSoftwareSettings() {
+				a.swSettingsModalOpen.Set(true)
+				a.swSetUnsavedOpen.Set(true)
+				return
+			}
+		}
+	})
 
 	ui.Dialog(a.swSettingsModalOpen, func(panel ui.Element) {
 		panel.Key("modal-sw-settings").Style(style.MaxWidth(980))
@@ -59,227 +602,6 @@ func (a *App) softwareSettingsModalView() {
 			return modalW, bodyH, navW
 		}
 
-		commitPresetDraft := func() bool {
-			target := a.swSetTarget
-			name := strings.TrimSpace(a.swSetPresetName.Peek())
-			args := strings.TrimSpace(a.swSetPresetArgs.Peek())
-			if name == "" {
-				a.swSetPresetError = tr.SwSetPresetNameRequired
-				a.bumpModal()
-				return false
-			}
-			a.swSetPresetError = ""
-			targetExe := software.NormalizeRelativeExecutablePath(target.InstallPath, a.swSetPresetExe)
-			if targetExe != "" && target.ExecutablePath != "" {
-				resolved := software.ResolveSoftwareExecutablePath(target, targetExe)
-				if winutil.SamePath(resolved, target.ExecutablePath) {
-					targetExe = ""
-				}
-			}
-			if a.swSetPresetEditID != "" {
-				for i := range a.swSetPresets {
-					if a.swSetPresets[i].ID == a.swSetPresetEditID {
-						a.swSetPresets[i].Name = name
-						a.swSetPresets[i].Args = args
-						a.swSetPresets[i].ExecutablePath = targetExe
-						break
-					}
-				}
-				a.swSetPresetEditID = ""
-			} else {
-				a.swSetPresetSeq++
-				a.swSetPresets = append(a.swSetPresets, model.LaunchPreset{
-					ID:             fmt.Sprintf("draft-%d", a.swSetPresetSeq),
-					Name:           name,
-					Args:           args,
-					ExecutablePath: targetExe,
-				})
-			}
-			a.swSetPresetName.Set("")
-			a.swSetPresetArgs.Set("")
-			a.swSetPresetExe = ""
-			a.bumpModal()
-			return true
-		}
-
-		saveLaunchConfig := func() {
-			target := a.swSetTarget
-			if strings.TrimSpace(a.swSetPresetName.Peek()) != "" || strings.TrimSpace(a.swSetPresetArgs.Peek()) != "" {
-				if !commitPresetDraft() {
-					a.swSetTab = swSetTabPresets
-					a.bumpModal()
-					return
-				}
-			}
-			envMap, err := winutil.ParseEnvText(a.swSetEnvText.Peek())
-			if err != nil {
-				a.swSetEnvError = err.Error()
-				a.swSetTab = swSetTabEnv
-				a.bumpModal()
-				return
-			}
-			a.swSetEnvError = ""
-			args := strings.TrimSpace(a.swSetArgs.Peek())
-			altArgs := cloneAltLaunchArgs(a.swSetAltArgs)
-			presets := slices.Clone(a.swSetPresets)
-			portableEnabled := a.swSetPortableData.Peek()
-			portableDir := strings.TrimSpace(a.swSetPortableDataDir.Peek())
-			runAsAdmin := a.swSetRunAsAdmin.Peek()
-			workDir := strings.TrimSpace(a.swSetWorkDir.Peek())
-			iconPath := strings.TrimSpace(a.swSetIconPath.Peek())
-			tags := software.ParseTagsInput(a.swSetTags.Peek())
-			notes := strings.TrimSpace(a.swSetNotes.Peek())
-			portableChanged := portableEnabled != target.PortableData || strings.TrimSpace(target.PortableDataDir) != portableDir
-			iconChanged := !winutil.SamePath(iconPath, target.IconPath)
-			hasRunningOnSave := len(a.swSetRunningProcs) > 0
-			a.swSettingsModalOpen.Set(false)
-			a.runAsync(func() {
-				if updateErr := a.softwareSvc.UpdateSoftwareLaunchSettings(target.ID, software.LaunchConfigUpdate{
-					LaunchArgs:      args,
-					LaunchEnv:       envMap,
-					AltLaunchArgs:   altArgs,
-					LaunchPresets:   presets,
-					PortableData:    portableEnabled,
-					PortableDataDir: portableDir,
-					ApplyProfile:    true,
-					RunAsAdmin:      runAsAdmin,
-					WorkDir:         workDir,
-					IconPath:        iconPath,
-					Tags:            tags,
-					Notes:           notes,
-				}); updateErr != nil {
-					a.update(func() {
-						a.showInfo(a.tr().Error, updateErr.Error())
-					})
-					return
-				}
-				a.update(func() {
-					if portableChanged && a.isolatedLaunches != nil {
-						delete(a.isolatedLaunches, target.ID)
-					}
-					if iconChanged {
-						a.clearSoftwareCaches()
-					}
-					tr := a.tr()
-					if portableChanged && hasRunningOnSave {
-						a.toast(tr.Warning, tr.SwSetPortableSavedRunningWarn)
-					} else {
-						a.toast(tr.Success, tr.SwSetSavedToast)
-					}
-					a.reloadHome()
-				})
-			})
-		}
-
-		applyMainExecutable := func(newExe string) {
-			target := a.swSetTarget
-			if newExe == "" || winutil.SamePath(newExe, target.ExecutablePath) {
-				return
-			}
-			a.runAsync(func() {
-				if err := a.softwareSvc.UpdateSoftwareExecutable(target.ID, newExe); err != nil {
-					a.update(func() {
-						a.showInfo(a.tr().Error, err.Error())
-					})
-					return
-				}
-				a.update(func() {
-					a.swSetTarget.ExecutablePath = newExe
-					a.swSetMainExeChoice = newExe
-					a.swSetExecChoices = a.collectSoftwareExecutables(a.swSetTarget)
-					a.clearSoftwareCaches()
-					a.toast(a.tr().Success, a.tr().SwSetMainExeUpdatedToast)
-					a.bumpModal()
-					a.reloadHome()
-				})
-			})
-		}
-
-		applyFolderRename := func() {
-			target := a.swSetTarget
-			newName := strings.TrimSpace(a.swSetRenameInput.Peek())
-			if target.IsExternal {
-				if newName == "" || newName == a.displayNameFor(target) || a.swSetRenameBusy {
-					return
-				}
-				a.swSetRenameError = ""
-				a.swSetRenameBusy = true
-				a.bumpModal()
-				a.runAsync(func() {
-					err := a.softwareSvc.RenameExternalSoftware(target.ID, newName)
-					if err != nil {
-						a.update(func() {
-							a.swSetRenameBusy = false
-							a.swSetRenameError = err.Error()
-							a.bumpModal()
-						})
-						return
-					}
-					a.update(func() {
-						a.swSetRenameBusy = false
-						a.swSetTarget.Name = newName
-						a.swSetTarget.CustomName = newName
-						a.swSetRenameInput.Set(newName)
-						a.clearSoftwareCaches()
-						a.toast(a.tr().Success, a.tr().RenameExternalSuccess)
-						a.bumpModal()
-						a.reloadHome()
-					})
-				})
-				return
-			}
-			if newName == "" || !target.InstallExists || newName == filepath.Base(target.InstallPath) || a.swSetRenameBusy {
-				return
-			}
-			a.swSetRenameError = ""
-			a.swSetRenameBusy = true
-			a.bumpModal()
-			a.runAsync(func() {
-				err := a.softwareSvc.RenameSoftwareFolder(target, newName)
-				if err != nil {
-					a.update(func() {
-						a.swSetRenameBusy = false
-						a.swSetRenameError = err.Error()
-						a.bumpModal()
-					})
-					return
-				}
-				updatedList, _ := a.softwareSvc.LoadManagedSoftware()
-				var updated *model.Software
-				for i := range updatedList {
-					if updatedList[i].ID == target.ID {
-						swCopy := updatedList[i]
-						updated = &swCopy
-						break
-					}
-				}
-				a.update(func() {
-					a.swSetRenameBusy = false
-					if updated != nil {
-						updated.InstallExists = true
-						a.swSetTarget = *updated
-						a.swSetExecChoices = a.collectSoftwareExecutables(*updated)
-						a.swSetMainExeChoice = updated.ExecutablePath
-						a.swSetRenameInput.Set(filepath.Base(updated.InstallPath))
-						cands, defs := a.softwareSvc.SuggestPathCandidates(*updated)
-						checked := make(map[string]bool, len(cands))
-						for _, d := range defs {
-							if norm := winutil.NormalizePathEntry(d); norm != "" {
-								checked[strings.ToLower(norm)] = true
-							}
-						}
-						a.swSetPathCandidates = cands
-						a.swSetPathChecked = checked
-						a.refreshSoftwareUserPathPresence()
-					}
-					a.clearSoftwareCaches()
-					a.toast(a.tr().Success, a.tr().TileMigrateSuccess)
-					a.bumpModal()
-					a.reloadHome()
-				})
-			})
-		}
-
 		ui.Column().Style(
 			style.Gap(10),
 			style.Dynamic(func() style.Attr {
@@ -287,30 +609,38 @@ func (a *App) softwareSettingsModalView() {
 				return style.Width(modalW)
 			}),
 		).Children(func() {
-			// 顶部标题栏：软件图标、标题/路径副标题与查看帮助快捷按钮
+			// 顶部标题栏：软件图标、标题/路径副标题、未保存徽章、查看帮助与关闭按钮
 			ui.Dynamic(func() {
 				_ = a.modalRev.Get()
-				_ = a.metaRev.Get()
 				target := a.swSetTarget
+				draft := a.draftSoftwareTarget()
 				ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
 					ui.Box().Style(style.Width(34), style.Height(34), style.Radius(8), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
-						a.renderSoftwareIcon(target, 22)
+						a.renderSoftwareIcon(draft, 22)
 					})
 					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-						ui.Text(i18n.Fmt(tr.SwSetTitleFmt, a.displayNameFor(target))).
-							Style(style.FontSize(16), style.FontWeight(style.Bold), style.SingleLine(true))
+						ui.Row().Style(style.Align(style.Center), style.Gap(8), style.MinWidth(0)).Children(func() {
+							ui.Text(i18n.Fmt(tr.SwSetTitleFmt, a.trackedDisplayNameFor(target))).
+								Style(style.FontSize(16), style.FontWeight(style.Bold), style.SingleLine(true), style.MinWidth(0))
+							ui.Show(a.trackSoftwareSettingsDirty, func() {
+								pillBadge(tr.SettingsUnsavedBadge, p.warningTint, style.Palette.Warning)
+							})
+						})
 						sub := target.InstallPath
-						if target.ExecutablePath != "" {
-							sub = filepath.Base(target.ExecutablePath) + " · " + target.InstallPath
+						if draft.ExecutablePath != "" {
+							sub = filepath.Base(draft.ExecutablePath) + " · " + target.InstallPath
 						}
 						if sub != "" {
 							ui.Text(sub).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateMiddle()
 						}
 					})
 					modalIconButton("sw-set-view-help", iconHelp, tr.SwSetViewHelpBtn, false).
-						Style(style.NoShrink(true)).Disabled(!target.InstallExists || target.ExecutablePath == "").OnClick(func() {
-						a.swSettingsModalOpen.Set(false)
+						Style(style.NoShrink(true)).Disabled(!target.InstallExists || target.ExecutablePath == "" || a.swSetSaving).OnClick(func() {
+						a.closeSoftwareSettingsNow()
 						a.openProgramHelpModal(target, "", true)
+					})
+					iconButton("sw-set-close", iconX, tr.Close, a.swSetSaving, false, nil).OnClick(func() {
+						a.requestCloseSoftwareSettings()
 					})
 				})
 			})
@@ -358,7 +688,11 @@ func (a *App) softwareSettingsModalView() {
 						})
 
 						var pathDot *style.Color
-						if len(target.PathEntries) > 0 && !a.swSetPathLoading {
+						checkedPaths := a.checkedSoftwarePathDirs()
+						if !samePathSet(checkedPaths, target.PathEntries) {
+							col := style.Palette.Accent
+							pathDot = &col
+						} else if len(target.PathEntries) > 0 && !a.swSetPathLoading {
 							if inSystemCount == len(target.PathEntries) {
 								col := style.Palette.Success
 								pathDot = &col
@@ -445,13 +779,13 @@ func (a *App) softwareSettingsModalView() {
 						}, func(tab swSetTabID) {
 							switch tab {
 							case swSetTabGeneral:
-								a.renderSwSetGeneralTab(p, tr, monoFont, applyMainExecutable, applyFolderRename)
+								a.renderSwSetGeneralTab(p, tr, monoFont)
 							case swSetTabPath:
 								a.renderSwSetPathTab(p, tr)
 							case swSetTabArgs:
 								a.renderSwSetArgsTab(p, tr, monoFont)
 							case swSetTabPresets:
-								a.renderSwSetPresetsTab(p, tr, monoFont, commitPresetDraft)
+								a.renderSwSetPresetsTab(p, tr, monoFont, a.commitSoftwarePresetDraft)
 							case swSetTabPortable:
 								a.renderSwSetPortableTab(p, tr, monoFont)
 							case swSetTabEnv:
@@ -493,10 +827,45 @@ func (a *App) softwareSettingsModalView() {
 				})
 				ui.Spacer()
 				ui.Row().Style(style.Gap(8)).Children(func() {
-					ui.Button(tr.Cancel).Key("sw-set-cancel").OnClick(func() {
-						a.swSettingsModalOpen.Set(false)
-					})
-					ui.PrimaryButton(tr.Save).Key("sw-set-save").OnClick(saveLaunchConfig)
+					ui.Button(tr.Cancel).Key("sw-set-cancel").
+						Disabled(func() bool {
+							_ = a.modalRev.Get()
+							return a.swSetSaving
+						}).
+						OnClick(func() {
+							a.requestCloseSoftwareSettings()
+						})
+					ui.PrimaryButton(tr.Save).Key("sw-set-save").
+						Disabled(func() bool {
+							_ = a.modalRev.Get()
+							return a.swSetSaving
+						}).
+						OnClick(func() {
+							a.saveSoftwareSettings()
+						})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) swSetUnsavedModalView() {
+	tr := a.tr()
+	ui.Dialog(a.swSetUnsavedOpen, func(panel ui.Element) {
+		panel.Key("modal-sw-set-unsaved")
+		ui.Column().Style(style.Width(420), style.Gap(12)).Children(func() {
+			ui.Text(tr.SwSetUnsavedTitle).Style(style.FontSize(16), style.FontWeight(style.Bold))
+			ui.Text(tr.SwSetUnsavedMessage).Style(style.FontSize(13), style.Width(style.Fill))
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Button(tr.Cancel).Key("sw-set-unsaved-cancel").OnClick(func() {
+					a.swSetUnsavedOpen.Set(false)
+				})
+				ui.Button(tr.SettingsDiscardChanges).Key("sw-set-unsaved-discard").OnClick(func() {
+					a.closeSoftwareSettingsNow()
+				})
+				ui.PrimaryButton(tr.SwSetUnsavedSaveAndClose).Key("sw-set-unsaved-save").OnClick(func() {
+					a.swSetUnsavedOpen.Set(false)
+					a.saveSoftwareSettings()
 				})
 			})
 		})
@@ -507,21 +876,20 @@ func (a *App) renderSwSetGeneralTab(
 	p appPalette,
 	tr i18n.Strings,
 	monoFont string,
-	applyMainExecutable func(string),
-	applyFolderRename func(),
 ) {
 	// 1. 状态与快捷操作卡片
 	ui.Dynamic(func() {
 		_ = a.modalRev.Get()
-		_ = a.metaRev.Get()
 		target := a.swSetTarget
 		ui.Column().Style(style.Padding(12), style.Radius(10), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(10), style.Width(style.Fill)).Children(func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
 				ui.Icon(iconAppDefault).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
 				ui.Text(tr.SwSetGeneralOverview).Style(style.FontSize(13), style.FontWeight(style.Bold))
 				ui.Spacer()
-				if ver := formatVersionBadge(a.versionFor(target)); ver != "" {
-					versionPillBadge(ver, i18n.Fmt(tr.HomeVersionTooltipFmt, a.versionFor(target)))
+				if rawVer := a.trackedVersionFor(target); rawVer != "" {
+					if ver := formatVersionBadge(rawVer); ver != "" {
+						versionPillBadge(ver, i18n.Fmt(tr.HomeVersionTooltipFmt, rawVer))
+					}
 				}
 				if target.RunAsAdmin {
 					pillBadgeWithTip(tr.TileRunAsAdminBadge, p.warningTint, style.Palette.Warning, tr.TileRunAsAdminTip)
@@ -543,7 +911,7 @@ func (a *App) renderSwSetGeneralTab(
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				if !target.IsExternal && !target.InstallExists && (target.ArchiveExists || target.IsBackupArchive) {
 					modalIconButton("sw-gen-rehost", iconRefresh, tr.HomeRehost, true).OnClick(func() {
-						a.swSettingsModalOpen.Set(false)
+						a.closeSoftwareSettingsNow()
 						a.startRehostSoftware(target)
 					})
 				} else {
@@ -555,7 +923,7 @@ func (a *App) renderSwSetGeneralTab(
 				if !target.IsExternal {
 					modalIconButton("sw-gen-backup", iconRestore, tr.TileCreateBackup, false).
 						Disabled(!target.InstallExists).OnClick(func() {
-						a.swSettingsModalOpen.Set(false)
+						a.closeSoftwareSettingsNow()
 						a.runCreateBackupForSoftware(target)
 					})
 				}
@@ -566,7 +934,7 @@ func (a *App) renderSwSetGeneralTab(
 				if !target.IsExternal && strings.TrimSpace(target.CatalogPackageID) != "" && a.catalogSvc != nil {
 					ui.Show(a.setCatalogEnabled, func() {
 						modalIconButton("sw-gen-catalog", iconPackage, tr.CatalogViewInCatalog, false).OnClick(func() {
-							a.swSettingsModalOpen.Set(false)
+							a.closeSoftwareSettingsNow()
 							a.openSoftwareInCatalog(target)
 						})
 					})
@@ -630,7 +998,7 @@ func (a *App) renderSwSetGeneralTab(
 		})
 	})
 
-	// 2. 主程序设置卡片
+	// 2. 主程序设置卡片（统一由对话框下方保存按钮持久化）
 	ui.Dynamic(func() {
 		_ = a.modalRev.Get()
 		target := a.swSetTarget
@@ -642,18 +1010,17 @@ func (a *App) renderSwSetGeneralTab(
 			if len(a.swSetExecChoices) > 1 {
 				labels, labelToPath, selectedLabel := buildHelpExecChoices(a.swSetExecChoices, target.InstallPath, a.swSetMainExeChoice)
 				selSig := ui.NewSignal(selectedLabel)
-				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.Select(selSig, labels).Key("sw-main-exe-sel").Style(style.Grow(1)).OnChange(func() {
-						if next, ok := labelToPath[selSig.Peek()]; ok {
-							a.swSetMainExeChoice = next
-							a.bumpModal()
+				ui.Select(selSig, labels).Key("sw-main-exe-sel").Style(style.Width(style.Fill)).OnChange(func() {
+					if next, ok := labelToPath[selSig.Peek()]; ok {
+						a.swSetMainExeChoice = next
+						if a.swSetArgsExe != "" {
+							resolved := software.ResolveSoftwareExecutablePath(target, a.swSetArgsExe)
+							if winutil.SamePath(resolved, next) {
+								a.swSetArgsExe = ""
+							}
 						}
-					})
-					ui.Button(tr.SwSetMainExeApplyBtn).Key("sw-main-exe-apply").
-						Disabled(a.swSetMainExeChoice == "" || winutil.SamePath(a.swSetMainExeChoice, target.ExecutablePath)).
-						OnClick(func() {
-							applyMainExecutable(a.swSetMainExeChoice)
-						})
+						a.bumpModal()
+					}
 				})
 			} else {
 				exeText := target.ExecutablePath
@@ -665,7 +1032,7 @@ func (a *App) renderSwSetGeneralTab(
 		})
 	})
 
-	// 3. 修改软件文件夹 / 重命名快捷方式卡片（输入框独立不失焦）
+	// 3. 修改软件文件夹 / 重命名快捷方式卡片（输入框独立不失焦，统一由对话框下方保存按钮持久化）
 	ui.Column().Style(style.Padding(12), style.Radius(10), style.Background(p.subtleBg), style.BorderWidth(1), style.BorderColor(p.cardBorder), style.Gap(8), style.Width(style.Fill)).Children(func() {
 		renameCardTitle := tr.TileChangeFolderTitle
 		renamePlaceholder := tr.TileNewFolderPlaceholder
@@ -676,41 +1043,25 @@ func (a *App) renderSwSetGeneralTab(
 		renameInputDisabledFn := func() bool {
 			_ = a.modalRev.Get()
 			if a.swSetTarget.IsExternal {
-				return a.swSetRenameBusy
+				return a.swSetSaving
 			}
-			return !a.swSetTarget.InstallExists || a.swSetRenameBusy
-		}
-		renameBtnDisabledFn := func() bool {
-			_ = a.modalRev.Get()
-			trimmed := strings.TrimSpace(a.swSetRenameInput.Get())
-			if a.swSetTarget.IsExternal {
-				return a.swSetRenameBusy || trimmed == "" || trimmed == a.displayNameFor(a.swSetTarget)
-			}
-			return !a.swSetTarget.InstallExists || a.swSetRenameBusy || trimmed == "" || trimmed == filepath.Base(a.swSetTarget.InstallPath)
+			return !a.swSetTarget.InstallExists || a.swSetSaving
 		}
 		ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
 			ui.Icon(iconEdit).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
 			ui.Text(renameCardTitle).Style(style.FontSize(13), style.FontWeight(style.Bold))
 		})
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.TextInput(a.swSetRenameInput).
-				Placeholder(renamePlaceholder).
-				OnChange(func() {
-					if a.swSetRenameError != "" {
-						a.swSetRenameError = ""
-						a.bumpModal()
-					}
-				}).
-				OnSubmit(func() {
-					applyFolderRename()
-				}).
-				Key("sw-rename-input").
-				Disabled(renameInputDisabledFn).
-				Style(style.Grow(1))
-			ui.Button(tr.SwSetRenameApplyBtn).Key("sw-rename-apply").
-				Disabled(renameBtnDisabledFn).
-				OnClick(applyFolderRename)
-		})
+		ui.TextInput(a.swSetRenameInput).
+			Placeholder(renamePlaceholder).
+			OnChange(func() {
+				if a.swSetRenameError != "" {
+					a.swSetRenameError = ""
+					a.bumpModal()
+				}
+			}).
+			Key("sw-rename-input").
+			Disabled(renameInputDisabledFn).
+			Style(style.Width(style.Fill))
 		ui.Show(func() bool {
 			_ = a.modalRev.Get()
 			return a.swSetRenameError != ""
@@ -845,7 +1196,7 @@ func (a *App) renderSwSetGeneralTab(
 		})
 		ui.Button(dangerBtnLabel).Key("sw-set-delete").Style(style.TextColor(style.Palette.Danger)).OnClick(func() {
 			target := a.swSetTarget
-			a.swSettingsModalOpen.Set(false)
+			a.closeSoftwareSettingsNow()
 			a.openDeleteSoftwareModal(target)
 		})
 	})
@@ -901,10 +1252,16 @@ func (a *App) renderSwSetPathTab(p appPalette, tr i18n.Strings) {
 					}
 					label := formatPathCandidateLabel(norm, target.InstallPath, target.ExecutablePath, tr, exists)
 					cbSig := ui.NewSignal(a.swSetPathChecked[key])
+					isRecommended := len(target.PathEntries) == 0 && a.swSetPathRecommended[key]
 					ui.Column().Style(style.Gap(2)).Children(func() {
-						ui.Checkbox(cbSig, label).Key("sw-path-cb-" + key).OnChange(func() {
-							a.swSetPathChecked[key] = cbSig.Peek()
-							a.bumpModal()
+						ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+							ui.Checkbox(cbSig, label).Key("sw-path-cb-" + key).OnChange(func() {
+								a.swSetPathChecked[key] = cbSig.Peek()
+								a.bumpModal()
+							})
+							if isRecommended {
+								pillBadge(tr.SwSetPathRecommendedTag, p.accentTint, style.Palette.Accent)
+							}
 						})
 						txtColor := style.Palette.TextMuted
 						if !exists {
@@ -917,7 +1274,7 @@ func (a *App) renderSwSetPathTab(p appPalette, tr i18n.Strings) {
 
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Button(tr.SwSetPathAddSubdir).Key("sw-path-add-sub").
-					Disabled(a.swSetPathBusy || !target.InstallExists).OnClick(func() {
+					Disabled(a.swSetSaving || !target.InstallExists).OnClick(func() {
 					win := a.win
 					title := tr.SwSetPathAddSubdir
 					defaultDir := target.InstallPath
@@ -945,52 +1302,13 @@ func (a *App) renderSwSetPathTab(p appPalette, tr i18n.Strings) {
 					})
 				})
 
-				regLabel := tr.SwSetPathRegisterBtn
-				if len(target.PathEntries) > 0 {
-					regLabel = tr.SwSetPathUpdateBtn
+				if len(checkedDirs) > 0 {
+					ui.Button(tr.SwSetPathClearChecked).Key("sw-path-clear-checked").
+						Disabled(a.swSetSaving).OnClick(func() {
+						a.swSetPathChecked = make(map[string]bool)
+						a.bumpModal()
+					})
 				}
-				ui.PrimaryButton(regLabel).Key("sw-path-register").
-					Disabled(a.swSetPathBusy || len(checkedDirs) == 0).OnClick(func() {
-					dirs := slices.Clone(checkedDirs)
-					a.swSetPathBusy = true
-					a.bumpModal()
-					a.runAsync(func() {
-						synced, err := a.softwareSvc.RegisterSoftwarePath(target.ID, dirs)
-						a.update(func() {
-							a.swSetPathBusy = false
-							if err != nil {
-								a.bumpModal()
-								a.showInfo(a.tr().Error, err.Error())
-								return
-							}
-							a.swSetTarget.PathEntries = slices.Clone(synced)
-							a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRegisteredFmt, len(synced)))
-							a.refreshSoftwareUserPathPresence()
-							a.reloadHome()
-						})
-					})
-				})
-
-				ui.Button(tr.SwSetPathUnregisterBtn).Key("sw-path-remove").
-					Disabled(a.swSetPathBusy || len(target.PathEntries) == 0).OnClick(func() {
-					a.swSetPathBusy = true
-					a.bumpModal()
-					a.runAsync(func() {
-						_, err := a.softwareSvc.UnregisterSoftwarePath(target.ID)
-						a.update(func() {
-							a.swSetPathBusy = false
-							if err != nil {
-								a.bumpModal()
-								a.showInfo(a.tr().Error, err.Error())
-								return
-							}
-							a.swSetTarget.PathEntries = nil
-							a.toast(a.tr().Success, i18n.Fmt(a.tr().SwSetPathRemovedFmt, a.displayNameFor(target)))
-							a.refreshSoftwareUserPathPresence()
-							a.reloadHome()
-						})
-					})
-				})
 			})
 		})
 	})
@@ -1007,7 +1325,7 @@ func (a *App) renderSwSetArgsTab(p appPalette, tr i18n.Strings, monoFont string)
 	if len(a.swSetExecChoices) > 1 {
 		ui.Dynamic(func() {
 			_ = a.modalRev.Get()
-			labels, labelToKey, selectedLabel := buildArgsExecOptions(a.swSetExecChoices, a.swSetTarget, a.swSetArgsExe, tr)
+			labels, labelToKey, selectedLabel := buildArgsExecOptions(a.swSetExecChoices, a.draftSoftwareTarget(), a.swSetArgsExe, tr)
 			selSig := ui.NewSignal(selectedLabel)
 			ui.Column().Style(style.Gap(4), style.Width(style.Fill)).Children(func() {
 				ui.Text(tr.SwSetArgsTargetExe).Style(style.FontSize(12), style.FontWeight(style.Bold))
@@ -1056,7 +1374,7 @@ func (a *App) renderSwSetArgsTab(p appPalette, tr i18n.Strings, monoFont string)
 	ui.Dynamic(func() {
 		_ = a.modalRev.Get()
 		mainArgs := a.swSetArgs.Get()
-		target := a.swSetTarget
+		target := a.draftSoftwareTarget()
 		var preview string
 		if a.swSetArgsExe == "" {
 			preview = winutil.FormatHelpCommandLine(target.ExecutablePath, mainArgs)
@@ -1147,7 +1465,7 @@ func (a *App) renderSwSetPresetsTab(
 		if len(a.swSetExecChoices) > 1 {
 			ui.Dynamic(func() {
 				_ = a.modalRev.Get()
-				labels, labelToKey, selectedLabel := buildPresetExecOptions(a.swSetExecChoices, a.swSetTarget, a.swSetPresetExe, tr)
+				labels, labelToKey, selectedLabel := buildPresetExecOptions(a.swSetExecChoices, a.draftSoftwareTarget(), a.swSetPresetExe, tr)
 				selSig := ui.NewSignal(selectedLabel)
 				ui.Column().Style(style.Gap(4), style.Width(style.Fill)).Children(func() {
 					ui.Text(tr.SwSetPresetTargetExe).Style(style.FontSize(12), style.FontWeight(style.Bold))

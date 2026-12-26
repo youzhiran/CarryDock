@@ -181,7 +181,9 @@ type Strings struct {
 	SwSetPathRootTag              string
 	SwSetPathExeDirTag            string
 	SwSetPathMissingTag           string
+	SwSetPathRecommendedTag       string
 	SwSetPathAddSubdir            string
+	SwSetPathClearChecked         string
 	SwSetPathRegisterBtn          string
 	SwSetPathUpdateBtn            string
 	SwSetPathUnregisterBtn        string
@@ -226,6 +228,9 @@ type Strings struct {
 	SwSetClearLaunchConfig        string
 	SwSetViewHelpBtn              string
 	SwSetSavedToast               string
+	SwSetUnsavedTitle             string
+	SwSetUnsavedMessage           string
+	SwSetUnsavedSaveAndClose      string
 	SwSetNavGeneral               string
 	SwSetNavPath                  string
 	SwSetNavArgs                  string
@@ -1228,7 +1233,9 @@ var zhStrings = Strings{
 	SwSetPathRootTag:              "根目录",
 	SwSetPathExeDirTag:            "主程序目录",
 	SwSetPathMissingTag:           "目录不存在",
+	SwSetPathRecommendedTag:       "推荐",
 	SwSetPathAddSubdir:            "添加子目录...",
+	SwSetPathClearChecked:         "清空勾选",
 	SwSetPathRegisterBtn:          "一键注册到用户 Path",
 	SwSetPathUpdateBtn:            "更新用户 Path",
 	SwSetPathUnregisterBtn:        "从用户 Path 移除",
@@ -1272,7 +1279,10 @@ var zhStrings = Strings{
 	PortableLaunchRestartBtn:      "结束后台进程并重新启动",
 	SwSetClearLaunchConfig:        "清空启动配置",
 	SwSetViewHelpBtn:              "查看帮助 (--help)",
-	SwSetSavedToast:               "软件启动配置已保存。",
+	SwSetSavedToast:               "软件设置已保存。",
+	SwSetUnsavedTitle:             "存在未保存的更改",
+	SwSetUnsavedMessage:           "当前软件设置存在尚未保存的更改，关闭前要保存吗？",
+	SwSetUnsavedSaveAndClose:      "保存并关闭",
 	SwSetNavGeneral:               "常规管理",
 	SwSetNavPath:                  "系统用户 Path",
 	SwSetNavArgs:                  "启动参数",
@@ -2259,7 +2269,9 @@ var enStrings = Strings{
 	SwSetPathRootTag:              "Root",
 	SwSetPathExeDirTag:            "Exe Dir",
 	SwSetPathMissingTag:           "Missing",
+	SwSetPathRecommendedTag:       "Recommended",
 	SwSetPathAddSubdir:            "Add Subdir...",
+	SwSetPathClearChecked:         "Clear Checked",
 	SwSetPathRegisterBtn:          "Add to User Path",
 	SwSetPathUpdateBtn:            "Update User Path",
 	SwSetPathUnregisterBtn:        "Remove from User Path",
@@ -2303,7 +2315,10 @@ var enStrings = Strings{
 	PortableLaunchRestartBtn:      "End Background & Relaunch",
 	SwSetClearLaunchConfig:        "Clear Launch Config",
 	SwSetViewHelpBtn:              "View Help (--help)",
-	SwSetSavedToast:               "Launch settings saved.",
+	SwSetSavedToast:               "Software settings saved.",
+	SwSetUnsavedTitle:             "Unsaved Changes",
+	SwSetUnsavedMessage:           "You have unsaved changes in Software Settings. Save before closing?",
+	SwSetUnsavedSaveAndClose:      "Save & Close",
 	SwSetNavGeneral:               "General",
 	SwSetNavPath:                  "User Path",
 	SwSetNavArgs:                  "Launch Args",

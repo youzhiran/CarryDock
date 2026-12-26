@@ -24,6 +24,7 @@ func (a *App) modalsView() {
 	a.deleteModalView()
 	a.renameFolderModalView()
 	a.softwareSettingsModalView()
+	a.swSetUnsavedModalView()
 	a.programHelpModalView()
 	a.scanConfirmModalView()
 	a.scanProgressModalView()
@@ -161,8 +162,11 @@ func (a *App) selectExecutableModalView() {
 								ui.Radio(choiceSig, pCopy, "")
 								ui.Box().Style(style.Width(28), style.Height(28), style.Radius(7), style.Background(p.card), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 									ui.Dynamic(func() {
-										_ = a.metaRev.Get()
-										meta := a.ensureExeMeta(pCopy)
+										meta := a.trackExeMeta(pCopy)
+										if meta != nil && meta.loading {
+											ui.Spinner().Style(style.Width(14), style.Height(14))
+											return
+										}
 										if meta != nil && meta.icon != nil {
 											ui.Image(meta.icon).Fit(ui.Contain).Style(style.Width(20), style.Height(20))
 										} else {
@@ -173,16 +177,14 @@ func (a *App) selectExecutableModalView() {
 								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 									ui.Row().Style(style.Gap(6), style.MinWidth(0), style.Align(style.Center)).Children(func() {
 										ui.Text(func() string {
-											_ = a.metaRev.Get()
-											meta := a.ensureExeMeta(pCopy)
+											meta := a.trackExeMeta(pCopy)
 											if meta != nil && meta.desc != "" {
 												return fmt.Sprintf("%s  (%s)", meta.desc, filepath.Base(pCopy))
 											}
 											return filepath.Base(pCopy)
 										}).Style(style.FontSize(13), style.FontWeight(style.Bold), style.SingleLine(true), style.MinWidth(0))
 										ui.Dynamic(func() {
-											_ = a.metaRev.Get()
-											if meta := a.ensureExeMeta(pCopy); meta != nil && meta.version != "" {
+											if meta := a.trackExeMeta(pCopy); meta != nil && meta.version != "" {
 												versionPillBadge(formatVersionBadge(meta.version), i18n.Fmt(tr.HomeVersionTooltipFmt, meta.version))
 											}
 										})
@@ -281,12 +283,12 @@ func (a *App) duplicateModalView() {
 			if info.CurrentVersion != "" {
 				curVer = info.CurrentVersion
 			} else if info.ExistingManagedSoftware != nil {
-				curVer = a.versionForPath(info.ExistingManagedSoftware.ExecutablePath)
+				curVer = a.trackedVersionForPath(info.ExistingManagedSoftware.ExecutablePath)
 			}
 			if info.IncomingVersion != "" {
 				newVer = info.IncomingVersion
 			} else if info.SourceType == software.SourceExecutable && info.SourcePath != "" {
-				newVer = a.versionForPath(info.SourcePath)
+				newVer = a.trackedVersionForPath(info.SourcePath)
 			}
 			verCmp := software.CompareVersions(newVer, curVer)
 
@@ -297,7 +299,7 @@ func (a *App) duplicateModalView() {
 			backupOverwriteBtnText := tr.DupBackupOverwrite
 			overwriteBtnText := tr.DupOverwrite
 			if isReplaceFlow {
-				oldDisplayName := a.displayNameFor(*info.ExistingManagedSoftware)
+				oldDisplayName := a.trackedDisplayNameFor(*info.ExistingManagedSoftware)
 				if verCmp > 0 {
 					modalTitle = tr.DupUpdateTitle
 					modalHelp = i18n.Fmt(tr.DupUpdateHelpFmt, oldDisplayName)
