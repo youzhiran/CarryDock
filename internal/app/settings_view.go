@@ -36,6 +36,7 @@ func (a *App) loadSettingsSnapshot() {
 
 	a.setSavedRemoveNested = a.settingsSvc.GetRemoveNestedFoldersEnabled()
 	a.setRemoveNested.Set(a.setSavedRemoveNested)
+	a.setCatalogEnabled.Set(a.settingsSvc.GetCatalogEnabled())
 	a.setRetainCatalogArchives.Set(a.settingsSvc.GetRetainCatalogArchives())
 	a.setCatalogGitHubMirror.Set(a.settingsSvc.GetCatalogGitHubMirror())
 	a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
@@ -282,7 +283,9 @@ func (a *App) applyRelativePathsMode(enabled bool) {
 			a.loadSettingsSnapshot()
 			a.reloadHome()
 			a.reloadArchives()
-			a.reloadCatalog()
+			if a.setCatalogEnabled.Peek() {
+				a.reloadCatalog()
+			}
 
 			totalSkipped := summary.SettingsSkipped + summary.SoftwareSkipped
 			if enabled && totalSkipped > 0 {
@@ -321,6 +324,12 @@ func (a *App) settingsNavList() []settingsNavMeta {
 	tr := a.tr()
 	return []settingsNavMeta{
 		{
+			id:       settingsSecGeneral,
+			icon:     iconSliders,
+			label:    tr.SettingsNavGeneral,
+			subtitle: tr.SettingsNavGeneralDesc,
+		},
+		{
 			id:       settingsSecStorage,
 			icon:     iconHardDrive,
 			label:    tr.SettingsNavStorage,
@@ -333,16 +342,22 @@ func (a *App) settingsNavList() []settingsNavMeta {
 			subtitle: tr.SettingsNavArchiveDesc,
 		},
 		{
+			id:       settingsSecLauncher,
+			icon:     iconTiles,
+			label:    tr.SettingsNavLauncher,
+			subtitle: tr.SettingsNavLauncherDesc,
+		},
+		{
 			id:       settingsSecAppearance,
 			icon:     iconPalette,
 			label:    tr.SettingsNavAppearance,
 			subtitle: tr.SettingsNavAppearanceDesc,
 		},
 		{
-			id:       settingsSecLauncher,
-			icon:     iconTiles,
-			label:    tr.SettingsNavLauncher,
-			subtitle: tr.SettingsNavLauncherDesc,
+			id:       settingsSecLabs,
+			icon:     iconFlask,
+			label:    tr.SettingsNavLabs,
+			subtitle: tr.SettingsNavLabsDesc,
 		},
 		{
 			id:       settingsSecAbout,
@@ -384,19 +399,24 @@ func (a *App) settingsView() {
 			ui.ScrollView().Key("settings-scroll-" + string(meta.id)).TrackScroll(a.setScrollState).Style(style.Grow(1)).Children(func() {
 				ui.Column().Style(style.Gap(16), style.Padding(4, 28, 28, 28), style.MaxWidth(760)).Children(func() {
 					switch meta.id {
+					case settingsSecGeneral:
+						a.settingsGeneralCardView()
+						a.settingsNetworkCardView()
 					case settingsSecStorage:
 						a.settingsStorageCardView()
 					case settingsSecArchive:
 						a.settingsArchiveCardView()
 						a.settingsExecRecognitionCardView()
-					case settingsSecAppearance:
-						a.settingsAppearanceCardView()
 					case settingsSecLauncher:
 						a.launcherSettingsCardView()
+					case settingsSecAppearance:
+						a.settingsAppearanceCardView()
+					case settingsSecLabs:
+						a.settingsLabsView()
 					case settingsSecAbout:
 						a.settingsDevHintBannerView()
-						a.settingsLogCardView()
 						a.settingsAboutCardView(c)
+						a.settingsLogCardView()
 					}
 				})
 			})
@@ -404,7 +424,7 @@ func (a *App) settingsView() {
 	})
 }
 
-// settingsSidebarItemsView 在进入设置/开发者选项时接管主侧边栏，展示返回入口与 5 个设置分类导航。
+// settingsSidebarItemsView 在进入设置/开发者选项时接管主侧边栏，展示返回入口与设置分类导航。
 func (a *App) settingsSidebarItemsView() {
 	p := palette()
 	tr := a.tr()
@@ -557,6 +577,263 @@ func (a *App) settingsDevHintBannerView() {
 		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
 			ui.Text(tr.SettingsDevHint).Style(style.FontSize(13), style.FontWeight(style.Bold))
 			ui.Text(tr.SettingsDevHintContent).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
+	})
+}
+
+func (a *App) settingsGeneralCardView() {
+	p := palette()
+	tr := a.tr()
+
+	settingsCard(iconSliders, tr.SettingsGeneralCard, func() {
+		// 界面语言
+		zhLabel := tr.LanguageChinese
+		enLabel := tr.LanguageEnglish
+		if tr.TranslationByAI != "" {
+			if strings.HasPrefix(tr.TranslationByAI, "（") {
+				enLabel = enLabel + tr.TranslationByAI
+			} else {
+				enLabel = enLabel + " " + tr.TranslationByAI
+			}
+		}
+		initLang := zhLabel
+		if i18n.Normalize(a.setLanguage) == i18n.LangEnUS {
+			initLang = enLabel
+		}
+		langChoiceSig := ui.NewSignal(initLang)
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(tr.SettingsLanguage).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
+			ui.Select(langChoiceSig, []string{zhLabel, enLabel}).Key("set-lang").Style(style.Width(240)).OnChange(func() {
+				if langChoiceSig.Peek() == enLabel {
+					a.setLanguage = string(i18n.LangEnUS)
+				} else {
+					a.setLanguage = string(i18n.LangZhCN)
+				}
+				a.saveLanguageSetting()
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 关闭主窗口时的行为（最小化到系统托盘 / 直接退出程序）
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsCloseToTray).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsCloseToTrayDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Dynamic(func() {
+				closeToTray := a.setCloseToTray.Get()
+				ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
+					filterChip("set-close-to-tray-minimize", tr.SettingsCloseToTrayMinimize, -1, closeToTray).OnClick(func() {
+						if !a.setCloseToTray.Peek() {
+							a.setCloseToTray.Set(true)
+							_ = a.settingsSvc.SaveCloseToTray(true)
+						}
+					})
+					filterChip("set-close-to-tray-quit", tr.SettingsCloseToTrayQuit, -1, !closeToTray).OnClick(func() {
+						if a.setCloseToTray.Peek() {
+							a.setCloseToTray.Set(false)
+							_ = a.settingsSvc.SaveCloseToTray(false)
+						}
+					})
+				})
+			})
+		})
+
+		ui.Divider().Style(style.Background(p.cardBorder))
+
+		// 开机自动启动（默认关闭）与静默启动到托盘
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(tr.SettingsAutoStart).Style(style.FontSize(13), style.FontWeight(style.Bold))
+				ui.Text(tr.SettingsAutoStartDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setAutoStart, "").Key("set-auto-start").
+				Label(tr.SettingsAutoStart).
+				OnChange(func() {
+					enabled := a.setAutoStart.Peek()
+					silent := a.setAutoStartSilent.Peek()
+					if err := winutil.SetAutoStart(enabled, "", silent); err != nil {
+						a.setAutoStart.Set(!enabled)
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					_ = a.settingsSvc.SaveAutoStart(enabled)
+					if enabled {
+						a.toast(tr.Success, tr.SettingsAutoStartEnabledToast)
+					} else {
+						a.toast(tr.Success, tr.SettingsAutoStartDisabledToast)
+					}
+				})
+		})
+
+		ui.Show(a.setAutoStart, func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Padding(0, 0, 0, 12)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(tr.SettingsAutoStartSilent).Style(style.FontSize(13), style.FontWeight(style.Bold))
+					ui.Text(tr.SettingsAutoStartSilentDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				})
+				ui.Switch(a.setAutoStartSilent, "").Key("set-auto-start-silent").
+					Label(tr.SettingsAutoStartSilent).
+					OnChange(func() {
+						silent := a.setAutoStartSilent.Peek()
+						if err := winutil.SetAutoStart(true, "", silent); err != nil {
+							a.setAutoStartSilent.Set(!silent)
+							a.logAndToastError(tr.Error, err)
+							return
+						}
+						_ = a.settingsSvc.SaveAutoStartSilent(silent)
+					})
+			})
+		})
+	})
+}
+
+func (a *App) settingsNetworkCardView() {
+	tr := a.tr()
+
+	settingsCard(iconGlobe, tr.SettingsNetworkCard, func() {
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(tr.CatalogMirrorLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.CatalogMirrorDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.TextInput(a.setCatalogGitHubMirror).
+					Placeholder(tr.CatalogMirrorPlaceholder).
+					Key("set-catalog-mirror").
+					Style(style.Grow(1))
+				ui.Button(tr.Save).Key("set-catalog-mirror-save").OnClick(func() {
+					raw := a.setCatalogGitHubMirror.Peek()
+					if err := a.settingsSvc.SaveCatalogGitHubMirror(raw); err != nil {
+						a.logAndToastError(tr.Error, err)
+						return
+					}
+					norm := a.settingsSvc.GetCatalogGitHubMirror()
+					a.setCatalogGitHubMirror.Set(norm)
+					a.toast(tr.Success, tr.CatalogMirrorSaved)
+				})
+			})
+		})
+	})
+}
+
+func (a *App) applyCatalogEnabled(enabled bool) {
+	tr := a.tr()
+	if err := a.settingsSvc.SaveCatalogEnabled(enabled); err != nil {
+		a.setCatalogEnabled.Set(!enabled)
+		a.logAndToastError(tr.Error, err)
+		return
+	}
+	a.setCatalogEnabled.Set(enabled)
+	logger.Info("实验室软件库开关变更: enabled=%v", enabled)
+	if enabled {
+		a.reloadCatalog()
+		a.toast(tr.Success, tr.SettingsLabsCatalogEnabledToast)
+		return
+	}
+	if a.settingsPrevPage == pageCatalog {
+		a.settingsPrevPage = pageHome
+	}
+	a.catalogDetailModalOpen.Set(false)
+	a.catalogSourcesModalOpen.Set(false)
+	a.catalogDropSourceModalOpen.Set(false)
+	a.catalogBundleModalOpen.Set(false)
+	if a.page.Peek() == pageCatalog {
+		a.page.Set(pageHome)
+	}
+	a.toast(tr.Success, tr.SettingsLabsCatalogDisabledToast)
+}
+
+func (a *App) settingsLabsView() {
+	p := palette()
+	tr := a.tr()
+
+	// 实验性功能提示横幅
+	ui.Row().Style(
+		style.Padding(12, 16), style.Radius(11), style.Background(p.warningTint),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Warning.Alpha(0.32)),
+		style.Gap(12), style.Align(style.Center),
+	).Children(func() {
+		ui.Box().Style(style.Width(28), style.Height(28), style.Radius(8), style.Background(style.Palette.Warning.Alpha(0.16)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(iconFlask).Style(style.FontSize(15), style.TextColor(style.Palette.Warning))
+		})
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Text(tr.SettingsLabsHintTitle).Style(style.FontSize(13), style.FontWeight(style.Bold))
+			ui.Text(tr.SettingsLabsHintDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		})
+	})
+
+	// 软件库（实验性功能）卡片
+	settingsCard(iconPackage, tr.SettingsLabsCatalogCard, func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Text(tr.SettingsLabsCatalogToggle).Style(style.FontSize(13), style.FontWeight(style.Bold))
+					pillBadge(tr.SettingsLabsBadge, p.warningTint, style.Palette.Warning)
+				})
+				ui.Text(tr.SettingsLabsCatalogToggleDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			})
+			ui.Switch(a.setCatalogEnabled, "").Key("set-catalog-enabled").
+				Label(tr.SettingsLabsCatalogToggle).
+				OnChange(func() {
+					a.applyCatalogEnabled(a.setCatalogEnabled.Peek())
+				})
+		})
+
+		ui.Show(a.setCatalogEnabled, func() {
+			ui.Column().Style(style.Gap(14)).Children(func() {
+				ui.Divider().Style(style.Background(p.cardBorder))
+
+				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(tr.SettingsRetainCatalogArchives).Style(style.FontSize(13), style.FontWeight(style.Bold))
+						ui.Text(tr.SettingsRetainCatalogArchivesDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					})
+					ui.Switch(a.setRetainCatalogArchives, "").Key("set-retain-catalog-archives").
+						Label(tr.SettingsRetainCatalogArchives).
+						OnChange(func() {
+							val := a.setRetainCatalogArchives.Peek()
+							if err := a.settingsSvc.SaveRetainCatalogArchives(val); err != nil {
+								a.logAndToastError(tr.Error, err)
+								return
+							}
+							a.toast(tr.Success, tr.SettingsArchiveHandlingSaved)
+						})
+				})
+
+				ui.Divider().Style(style.Background(p.cardBorder))
+
+				ui.Column().Style(style.Gap(6)).Children(func() {
+					ui.Text(tr.CatalogGitHubTokenLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
+					ui.Text(tr.CatalogGitHubTokenDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.TextInput(a.setCatalogGitHubToken).
+							Password(a.setCatalogGitHubTokenMasked).
+							Placeholder(tr.CatalogGitHubTokenPlaceholder).
+							Key("set-catalog-token").
+							Style(style.Grow(1))
+						ui.Dynamic(func() {
+							masked := a.setCatalogGitHubTokenMasked.Get()
+							label := tr.CatalogGitHubTokenHide
+							if masked {
+								label = tr.CatalogGitHubTokenShow
+							}
+							ui.Button(label).Key("set-catalog-token-toggle").OnClick(func() {
+								a.setCatalogGitHubTokenMasked.Set(!masked)
+							})
+						})
+						ui.Button(tr.Save).Key("set-catalog-token-save").OnClick(func() {
+							raw := a.setCatalogGitHubToken.Peek()
+							if err := a.settingsSvc.SaveCatalogGitHubToken(raw); err != nil {
+								a.logAndToastError(tr.Error, err)
+								return
+							}
+							a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
+							a.setCatalogGitHubTokenMasked.Set(true)
+							a.toast(tr.Success, tr.CatalogGitHubTokenSaved)
+						})
+					})
+				})
+			})
 		})
 	})
 }
@@ -786,7 +1063,7 @@ func (a *App) startImportPortableSnapshot() {
 func (a *App) settingsArchiveCardView() {
 	p := palette()
 	tr := a.tr()
-	// 2. 归档处理
+	// 归档处理
 	settingsCard(iconArchive, tr.SettingsArchiveHandling, func() {
 		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
@@ -798,82 +1075,6 @@ func (a *App) settingsArchiveCardView() {
 				OnChange(func() {
 					a.saveArchiveHandling()
 				})
-		})
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(tr.SettingsRetainCatalogArchives).Style(style.FontSize(13), style.FontWeight(style.Bold))
-				ui.Text(tr.SettingsRetainCatalogArchivesDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			})
-			ui.Switch(a.setRetainCatalogArchives, "").Key("set-retain-catalog-archives").
-				Label(tr.SettingsRetainCatalogArchives).
-				OnChange(func() {
-					val := a.setRetainCatalogArchives.Peek()
-					if err := a.settingsSvc.SaveRetainCatalogArchives(val); err != nil {
-						a.logAndToastError(tr.Error, err)
-						return
-					}
-					a.toast(tr.Success, tr.SettingsArchiveHandlingSaved)
-				})
-		})
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		ui.Column().Style(style.Gap(6)).Children(func() {
-			ui.Text(tr.CatalogMirrorLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
-			ui.Text(tr.CatalogMirrorDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.TextInput(a.setCatalogGitHubMirror).
-					Placeholder(tr.CatalogMirrorPlaceholder).
-					Key("set-catalog-mirror").
-					Style(style.Grow(1))
-				ui.Button(tr.Save).Key("set-catalog-mirror-save").OnClick(func() {
-					raw := a.setCatalogGitHubMirror.Peek()
-					if err := a.settingsSvc.SaveCatalogGitHubMirror(raw); err != nil {
-						a.logAndToastError(tr.Error, err)
-						return
-					}
-					norm := a.settingsSvc.GetCatalogGitHubMirror()
-					a.setCatalogGitHubMirror.Set(norm)
-					a.toast(tr.Success, tr.CatalogMirrorSaved)
-				})
-			})
-		})
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		ui.Column().Style(style.Gap(6)).Children(func() {
-			ui.Text(tr.CatalogGitHubTokenLabel).Style(style.FontSize(13), style.FontWeight(style.Bold))
-			ui.Text(tr.CatalogGitHubTokenDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.TextInput(a.setCatalogGitHubToken).
-					Password(a.setCatalogGitHubTokenMasked).
-					Placeholder(tr.CatalogGitHubTokenPlaceholder).
-					Key("set-catalog-token").
-					Style(style.Grow(1))
-				ui.Dynamic(func() {
-					masked := a.setCatalogGitHubTokenMasked.Get()
-					label := tr.CatalogGitHubTokenHide
-					if masked {
-						label = tr.CatalogGitHubTokenShow
-					}
-					ui.Button(label).Key("set-catalog-token-toggle").OnClick(func() {
-						a.setCatalogGitHubTokenMasked.Set(!masked)
-					})
-				})
-				ui.Button(tr.Save).Key("set-catalog-token-save").OnClick(func() {
-					raw := a.setCatalogGitHubToken.Peek()
-					if err := a.settingsSvc.SaveCatalogGitHubToken(raw); err != nil {
-						a.logAndToastError(tr.Error, err)
-						return
-					}
-					a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
-					a.setCatalogGitHubTokenMasked.Set(true)
-					a.toast(tr.Success, tr.CatalogGitHubTokenSaved)
-				})
-			})
 		})
 
 		ui.Divider().Style(style.Background(p.cardBorder))
@@ -978,7 +1179,7 @@ func (a *App) settingsExecRecognitionCardView() {
 func (a *App) settingsAppearanceCardView() {
 	p := palette()
 	tr := a.tr()
-	// 4. 外观与语言
+	// 外观
 	settingsCard(iconPalette, tr.SettingsAppearance, func() {
 		// 字体选择
 		a.fontPickerView()
@@ -992,35 +1193,6 @@ func (a *App) settingsAppearanceCardView() {
 
 		// 主题颜色
 		a.themeColorPickerView()
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		// 界面语言
-		zhLabel := tr.LanguageChinese
-		enLabel := tr.LanguageEnglish
-		if tr.TranslationByAI != "" {
-			if strings.HasPrefix(tr.TranslationByAI, "（") {
-				enLabel = enLabel + tr.TranslationByAI
-			} else {
-				enLabel = enLabel + " " + tr.TranslationByAI
-			}
-		}
-		initLang := zhLabel
-		if i18n.Normalize(a.setLanguage) == i18n.LangEnUS {
-			initLang = enLabel
-		}
-		langChoiceSig := ui.NewSignal(initLang)
-		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-			ui.Text(tr.SettingsLanguage).Style(style.FontSize(13), style.FontWeight(style.Bold), style.Grow(1), style.MinWidth(0))
-			ui.Select(langChoiceSig, []string{zhLabel, enLabel}).Key("set-lang").Style(style.Width(240)).OnChange(func() {
-				if langChoiceSig.Peek() == enLabel {
-					a.setLanguage = string(i18n.LangEnUS)
-				} else {
-					a.setLanguage = string(i18n.LangZhCN)
-				}
-				a.saveLanguageSetting()
-			})
-		})
 	})
 }
 
@@ -2421,80 +2593,6 @@ func (a *App) launcherSettingsCardView() {
 				OnChange(func() {
 					_ = a.settingsSvc.SaveLauncherHideOnBlur(a.setLauncherHideOnBlur.Peek())
 				})
-		})
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		// 关闭主窗口时的行为（最小化到系统托盘 / 直接退出程序）
-		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(tr.SettingsCloseToTray).Style(style.FontSize(13), style.FontWeight(style.Bold))
-				ui.Text(tr.SettingsCloseToTrayDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			})
-			ui.Dynamic(func() {
-				closeToTray := a.setCloseToTray.Get()
-				ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
-					filterChip("set-close-to-tray-minimize", tr.SettingsCloseToTrayMinimize, -1, closeToTray).OnClick(func() {
-						if !a.setCloseToTray.Peek() {
-							a.setCloseToTray.Set(true)
-							_ = a.settingsSvc.SaveCloseToTray(true)
-						}
-					})
-					filterChip("set-close-to-tray-quit", tr.SettingsCloseToTrayQuit, -1, !closeToTray).OnClick(func() {
-						if a.setCloseToTray.Peek() {
-							a.setCloseToTray.Set(false)
-							_ = a.settingsSvc.SaveCloseToTray(false)
-						}
-					})
-				})
-			})
-		})
-
-		ui.Divider().Style(style.Background(p.cardBorder))
-
-		// 开机自动启动（默认关闭）与静默启动到托盘
-		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text(tr.SettingsAutoStart).Style(style.FontSize(13), style.FontWeight(style.Bold))
-				ui.Text(tr.SettingsAutoStartDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			})
-			ui.Switch(a.setAutoStart, "").Key("set-auto-start").
-				Label(tr.SettingsAutoStart).
-				OnChange(func() {
-					enabled := a.setAutoStart.Peek()
-					silent := a.setAutoStartSilent.Peek()
-					if err := winutil.SetAutoStart(enabled, "", silent); err != nil {
-						a.setAutoStart.Set(!enabled)
-						a.logAndToastError(tr.Error, err)
-						return
-					}
-					_ = a.settingsSvc.SaveAutoStart(enabled)
-					if enabled {
-						a.toast(tr.Success, tr.SettingsAutoStartEnabledToast)
-					} else {
-						a.toast(tr.Success, tr.SettingsAutoStartDisabledToast)
-					}
-				})
-		})
-
-		ui.Show(a.setAutoStart, func() {
-			ui.Row().Style(style.Gap(12), style.Align(style.Center), style.Padding(0, 0, 0, 12)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-					ui.Text(tr.SettingsAutoStartSilent).Style(style.FontSize(13), style.FontWeight(style.Bold))
-					ui.Text(tr.SettingsAutoStartSilentDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-				})
-				ui.Switch(a.setAutoStartSilent, "").Key("set-auto-start-silent").
-					Label(tr.SettingsAutoStartSilent).
-					OnChange(func() {
-						silent := a.setAutoStartSilent.Peek()
-						if err := winutil.SetAutoStart(true, "", silent); err != nil {
-							a.setAutoStartSilent.Set(!silent)
-							a.logAndToastError(tr.Error, err)
-							return
-						}
-						_ = a.settingsSvc.SaveAutoStartSilent(silent)
-					})
-			})
 		})
 
 		ui.Divider().Style(style.Background(p.cardBorder))

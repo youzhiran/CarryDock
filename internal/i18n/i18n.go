@@ -387,6 +387,8 @@ type Strings struct {
 	// Settings
 	SettingsTitle                    string
 	SettingsBack                     string
+	SettingsNavGeneral               string
+	SettingsNavGeneralDesc           string
 	SettingsNavStorage               string
 	SettingsNavStorageDesc           string
 	SettingsNavArchive               string
@@ -395,8 +397,20 @@ type Strings struct {
 	SettingsNavAppearanceDesc        string
 	SettingsNavLauncher              string
 	SettingsNavLauncherDesc          string
+	SettingsNavLabs                  string
+	SettingsNavLabsDesc              string
 	SettingsNavAbout                 string
 	SettingsNavAboutDesc             string
+	SettingsGeneralCard              string
+	SettingsNetworkCard              string
+	SettingsLabsHintTitle            string
+	SettingsLabsHintDesc             string
+	SettingsLabsBadge                string
+	SettingsLabsCatalogCard          string
+	SettingsLabsCatalogToggle        string
+	SettingsLabsCatalogToggleDesc    string
+	SettingsLabsCatalogEnabledToast  string
+	SettingsLabsCatalogDisabledToast string
 	SettingsDevHint                  string
 	SettingsDevHintContent           string
 	SettingsStorage                  string
@@ -1413,16 +1427,30 @@ var zhStrings = Strings{
 
 	SettingsTitle:                    "设置",
 	SettingsBack:                     "返回",
+	SettingsNavGeneral:               "常规",
+	SettingsNavGeneralDesc:           "配置界面语言、窗口关闭行为、开机自启与 GitHub 下载镜像",
 	SettingsNavStorage:               "存储与路径",
-	SettingsNavStorageDesc:           "管理软件安装目录、归档目录与便携相对路径模式",
+	SettingsNavStorageDesc:           "管理软件安装目录、归档目录、便携相对路径与数据快照",
 	SettingsNavArchive:               "归档与识别",
 	SettingsNavArchiveDesc:           "配置压缩包解压策略、7-Zip 环境与可执行文件扫描规则",
-	SettingsNavAppearance:            "外观与语言",
-	SettingsNavAppearanceDesc:        "自定义界面字体、浅色/深色主题、主题色与显示语言",
+	SettingsNavAppearance:            "外观",
+	SettingsNavAppearanceDesc:        "自定义界面字体、浅色/深色主题与主题强调色",
 	SettingsNavLauncher:              "磁贴启动器",
-	SettingsNavLauncherDesc:          "配置全局呼出快捷键、悬浮面板行为、窗口关闭方式与网格列数",
-	SettingsNavAbout:                 "日志与关于",
-	SettingsNavAboutDesc:             "管理运行日志文件、输出级别、版本信息与应用更新",
+	SettingsNavLauncherDesc:          "配置全局呼出快捷键、悬浮面板自动隐藏与网格列数",
+	SettingsNavLabs:                  "实验室",
+	SettingsNavLabsDesc:              "体验尚在持续完善的实验性功能，按需开启或关闭",
+	SettingsNavAbout:                 "关于与日志",
+	SettingsNavAboutDesc:             "查看版本信息、检查应用更新及管理运行日志",
+	SettingsGeneralCard:              "常规与系统",
+	SettingsNetworkCard:              "网络与下载",
+	SettingsLabsHintTitle:            "实验性功能说明",
+	SettingsLabsHintDesc:             "实验室中的功能仍在持续打磨，默认关闭。你可以随时按需启用或停用，关闭不会影响已托管的软件与本地数据。",
+	SettingsLabsBadge:                "实验性",
+	SettingsLabsCatalogCard:          "软件库",
+	SettingsLabsCatalogToggle:        "启用软件库",
+	SettingsLabsCatalogToggleDesc:    "在侧边栏显示「软件库」入口，支持浏览与安装在线软件包、管理远程源及拖入 .cdpkg.json / .cdbundle.json 清单",
+	SettingsLabsCatalogEnabledToast:  "已启用软件库，可在左侧导航栏进入",
+	SettingsLabsCatalogDisabledToast: "已关闭软件库",
 	SettingsDevHint:                  "提示",
 	SettingsDevHintContent:           "目前为开发版本，如遇异常请反馈。",
 	SettingsStorage:                  "存储",
@@ -1518,7 +1546,7 @@ var zhStrings = Strings{
 	CatalogSourceSyncedCountFmt:      "%d 个软件",
 	CatalogSourceNotSynced:           "尚未同步",
 	CatalogMirrorLabel:               "GitHub 下载镜像前缀",
-	CatalogMirrorDesc:                "可选，同步 Scoop 仓库或下载 GitHub 资产时自动拼接前缀（留空直连）",
+	CatalogMirrorDesc:                "可选，下载应用更新、同步仓库或拉取 GitHub 资源时自动拼接前缀（留空直连）",
 	CatalogMirrorPlaceholder:         "例如 https://gh-proxy.com/",
 	CatalogMirrorSaved:               "已保存 GitHub 镜像配置",
 	CatalogDropSourceTitle:           "检测到软件库源",
@@ -2430,16 +2458,30 @@ var enStrings = Strings{
 
 	SettingsTitle:                    "Settings",
 	SettingsBack:                     "Back",
+	SettingsNavGeneral:               "General",
+	SettingsNavGeneralDesc:           "Configure display language, window close behavior, auto-start, and GitHub download mirror",
 	SettingsNavStorage:               "Storage & Paths",
-	SettingsNavStorageDesc:           "Configure install directory, archive folder, and portable relative paths",
+	SettingsNavStorageDesc:           "Configure install directory, archive folder, portable relative paths, and data snapshots",
 	SettingsNavArchive:               "Archives & Detection",
 	SettingsNavArchiveDesc:           "Configure archive extraction, 7-Zip diagnostics, and executable scanning",
-	SettingsNavAppearance:            "Appearance & Language",
-	SettingsNavAppearanceDesc:        "Customize app font, light/dark theme, accent color, and display language",
+	SettingsNavAppearance:            "Appearance",
+	SettingsNavAppearanceDesc:        "Customize app font, light/dark theme, and accent color",
 	SettingsNavLauncher:              "Tile Launcher",
-	SettingsNavLauncherDesc:          "Configure global hotkey, floating panel behavior, close action, and grid columns",
-	SettingsNavAbout:                 "Logs & About",
-	SettingsNavAboutDesc:             "Manage file logging, log verbosity, version info, and app updates",
+	SettingsNavLauncherDesc:          "Configure global hotkey, floating panel auto-hide, and grid columns",
+	SettingsNavLabs:                  "Labs",
+	SettingsNavLabsDesc:              "Try experimental features under active development and toggle them on demand",
+	SettingsNavAbout:                 "About & Logs",
+	SettingsNavAboutDesc:             "View version info, check for updates, and manage file logging",
+	SettingsGeneralCard:              "General & System",
+	SettingsNetworkCard:              "Network & Downloads",
+	SettingsLabsHintTitle:            "Experimental Features",
+	SettingsLabsHintDesc:             "Features in Labs are still evolving and disabled by default. You can toggle them anytime without affecting your managed apps or local data.",
+	SettingsLabsBadge:                "Experimental",
+	SettingsLabsCatalogCard:          "Software Catalog",
+	SettingsLabsCatalogToggle:        "Enable Software Catalog",
+	SettingsLabsCatalogToggleDesc:    "Show the Catalog entry in the sidebar to browse/install packages, manage remote sources, and drop .cdpkg.json / .cdbundle.json manifests",
+	SettingsLabsCatalogEnabledToast:  "Software Catalog enabled — now available in the sidebar",
+	SettingsLabsCatalogDisabledToast: "Software Catalog disabled",
 	SettingsDevHint:                  "Notice",
 	SettingsDevHintContent:           "This is currently a development version. Please report any issues you encounter.",
 	SettingsStorage:                  "Storage",
@@ -2535,7 +2577,7 @@ var enStrings = Strings{
 	CatalogSourceSyncedCountFmt:      "%d packages",
 	CatalogSourceNotSynced:           "Not synced",
 	CatalogMirrorLabel:               "GitHub Mirror Prefix",
-	CatalogMirrorDesc:                "Optional prefix prepended to GitHub URLs when syncing Scoop buckets or downloading releases",
+	CatalogMirrorDesc:                "Optional prefix applied when downloading app updates, syncing repos, or fetching GitHub assets (leave empty for direct access)",
 	CatalogMirrorPlaceholder:         "e.g. https://gh-proxy.com/",
 	CatalogMirrorSaved:               "Saved GitHub mirror setting",
 	CatalogDropSourceTitle:           "Catalog Source Detected",

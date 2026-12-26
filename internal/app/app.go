@@ -102,10 +102,12 @@ type isolatedLaunchRecord struct {
 type settingsSectionID string
 
 const (
+	settingsSecGeneral    settingsSectionID = "general"
 	settingsSecStorage    settingsSectionID = "storage"
 	settingsSecArchive    settingsSectionID = "archive"
-	settingsSecAppearance settingsSectionID = "appearance"
 	settingsSecLauncher   settingsSectionID = "launcher"
+	settingsSecAppearance settingsSectionID = "appearance"
+	settingsSecLabs       settingsSectionID = "labs"
 	settingsSecAbout      settingsSectionID = "about"
 )
 
@@ -313,6 +315,7 @@ type App struct {
 	setConfigFilePath           string
 	setRemoveNested             *ui.Signal[bool]
 	setSavedRemoveNested        bool
+	setCatalogEnabled           *ui.Signal[bool]
 	setRetainCatalogArchives    *ui.Signal[bool]
 	setCatalogGitHubMirror      *ui.Signal[string]
 	setCatalogGitHubToken       *ui.Signal[string]
@@ -790,7 +793,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	a.loadSystemFontsAsync()
 	a.reloadHome()
 	a.reloadArchives()
-	a.reloadCatalog()
+	if a.setCatalogEnabled.Peek() {
+		a.reloadCatalog()
+	}
 	a.checkUpdateOnStartupIfEnabled()
 	a.setupSystemIntegration()
 	if a.pendingShowMain {
@@ -973,6 +978,9 @@ func (a *App) writeClipboard(text string) {
 }
 
 func (a *App) requestNavigate(target pageID) {
+	if target == pageCatalog && !a.setCatalogEnabled.Peek() {
+		return
+	}
 	if target == a.page.Peek() {
 		return
 	}
@@ -988,7 +996,7 @@ func (a *App) requestNavigate(target pageID) {
 // selectSettingsSection 切换设置页的二级分类，并清理当前分组的临时交互状态。
 func (a *App) selectSettingsSection(sec settingsSectionID) {
 	if sec == "" {
-		sec = settingsSecStorage
+		sec = settingsSecGeneral
 	}
 	a.stopHotkeyRecording(true)
 	a.customColorOpen.Set(false)
@@ -1010,13 +1018,16 @@ func (a *App) openSettingsSection(sec settingsSectionID) {
 // exitSettings 退出设置模式并返回进入设置前的页面（默认主页）。
 func (a *App) exitSettings() {
 	target := a.settingsPrevPage
-	if target == "" || target == pageSettings || target == pageDev {
+	if target == "" || target == pageSettings || target == pageDev || (target == pageCatalog && !a.setCatalogEnabled.Peek()) {
 		target = pageHome
 	}
 	a.requestNavigate(target)
 }
 
 func (a *App) navigateNow(target pageID) {
+	if target == pageCatalog && !a.setCatalogEnabled.Peek() {
+		target = pageHome
+	}
 	prev := a.page.Peek()
 	if (target == pageSettings || target == pageDev) && prev != pageSettings && prev != pageDev && prev != "" {
 		a.settingsPrevPage = prev
@@ -1154,7 +1165,11 @@ func (a *App) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.Key3, guard(func() { a.requestNavigate(pageBackup) }))
 	ui.Shortcut(ui.Cmd, ui.Key4, guard(func() { a.requestNavigate(pageSettings) }))
 	ui.Shortcut(ui.Cmd, ui.Key5, guard(func() { a.requestNavigate(pageLauncher) }))
-	ui.Shortcut(ui.Cmd, ui.Key6, guard(func() { a.requestNavigate(pageCatalog) }))
+	ui.Shortcut(ui.Cmd, ui.Key6, guard(func() {
+		if a.setCatalogEnabled.Peek() {
+			a.requestNavigate(pageCatalog)
+		}
+	}))
 	ui.Shortcut(ui.Cmd, ui.KeyL, guard(func() { a.requestNavigate(pageLauncher) }))
 	ui.Shortcut(ui.Cmd, ui.KeyN, guard(func() {
 		if a.page.Peek() == pageHome && !a.reorderMode && !a.homeBatchMode {
@@ -1404,10 +1419,12 @@ func (a *App) sidebarView(c *ui.Context) {
 				_ = a.launcherRev.Get()
 				return a.launcherVisibleTileCount()
 			}, nil)
-			a.navButton(pageCatalog, iconPackage, tr.NavCatalog, func() int {
-				_ = a.catalogRev.Get()
-				return a.catalogUpdateCount()
-			}, nil)
+			ui.Show(a.setCatalogEnabled, func() {
+				a.navButton(pageCatalog, iconPackage, tr.NavCatalog, func() int {
+					_ = a.catalogRev.Get()
+					return a.catalogUpdateCount()
+				}, nil)
+			})
 			a.navButton(pageArchive, iconArchive, tr.NavArchive, func() int {
 				_ = a.archiveRev.Get()
 				return len(a.archives)

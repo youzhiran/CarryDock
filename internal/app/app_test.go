@@ -250,7 +250,7 @@ func TestFontPickerDefaultPriorityUnavailableGrayedAndSystemFonts(t *testing.T) 
 
 	a.page.Set(pageSettings)
 	tt := ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "外观与语言")
+	clickLabel(t, tt, "外观")
 
 	if !tt.HasText("优先顺序：PingFang → 鸿蒙 → 微软雅黑（当前：HarmonyOS Sans SC）") {
 		t.Fatalf("expected default font priority description, got texts: %q", tt.Texts())
@@ -526,9 +526,7 @@ func TestSettingsAboutLinks(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "日志与关于")
-	// 向下滚动右侧「日志与关于」详情区使关于卡片进入可视区域
-	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
+	clickLabel(t, tt, "关于与日志")
 	tt.Frame()
 
 	if !tt.HasText("carrydock.devyi.com") || !tt.HasText("github.com/youzhiran/CarryDock") {
@@ -831,8 +829,8 @@ func TestThemeModeAndThemeColorSettings(t *testing.T) {
 		})
 	}, 1020, 760)
 
-	// 切换到「外观与语言」二级页面
-	clickLabel(t, tt, "外观与语言")
+	// 切换到「外观」二级页面
+	clickLabel(t, tt, "外观")
 
 	if !tt.HasText("主题模式") || !tt.HasText("主题颜色") {
 		t.Fatalf("expected theme mode and theme color settings, got texts: %q", tt.Texts())
@@ -941,8 +939,10 @@ func TestSettingsLogLevelStrategySwitch(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	// 切换到「日志与关于」二级页面
-	clickLabel(t, tt, "日志与关于")
+	// 切换到「关于与日志」二级页面并向下滚动使日志设置卡片进入可视区域
+	clickLabel(t, tt, "关于与日志")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 620)
+	tt.Frame()
 
 	if !tt.HasText("日志输出级别") || !tt.HasText("常规 (INFO)") {
 		t.Fatalf("expected log level setting in Settings view, got texts: %q", tt.Texts())
@@ -1315,9 +1315,8 @@ func TestSettingsCheckUpdateOnStartupToggle(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "日志与关于")
-	// 向下滚动右侧「日志与关于」详情区使启动检查更新开关进入可视区域
-	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 620)
+	clickLabel(t, tt, "关于与日志")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 120)
 	tt.Frame()
 
 	if !tt.HasText("启动时检查更新") {
@@ -1374,6 +1373,7 @@ func TestSettingsRelativePathsModeToggleAndPreview(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
+	clickLabel(t, tt, "存储与路径")
 	if !tt.HasText("相对路径模式（U 盘 / 移动硬盘）") {
 		t.Fatalf("expected relative path mode toggle in Settings view, texts: %q", tt.Texts())
 	}
@@ -1414,48 +1414,67 @@ func TestSettingsTwoPaneNavigation(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	// 默认进入「存储与路径」二级页
-	if a.settingsSection.Peek() != settingsSecStorage {
-		t.Fatalf("expected default settings section storage, got %q", a.settingsSection.Peek())
+	// 默认进入「常规」二级页
+	if a.settingsSection.Peek() != settingsSecGeneral {
+		t.Fatalf("expected default settings section general, got %q", a.settingsSection.Peek())
 	}
-	for _, nav := range []string{"存储与路径", "归档与识别", "外观与语言", "磁贴启动器", "日志与关于"} {
+	allNavs := []string{"常规", "存储与路径", "归档与识别", "磁贴启动器", "外观", "实验室", "关于与日志"}
+	for _, nav := range allNavs {
 		if _, ok := tt.AccessNamed(nav); !ok {
 			t.Fatalf("expected secondary settings nav item %q, texts=%q", nav, tt.Texts())
 		}
 	}
-	if !tt.HasText("绿色软件安装目录") || tt.HasText("主题模式") || tt.HasText("目前为开发版本，如遇异常请反馈。") {
-		t.Fatalf("expected only storage section content initially, texts=%q", tt.Texts())
+	if !tt.HasText("界面语言") || !tt.HasText("关闭主窗口时") || !tt.HasText("开机自动启动") || !tt.HasText("GitHub 下载镜像前缀") || tt.HasText("绿色软件安装目录") || tt.HasText("主题模式") {
+		t.Fatalf("expected only general & network cards initially, texts=%q", tt.Texts())
 	}
 
-	// 切换到「归档与识别」
+	// 切换到「存储与路径」
+	clickLabel(t, tt, "存储与路径")
+	if a.settingsSection.Peek() != settingsSecStorage || !tt.HasText("绿色软件安装目录") || !tt.HasText("便携数据与配置快照") {
+		t.Fatalf("expected storage card, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// 切换到「归档与识别」，确认软件库/GitHub 配置已移出归档处理卡片
 	clickLabel(t, tt, "归档与识别")
 	if a.settingsSection.Peek() != settingsSecArchive || !tt.HasText("归档处理") || !tt.HasText("可执行文件识别") {
 		t.Fatalf("expected archive & detection cards, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
 	}
-
-	// 切换到「外观与语言」
-	clickLabel(t, tt, "外观与语言")
-	if a.settingsSection.Peek() != settingsSecAppearance || !tt.HasText("主题模式") || !tt.HasText("界面语言") {
-		t.Fatalf("expected appearance card, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	if tt.HasText("GitHub 下载镜像前缀") || tt.HasText("GitHub API Token（可选）") || tt.HasText("软件库在线安装后保留源压缩包") {
+		t.Fatalf("expected catalog/network items moved out of archive section, texts=%q", tt.Texts())
 	}
 
-	// 切换到「磁贴启动器」，开启快捷键录制后切走应自动取消录制
+	// 切换到「磁贴启动器」，确认关闭行为和开机自启已移至「常规」，且切走会自动取消快捷键录制
 	clickLabel(t, tt, "磁贴启动器")
 	if a.settingsSection.Peek() != settingsSecLauncher || !tt.HasText("全局呼出快捷键") {
 		t.Fatalf("expected launcher settings card, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+	if tt.HasText("关闭主窗口时") || tt.HasText("开机自动启动") {
+		t.Fatalf("expected close-behavior and auto-start moved out of launcher section, texts=%q", tt.Texts())
 	}
 	a.startHotkeyRecording()
 	if !a.recordingHotkey {
 		t.Fatalf("expected recordingHotkey active")
 	}
 
-	// 切换到「日志与关于」应自动停止录制并展示日志与关于卡片
-	clickLabel(t, tt, "日志与关于")
+	// 切换到「外观」应自动停止录制并展示外观卡片（不含界面语言）
+	clickLabel(t, tt, "外观")
 	if a.recordingHotkey {
 		t.Fatalf("expected switching settings section to cancel hotkey recording")
 	}
-	if a.settingsSection.Peek() != settingsSecAbout || !tt.HasText("目前为开发版本，如遇异常请反馈。") || !tt.HasText("日志输出级别") || !tt.HasText("关于") {
-		t.Fatalf("expected dev hint, logs & about cards, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	if a.settingsSection.Peek() != settingsSecAppearance || !tt.HasText("主题模式") || !tt.HasText("主题颜色") || tt.HasText("界面语言") {
+		t.Fatalf("expected appearance card without language, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// 切换到「实验室」，默认软件库开关为关闭，未展开软件库子选项
+	clickLabel(t, tt, "实验室")
+	if a.settingsSection.Peek() != settingsSecLabs || !tt.HasText("启用软件库") || tt.HasText("软件库在线安装后保留源压缩包") {
+		t.Fatalf("expected labs section with catalog off by default, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
+	}
+
+	// 切换到「关于与日志」展示提示条、关于卡片与日志卡片
+	clickLabel(t, tt, "关于与日志")
+	if a.settingsSection.Peek() != settingsSecAbout || !tt.HasText("目前为开发版本，如遇异常请反馈。") || !tt.HasText("关于") || !tt.HasText("日志输出级别") {
+		t.Fatalf("expected dev hint, about & logs cards, sec=%q texts=%q", a.settingsSection.Peek(), tt.Texts())
 	}
 
 	// openSettingsSection 应能从任意页面定位到指定设置二级分类，点击「返回」回到来源页
@@ -1479,14 +1498,89 @@ func TestSettingsTwoPaneNavigation(t *testing.T) {
 	a.openSettingsSection(settingsSecStorage)
 	a.sidebarOpen.Set(false)
 	tt.Frame()
-	for _, nav := range []string{"返回", "存储与路径", "归档与识别", "外观与语言", "磁贴启动器", "日志与关于"} {
+	for _, nav := range append([]string{"返回"}, allNavs...) {
 		if _, ok := tt.AccessNamed(nav); !ok {
 			t.Fatalf("expected collapsed settings sidebar item %q accessible", nav)
 		}
 	}
-	clickLabel(t, tt, "外观与语言")
+	clickLabel(t, tt, "外观")
 	if a.settingsSection.Peek() != settingsSecAppearance {
 		t.Fatalf("expected collapsed settings sidebar click to switch to appearance, got %q", a.settingsSection.Peek())
+	}
+}
+
+func TestSettingsLabsCatalogToggleAndGating(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.View, 1020, 760)
+
+	// 1. 默认情况下软件库未启用：主侧边栏不显示「软件库」，快捷键 Ctrl+6 与直接导航均被拦截
+	if a.setCatalogEnabled.Peek() || a.settingsSvc.GetCatalogEnabled() {
+		t.Fatalf("expected catalog disabled by default")
+	}
+	if _, ok := tt.AccessNamed("软件库"); ok {
+		t.Fatalf("expected Catalog nav hidden in sidebar by default")
+	}
+	tt.Key(ui.Cmd, ui.Key6)
+	tt.Frame()
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected Ctrl+6 ignored when catalog disabled, got page=%q", a.page.Peek())
+	}
+	a.requestNavigate(pageCatalog)
+	tt.Frame()
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected requestNavigate(pageCatalog) blocked when disabled, got page=%q", a.page.Peek())
+	}
+
+	// 2. 进入设置 → 实验室，开启「启用软件库」，验证持久化并展开软件库专属选项
+	clickLabel(t, tt, "设置")
+	clickLabel(t, tt, "实验室")
+	if tt.HasText("软件库在线安装后保留源压缩包") || tt.HasText("GitHub API Token（可选）") {
+		t.Fatalf("expected catalog sub-options hidden while switch is off")
+	}
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "启用软件库")
+	if !ok {
+		t.Fatalf("expected RoleSwitch '启用软件库' in Labs section, texts=%q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	a.WaitBackground()
+	tt.Frame()
+
+	if !a.setCatalogEnabled.Peek() || !a.settingsSvc.GetCatalogEnabled() {
+		t.Fatalf("expected catalog enabled and persisted")
+	}
+	if !tt.HasText("软件库在线安装后保留源压缩包") || !tt.HasText("GitHub API Token（可选）") {
+		t.Fatalf("expected catalog sub-options revealed after enabling switch, texts=%q", tt.Texts())
+	}
+
+	// 3. 返回主界面后侧边栏显示「软件库」，点击进入后再进入设置关闭软件库，返回时应安全回到主页
+	clickLabel(t, tt, "返回")
+	if _, ok := tt.AccessNamed("软件库"); !ok {
+		t.Fatalf("expected Catalog nav visible in sidebar after enabling, texts=%q", tt.Texts())
+	}
+	clickLabel(t, tt, "软件库")
+	a.WaitBackground()
+	tt.Frame()
+	if a.page.Peek() != pageCatalog {
+		t.Fatalf("expected navigation to pageCatalog after enabling, got %q", a.page.Peek())
+	}
+
+	clickLabel(t, tt, "设置")
+	clickLabel(t, tt, "实验室")
+	sw, ok = tt.AccessByRole(ui.RoleSwitch, "启用软件库")
+	if !ok {
+		t.Fatalf("expected RoleSwitch '启用软件库' when disabling")
+	}
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	tt.Frame()
+	if a.setCatalogEnabled.Peek() || a.settingsSvc.GetCatalogEnabled() {
+		t.Fatalf("expected catalog disabled and persisted")
+	}
+	clickLabel(t, tt, "返回")
+	if a.page.Peek() != pageHome {
+		t.Fatalf("expected Back from settings after disabling catalog to fall back to pageHome, got %q", a.page.Peek())
+	}
+	if _, ok := tt.AccessNamed("软件库"); ok {
+		t.Fatalf("expected Catalog nav hidden again after disabling")
 	}
 }
 
@@ -2280,8 +2374,7 @@ func TestChangelogModalCurrentAndLatestWithMarkdown(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "日志与关于")
-	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
+	clickLabel(t, tt, "关于与日志")
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, "当前版本更新日志"); !ok {
@@ -2391,8 +2484,7 @@ func TestChangelogAllReleasesAndMultiVersionUpdateModal(t *testing.T) {
 	a.page.Set(pageSettings)
 
 	tt := ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "日志与关于")
-	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 520)
+	clickLabel(t, tt, "关于与日志")
 	tt.Frame()
 
 	// 1. 点击设置页「全部版本」按钮打开更新日志弹窗并一次性拉取多版本列表
@@ -3220,11 +3312,11 @@ func TestPrereleaseUpdateSettingAndFlow(t *testing.T) {
 		t.Fatalf("expected prerelease ignored by default, avail=%+v modal=%v", a.availableUpdate, a.updateModalOpen.Peek())
 	}
 
-	// 2. 在设置页「日志与关于」中开启「检测测试版更新」开关并持久化
+	// 2. 在设置页「关于与日志」中开启「检测测试版更新」开关并持久化
 	a.page.Set(pageSettings)
 	tt = ui.NewTester(a.View, 1020, 760)
-	clickLabel(t, tt, "日志与关于")
-	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 720)
+	clickLabel(t, tt, "关于与日志")
+	tt.Scroll(ui.Point{X: 640, Y: 320}, 0, 220)
 	tt.Frame()
 
 	sw, ok := tt.AccessByRole(ui.RoleSwitch, "检测测试版更新")

@@ -564,9 +564,11 @@ func (a *App) renderSwSetGeneralTab(
 					a.runAddToStartMenu(target)
 				})
 				if !target.IsExternal && strings.TrimSpace(target.CatalogPackageID) != "" && a.catalogSvc != nil {
-					modalIconButton("sw-gen-catalog", iconPackage, tr.CatalogViewInCatalog, false).OnClick(func() {
-						a.swSettingsModalOpen.Set(false)
-						a.openSoftwareInCatalog(target)
+					ui.Show(a.setCatalogEnabled, func() {
+						modalIconButton("sw-gen-catalog", iconPackage, tr.CatalogViewInCatalog, false).OnClick(func() {
+							a.swSettingsModalOpen.Set(false)
+							a.openSoftwareInCatalog(target)
+						})
 					})
 				}
 			})

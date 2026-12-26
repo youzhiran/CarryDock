@@ -1844,7 +1844,7 @@ func (a *App) buildSoftwareContextMenu(m *ui.Menu, sw model.Software) {
 			})
 		}
 
-		if !swCopy.IsExternal && strings.TrimSpace(swCopy.CatalogPackageID) != "" && a.catalogSvc != nil {
+		if !swCopy.IsExternal && strings.TrimSpace(swCopy.CatalogPackageID) != "" && a.catalogSvc != nil && a.setCatalogEnabled.Peek() {
 			m.Item(tr.CatalogViewInCatalog).Icon(menuIconPackage).OnClick(func() {
 				a.openSoftwareInCatalog(swCopy)
 			})
@@ -1902,14 +1902,16 @@ func (a *App) handleDroppedPaths(paths []string) {
 	allowedExecs := a.settingsSvc.GetExecutableExtensions()
 
 	a.runAsync(func() {
-		// 在后台线程优先识别拖入的 CarryDock 清单（.cdpkg.json）、Scoop .json、SyMenu .sps 或离线软件库包，避免阻塞 UI
-		for _, p := range dropped {
-			det := catalog.DetectLocalFile(p)
-			if det.Kind != catalog.DetectedNone {
-				a.update(func() {
-					a.applyDetectedCatalogFile(det)
-				})
-				return
+		// 仅在实验室开启软件库功能时，优先识别拖入的 CarryDock 清单（.cdpkg.json）、Scoop .json、SyMenu .sps 或离线软件库包
+		if a.setCatalogEnabled.Peek() {
+			for _, p := range dropped {
+				det := catalog.DetectLocalFile(p)
+				if det.Kind != catalog.DetectedNone {
+					a.update(func() {
+						a.applyDetectedCatalogFile(det)
+					})
+					return
+				}
 			}
 		}
 
@@ -1987,7 +1989,7 @@ func (a *App) handleAddResult(res software.AddResult, fromArchiveManager bool) {
 		} else {
 			a.reloadHome()
 		}
-		if a.catalogSvc != nil {
+		if a.catalogSvc != nil && a.setCatalogEnabled.Peek() {
 			a.reloadCatalog()
 		}
 	case software.AddNeedsSelection:

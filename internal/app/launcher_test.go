@@ -314,7 +314,8 @@ func TestLauncherSettingsCard(t *testing.T) {
 		t.Fatalf("expected custom chip to display active custom hotkey, texts=%q", tt.Texts())
 	}
 
-	// 切换「关闭主窗口时」行为：直接退出程序 <-> 最小化到系统托盘
+	// 切换至「常规」分组验证「关闭主窗口时」行为：直接退出程序 <-> 最小化到系统托盘
+	clickLabel(t, tt, "常规")
 	if !tt.HasText("关闭主窗口时") {
 		t.Fatalf("expected close-behavior setting heading, texts=%q", tt.Texts())
 	}

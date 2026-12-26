@@ -40,6 +40,7 @@ const (
 	KeyAutoStartSilent         = "auto_start_silent"
 	KeyLauncherGridCols        = "launcher_grid_cols"
 	KeyExternalFolderPrefs     = "external_folder_prefs"
+	KeyCatalogEnabled          = "catalog_enabled"
 	KeyRetainCatalogArchives   = "retain_catalog_archives"
 	KeyCatalogGitHubMirror     = "catalog_github_mirror"
 	KeyCatalogGitHubToken      = "catalog_github_token"
@@ -63,6 +64,7 @@ const (
 	DefaultAutoStart                = false
 	DefaultAutoStartSilent          = true
 	DefaultLauncherGridCols         = 6
+	DefaultCatalogEnabled           = false
 	DefaultRetainCatalogArchives    = true
 	DefaultCatalogGitHubMirror      = ""
 	DefaultCatalogGitHubToken       = ""
@@ -1043,6 +1045,20 @@ func (s *Service) ClearExternalFolderIgnoredPaths(rootDir string) error {
 		return nil
 	}
 	return s.SaveExternalFolderPrefs(prefs)
+}
+
+// GetCatalogEnabled 返回是否启用实验室中的软件库功能（默认关闭）。
+func (s *Service) GetCatalogEnabled() bool {
+	v, ok := s.store.GetBool(KeyCatalogEnabled)
+	if !ok {
+		return DefaultCatalogEnabled
+	}
+	return v
+}
+
+// SaveCatalogEnabled 保存实验室中软件库功能的启用状态。
+func (s *Service) SaveCatalogEnabled(enabled bool) error {
+	return s.store.Set(KeyCatalogEnabled, enabled)
 }
 
 // GetRetainCatalogArchives 返回软件库在线安装后是否将下载的源压缩包保留到归档目录。

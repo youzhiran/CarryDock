@@ -100,6 +100,7 @@ func (a *App) initSignals() {
 	a.setInstallPath = ui.NewSignal("")
 	a.setArchivePath = ui.NewSignal("")
 	a.setRemoveNested = ui.NewSignal(false)
+	a.setCatalogEnabled = ui.NewSignal(false)
 	a.setRetainCatalogArchives = ui.NewSignal(true)
 	a.setCatalogGitHubMirror = ui.NewSignal("")
 	a.setCatalogGitHubToken = ui.NewSignal("")
@@ -107,7 +108,7 @@ func (a *App) initSignals() {
 	a.setFileLogging = ui.NewSignal(false)
 	a.setCheckUpdateOnStartup = ui.NewSignal(false)
 	a.setCheckPrerelease = ui.NewSignal(false)
-	a.settingsSection = ui.NewSignal(settingsSecStorage)
+	a.settingsSection = ui.NewSignal(settingsSecGeneral)
 	a.setScrollState = ui.NewScrollState()
 
 	a.setLauncherEnabled = ui.NewSignal(false)

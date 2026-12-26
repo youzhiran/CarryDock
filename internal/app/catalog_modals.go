@@ -408,7 +408,7 @@ func (a *App) checkStandaloneCatalogUpdates() {
 
 // openSoftwareInCatalog 从主页已托管软件直达软件库对应条目并打开详情（若离线未命中则自动填入搜索框定位）。
 func (a *App) openSoftwareInCatalog(sw model.Software) {
-	if a.catalogSvc == nil {
+	if a.catalogSvc == nil || !a.setCatalogEnabled.Peek() {
 		return
 	}
 	a.catalogFilter = catalogFilterAll

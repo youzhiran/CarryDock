@@ -240,7 +240,7 @@ func (a *App) selectExecutableModalView() {
 								} else {
 									a.reloadHome()
 								}
-								if a.catalogSvc != nil {
+								if a.catalogSvc != nil && a.setCatalogEnabled.Peek() {
 									a.reloadCatalog()
 								}
 								a.resumeCatalogQueueIfPaused()

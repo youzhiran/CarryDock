@@ -595,3 +595,24 @@ func TestAutoStartDefaultsOffAndPersists(t *testing.T) {
 		t.Fatalf("expected saved auto-start settings (true, false), got (%v, %v)", svc.GetAutoStart(), svc.GetAutoStartSilent())
 	}
 }
+
+func TestCatalogEnabledDefaultsOffAndPersists(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	if svc.GetCatalogEnabled() {
+		t.Fatal("expected CatalogEnabled to default to false (off)")
+	}
+	if err := svc.SaveCatalogEnabled(true); err != nil {
+		t.Fatalf("SaveCatalogEnabled(true) failed: %v", err)
+	}
+	if !svc.GetCatalogEnabled() {
+		t.Fatal("expected CatalogEnabled to persist as true")
+	}
+	if err := svc.SaveCatalogEnabled(false); err != nil {
+		t.Fatalf("SaveCatalogEnabled(false) failed: %v", err)
+	}
+	if svc.GetCatalogEnabled() {
+		t.Fatal("expected CatalogEnabled to persist as false")
+	}
+}
