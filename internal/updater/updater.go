@@ -2,6 +2,9 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +40,8 @@ type ReleaseInfo struct {
 	HTMLURL         string
 	DownloadURL     string
 	AssetName       string
+	ChecksumURL     string
+	ChecksumName    string
 	Prerelease      bool
 	IncludedUpdates []ReleaseInfo // 跨版本更新时包含的各待更新版本详情（按版本从新到旧排列）
 }
@@ -300,14 +305,61 @@ func releaseInfoFromPayload(rel githubReleasePayload) ReleaseInfo {
 		Prerelease:  rel.Prerelease,
 	}
 	for _, asset := range rel.Assets {
-		lower := strings.ToLower(asset.Name)
+		lower := strings.ToLower(strings.TrimSpace(asset.Name))
+		if isChecksumAssetName(lower) {
+			continue
+		}
 		if strings.HasSuffix(lower, ".zip") || strings.Contains(lower, "windows") {
 			info.DownloadURL = asset.BrowserDownloadURL
 			info.AssetName = asset.Name
 			break
 		}
 	}
+	if info.AssetName != "" {
+		info.ChecksumURL, info.ChecksumName = pickChecksumAsset(rel.Assets, info.AssetName)
+	}
 	return info
+}
+
+func isChecksumAssetName(lowerName string) bool {
+	if lowerName == "" {
+		return false
+	}
+	return strings.HasSuffix(lowerName, ".sha256") ||
+		strings.HasSuffix(lowerName, ".sha256sum") ||
+		strings.HasSuffix(lowerName, ".sha256sums") ||
+		lowerName == "sha256sums" ||
+		lowerName == "sha256sums.txt" ||
+		lowerName == "checksums.txt" ||
+		(strings.Contains(lowerName, "sha256") && strings.HasSuffix(lowerName, ".txt"))
+}
+
+func pickChecksumAsset(assets []struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}, assetName string) (checksumURL, checksumName string) {
+	lowerTarget := strings.ToLower(strings.TrimSpace(assetName))
+	var fallbackURL, fallbackName string
+	for _, asset := range assets {
+		name := strings.TrimSpace(asset.Name)
+		dlURL := strings.TrimSpace(asset.BrowserDownloadURL)
+		if name == "" || dlURL == "" {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if !isChecksumAssetName(lower) {
+			continue
+		}
+		// 精确伴生校验文件优先（例如 carrydock-v1.0.0.zip.sha256）
+		if lower == lowerTarget+".sha256" || lower == lowerTarget+".sha256sum" {
+			return dlURL, name
+		}
+		if fallbackURL == "" {
+			fallbackURL = dlURL
+			fallbackName = name
+		}
+	}
+	return fallbackURL, fallbackName
 }
 
 func parseReleasesJSON(body []byte, includePrerelease bool) ([]ReleaseInfo, error) {
@@ -675,14 +727,30 @@ func comparePrereleaseIdent(a, b string) int {
 
 // DownloadUpdate 下载更新包到 savePath，通过 ctx 支持随时取消，并实时回调下载进度 [0, 1]。
 func (s *Service) DownloadUpdate(ctx context.Context, downloadURL, savePath string, onProgress func(progress float64)) error {
-	dlClient := &http.Client{
-		Transport: netproxy.Transport(),
-	}
 	effectiveURL := downloadURL
 	if s.mirrorFn != nil {
 		effectiveURL = settings.ApplyGitHubMirror(downloadURL, s.mirrorFn())
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, effectiveURL, nil)
+	err := s.downloadUpdateFromURL(ctx, effectiveURL, savePath, onProgress)
+	if err != nil && effectiveURL != downloadURL && ctx.Err() == nil {
+		logger.Warn("镜像下载更新包失败，自动回退直连 (%s -> %s): %v", effectiveURL, downloadURL, err)
+		return s.downloadUpdateFromURL(ctx, downloadURL, savePath, onProgress)
+	}
+	return err
+}
+
+func (s *Service) downloadTransport() http.RoundTripper {
+	if s != nil && s.client != nil && s.client.Transport != nil {
+		return s.client.Transport
+	}
+	return netproxy.Transport()
+}
+
+func (s *Service) downloadUpdateFromURL(ctx context.Context, targetURL, savePath string, onProgress func(progress float64)) error {
+	dlClient := &http.Client{
+		Transport: s.downloadTransport(),
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return err
 	}
@@ -743,6 +811,162 @@ func (s *Service) DownloadUpdate(ctx context.Context, downloadURL, savePath stri
 	}
 	if onProgress != nil {
 		onProgress(1)
+	}
+	return nil
+}
+
+// DownloadAndVerifyUpdate 下载更新包并在发行版附带 SHA256 校验文件时执行完整性校验。
+// 若校验文件存在但校验失败或下载校验文件失败，会删除已下载文件并返回错误。
+func (s *Service) DownloadAndVerifyUpdate(ctx context.Context, info ReleaseInfo, savePath string, onProgress func(progress float64)) error {
+	if err := s.DownloadUpdate(ctx, info.DownloadURL, savePath, onProgress); err != nil {
+		return err
+	}
+	if strings.TrimSpace(info.ChecksumURL) == "" {
+		logger.Warn("发行版 %s 未附带 SHA256 校验文件，跳过完整性校验", info.Version)
+		return nil
+	}
+	expectedHash, err := s.FetchExpectedSHA256(ctx, info)
+	if err != nil {
+		_ = os.Remove(savePath)
+		return fmt.Errorf("获取更新包 SHA256 校验值失败: %w", err)
+	}
+	if err := VerifyFileSHA256(savePath, expectedHash); err != nil {
+		_ = os.Remove(savePath)
+		return fmt.Errorf("更新包完整性校验失败（文件可能已损坏或被篡改）: %w", err)
+	}
+	logger.Info("更新包 SHA256 完整性校验通过: %s (%s)", info.AssetName, expectedHash)
+	return nil
+}
+
+// FetchExpectedSHA256 下载并解析发行版校验文件中对应更新包的期望 SHA256 摘要。
+func (s *Service) FetchExpectedSHA256(ctx context.Context, info ReleaseInfo) (string, error) {
+	checksumURL := strings.TrimSpace(info.ChecksumURL)
+	if checksumURL == "" {
+		return "", nil
+	}
+	effectiveURL := checksumURL
+	if s.mirrorFn != nil {
+		effectiveURL = settings.ApplyGitHubMirror(checksumURL, s.mirrorFn())
+	}
+	body, err := s.fetchTextLimited(ctx, effectiveURL, 256*1024)
+	if err != nil && effectiveURL != checksumURL && ctx.Err() == nil {
+		logger.Warn("镜像下载校验文件失败，自动回退直连 (%s -> %s): %v", effectiveURL, checksumURL, err)
+		body, err = s.fetchTextLimited(ctx, checksumURL, 256*1024)
+	}
+	if err != nil {
+		return "", err
+	}
+	return ParseSHA256Checksum(body, info.AssetName)
+}
+
+func (s *Service) fetchTextLimited(ctx context.Context, targetURL string, maxBytes int64) (string, error) {
+	client := &http.Client{
+		Transport: s.downloadTransport(),
+		Timeout:   20 * time.Second,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "CarryDock/"+version.Version)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// ParseSHA256Checksum 从常见格式（GNU sha256sum、PowerShell Get-FileHash、BSD SHA256、单值文件）中提取目标资产的 SHA256 摘要。
+func ParseSHA256Checksum(content, assetName string) (string, error) {
+	targetBase := strings.ToLower(filepath.Base(strings.TrimSpace(assetName)))
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+
+	var singleBareHash string
+	nonEmptyLines := 0
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(strings.TrimPrefix(rawLine, "\uFEFF"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		nonEmptyLines++
+
+		// BSD 格式: SHA256 (carrydock-v1.0.0.zip) = <64-hex>
+		if strings.HasPrefix(strings.ToUpper(line), "SHA256") && strings.Contains(line, "(") && strings.Contains(line, ")=") ||
+			(strings.HasPrefix(strings.ToUpper(line), "SHA256") && strings.Contains(line, "(") && strings.Contains(line, ") =")) {
+			lParen := strings.Index(line, "(")
+			rParen := strings.LastIndex(line, ")")
+			eq := strings.LastIndex(line, "=")
+			if lParen >= 0 && rParen > lParen && eq > rParen {
+				name := strings.TrimSpace(line[lParen+1 : rParen])
+				hashCand := strings.TrimSpace(line[eq+1:])
+				if isValidSHA256Hex(hashCand) && (targetBase == "" || strings.EqualFold(filepath.Base(name), targetBase)) {
+					return strings.ToLower(hashCand), nil
+				}
+			}
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) == 1 {
+			if isValidSHA256Hex(fields[0]) {
+				singleBareHash = strings.ToLower(fields[0])
+			}
+			continue
+		}
+		if len(fields) >= 2 && isValidSHA256Hex(fields[0]) {
+			fileToken := strings.TrimSpace(strings.Join(fields[1:], " "))
+			fileToken = strings.TrimPrefix(fileToken, "*")
+			fileToken = strings.TrimPrefix(fileToken, "./")
+			fileToken = strings.TrimPrefix(fileToken, `.\\`)
+			if targetBase == "" || strings.EqualFold(filepath.Base(fileToken), targetBase) {
+				return strings.ToLower(fields[0]), nil
+			}
+		}
+	}
+
+	if nonEmptyLines == 1 && singleBareHash != "" {
+		return singleBareHash, nil
+	}
+	return "", fmt.Errorf("校验文件中未找到 %q 的有效 SHA256 记录", assetName)
+}
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// VerifyFileSHA256 流式计算 filePath 的 SHA256 并与期望的 64 位十六进制摘要比对。
+func VerifyFileSHA256(filePath, expectedHex string) error {
+	want := strings.ToLower(strings.TrimSpace(expectedHex))
+	if !isValidSHA256Hex(want) {
+		return fmt.Errorf("无效的期望 SHA256 摘要: %q", expectedHex)
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+		return fmt.Errorf("SHA256 不匹配: 期望 %s, 实际 %s", want, got)
 	}
 	return nil
 }

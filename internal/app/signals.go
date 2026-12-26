@@ -103,6 +103,7 @@ func (a *App) initSignals() {
 	a.setRetainCatalogArchives = ui.NewSignal(true)
 	a.setCatalogGitHubMirror = ui.NewSignal("")
 	a.setCatalogGitHubToken = ui.NewSignal("")
+	a.setCatalogGitHubTokenMasked = ui.NewSignal(true)
 	a.setFileLogging = ui.NewSignal(false)
 	a.setCheckUpdateOnStartup = ui.NewSignal(false)
 	a.setCheckPrerelease = ui.NewSignal(false)

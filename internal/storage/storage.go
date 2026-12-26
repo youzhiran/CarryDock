@@ -124,7 +124,7 @@ func readFileWithRetry(path string) ([]byte, error) {
 	return nil, lastErr
 }
 
-// readFromDiskLocked 从磁盘读取配置；仅在文件合法不存在或解析成功时返回 nil 错误，
+// readFromDiskLocked 从磁盘读取配置；仅在文件合法不存在、解析成功或从滚动备份自动恢复时返回 nil 错误，
 // 避免临时占用/读取失败导致空配置污染内存缓存或覆写原配置文件。
 func (s *JSONStorage) readFromDiskLocked() (map[string]any, error) {
 	raw, err := readFileWithRetry(s.dbPath)
@@ -139,7 +139,28 @@ func (s *JSONStorage) readFromDiskLocked() (map[string]any, error) {
 	}
 	data := map[string]any{}
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, err
+		// 主配置损坏且存在健康滚动备份时，自动从最新有效备份恢复并保留损坏现场。
+		_, recovered, recErr := RecoverCorruptFileFromBackups(s.dbPath, DefaultBackupCount, func(b []byte) error {
+			var probe map[string]any
+			if uErr := json.Unmarshal(b, &probe); uErr != nil {
+				return uErr
+			}
+			if probe == nil {
+				return errors.New("empty json object")
+			}
+			return nil
+		})
+		if recErr != nil {
+			return nil, err
+		}
+		data = map[string]any{}
+		if uErr := json.Unmarshal(recovered, &data); uErr != nil {
+			return nil, err
+		}
+		if data == nil {
+			data = map[string]any{}
+		}
+		return data, nil
 	}
 	if data == nil {
 		data = map[string]any{}
@@ -172,30 +193,51 @@ func (s *JSONStorage) writeLocked(data map[string]any) error {
 	if err != nil {
 		return err
 	}
-	// 先写入同目录临时文件再原子重命名（带短暂重试），避免写入中途崩溃或瞬时占用造成配置清空。
-	tmpPath := fmt.Sprintf("%s.tmp.%d", s.dbPath, os.Getpid())
-	if err := os.WriteFile(tmpPath, encoded, 0o644); err != nil {
+	// 覆盖前先轮转当前有效配置到 .bak.1 .. .bak.3，避免极端情况下损坏且无历史可恢复。
+	RotateBackup(s.dbPath, DefaultBackupCount, IsValidJSONObject)
+	if err := AtomicWriteFile(s.dbPath, encoded); err != nil {
 		return err
-	}
-	var renameErr error
-	for attempt := range storageIOAttempts {
-		renameErr = os.Rename(tmpPath, s.dbPath)
-		if renameErr == nil {
-			break
-		}
-		if attempt+1 < storageIOAttempts {
-			time.Sleep(storageIORetryGap)
-		}
-	}
-	if renameErr != nil {
-		// Windows 上若目标仍被占用，尝试直接覆盖写入并清理临时文件。
-		_ = os.Remove(tmpPath)
-		if writeErr := os.WriteFile(s.dbPath, encoded, 0o644); writeErr != nil {
-			return writeErr
-		}
 	}
 	s.cache = data
 	return nil
+}
+
+// BackupPaths 返回当前存在的配置滚动备份路径（从新到旧）。
+func (s *JSONStorage) BackupPaths() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ExistingBackupPaths(s.dbPath, DefaultBackupCount)
+}
+
+// RecoverFromBackup 显式尝试从最新有效滚动备份恢复主配置文件。
+func (s *JSONStorage) RecoverFromBackup() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var used string
+	err := winutil.WithFileLock(s.lockPath, func() error {
+		bakPath, recovered, recErr := RecoverCorruptFileFromBackups(s.dbPath, DefaultBackupCount, func(b []byte) error {
+			var probe map[string]any
+			if uErr := json.Unmarshal(b, &probe); uErr != nil {
+				return uErr
+			}
+			if probe == nil {
+				return errors.New("empty json object")
+			}
+			return nil
+		})
+		if recErr != nil {
+			return recErr
+		}
+		var data map[string]any
+		if uErr := json.Unmarshal(recovered, &data); uErr != nil {
+			return uErr
+		}
+		s.cache = data
+		used = bakPath
+		return nil
+	})
+	return used, err
 }
 
 // GetRaw 读取指定键的原始值。

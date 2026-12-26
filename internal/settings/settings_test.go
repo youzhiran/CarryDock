@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -521,5 +522,55 @@ func TestExternalFolderPrefsLifecycle(t *testing.T) {
 	pref, _ = svc.GetExternalFolderPref(root)
 	if len(pref.IgnoredPaths) != 0 {
 		t.Fatalf("expected ignored paths cleared, got %+v", pref.IgnoredPaths)
+	}
+}
+
+func TestCatalogGitHubTokenEncryptedStorageAndFallback(t *testing.T) {
+	store := storage.NewAtDir(filepath.Join(t.TempDir(), "data"))
+	svc := NewService(store)
+
+	const secret = "github_pat_11ABCDEF_secret_token"
+	if err := svc.SaveCatalogGitHubToken("  " + secret + "  "); err != nil {
+		t.Fatalf("SaveCatalogGitHubToken failed: %v", err)
+	}
+	if got := svc.GetCatalogGitHubToken(); got != secret {
+		t.Fatalf("GetCatalogGitHubToken = %q, want %q", got, secret)
+	}
+
+	rawJSON, err := os.ReadFile(store.FilePath())
+	if err != nil {
+		t.Fatalf("read app_data.json failed: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if strings.Contains(string(rawJSON), secret) {
+			t.Fatalf("app_data.json must not contain plaintext GitHub token")
+		}
+		if !strings.Contains(string(rawJSON), "dpapi:v1:") {
+			t.Fatalf("expected app_data.json to store dpapi:v1: protected token, got:\n%s", string(rawJSON))
+		}
+	}
+
+	// 模拟便携盘迁移到另一台设备导致 DPAPI 密文无法解密：应安全返回空字符串，不得返回密文本身
+	if err := store.Set(KeyCatalogGitHubToken, "dpapi:v1:AQIDBAUGBwg="); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.GetCatalogGitHubToken(); runtime.GOOS == "windows" && got != "" {
+		t.Fatalf("expected empty token on undecryptable DPAPI blob, got %q", got)
+	}
+
+	// 兼容旧版明文存储读取
+	if err := store.Set(KeyCatalogGitHubToken, "ghp_legacy_plain"); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.GetCatalogGitHubToken(); got != "ghp_legacy_plain" {
+		t.Fatalf("expected legacy plaintext token compat, got %q", got)
+	}
+
+	// 清空令牌应写空字符串
+	if err := svc.SaveCatalogGitHubToken("   "); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.GetCatalogGitHubToken(); got != "" {
+		t.Fatalf("expected cleared token to be empty, got %q", got)
 	}
 }

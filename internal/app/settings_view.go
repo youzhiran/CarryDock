@@ -39,6 +39,7 @@ func (a *App) loadSettingsSnapshot() {
 	a.setRetainCatalogArchives.Set(a.settingsSvc.GetRetainCatalogArchives())
 	a.setCatalogGitHubMirror.Set(a.settingsSvc.GetCatalogGitHubMirror())
 	a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
+	a.setCatalogGitHubTokenMasked.Set(true)
 
 	a.setSavedMaxDepth = a.settingsSvc.GetExecutableSearchMaxDepth()
 	a.setMaxDepth = a.setSavedMaxDepth
@@ -757,9 +758,20 @@ func (a *App) settingsArchiveCardView() {
 			ui.Text(tr.CatalogGitHubTokenDesc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.TextInput(a.setCatalogGitHubToken).
+					Password(a.setCatalogGitHubTokenMasked).
 					Placeholder(tr.CatalogGitHubTokenPlaceholder).
 					Key("set-catalog-token").
 					Style(style.Grow(1))
+				ui.Dynamic(func() {
+					masked := a.setCatalogGitHubTokenMasked.Get()
+					label := tr.CatalogGitHubTokenHide
+					if masked {
+						label = tr.CatalogGitHubTokenShow
+					}
+					ui.Button(label).Key("set-catalog-token-toggle").OnClick(func() {
+						a.setCatalogGitHubTokenMasked.Set(!masked)
+					})
+				})
 				ui.Button(tr.Save).Key("set-catalog-token-save").OnClick(func() {
 					raw := a.setCatalogGitHubToken.Peek()
 					if err := a.settingsSvc.SaveCatalogGitHubToken(raw); err != nil {
@@ -767,6 +779,7 @@ func (a *App) settingsArchiveCardView() {
 						return
 					}
 					a.setCatalogGitHubToken.Set(a.settingsSvc.GetCatalogGitHubToken())
+					a.setCatalogGitHubTokenMasked.Set(true)
 					a.toast(tr.Success, tr.CatalogGitHubTokenSaved)
 				})
 			})
@@ -1911,7 +1924,7 @@ func (a *App) startDownloadAndInstallUpdate() {
 			assetName = "carrydock-update.zip"
 		}
 		savePath := filepath.Join(os.TempDir(), assetName)
-		err := a.updaterSvc.DownloadUpdate(ctx, info.DownloadURL, savePath, func(p float64) {
+		err := a.updaterSvc.DownloadAndVerifyUpdate(ctx, info, savePath, func(p float64) {
 			a.update(func() {
 				a.updateProgress = p
 				a.bumpUpdate()

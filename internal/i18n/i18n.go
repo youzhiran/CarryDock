@@ -570,6 +570,8 @@ type Strings struct {
 	CatalogGitHubTokenDesc            string
 	CatalogGitHubTokenPlaceholder     string
 	CatalogGitHubTokenSaved           string
+	CatalogGitHubTokenShow            string
+	CatalogGitHubTokenHide            string
 	CatalogIncludePrereleaseOpt       string
 	CatalogUpdateFoundWithHashFmt     string
 	CatalogCheckStandaloneBtn         string
@@ -1542,9 +1544,11 @@ var zhStrings = Strings{
 	CatalogSourceSavedToast:           "已更新软件库源配置",
 	CatalogQueueWaitingUser:           "等待用户确认主程序或重名处理...",
 	CatalogGitHubTokenLabel:           "GitHub API Token（可选）",
-	CatalogGitHubTokenDesc:            "可选，填写只读 Personal Access Token 可将单包 Release 更新探测限额从 60 次/小时提升至 5000 次/小时",
+	CatalogGitHubTokenDesc:            "可选，填写只读 Personal Access Token 可将单包 Release 更新探测限额从 60 次/小时提升至 5000 次/小时（本机使用 Windows DPAPI 加密存储）",
 	CatalogGitHubTokenPlaceholder:     "例如 ghp_xxxx 或 github_pat_xxxx（留空匿名访问）",
 	CatalogGitHubTokenSaved:           "已保存 GitHub API Token",
+	CatalogGitHubTokenShow:            "显示",
+	CatalogGitHubTokenHide:            "隐藏",
 	CatalogIncludePrereleaseOpt:       "检查更新时包含预发布版本（Prerelease）",
 	CatalogUpdateFoundWithHashFmt:     "发现新版本 v%s（已自动匹配校验哈希）",
 	CatalogCheckStandaloneBtn:         "探测单包更新",
@@ -2511,9 +2515,11 @@ var enStrings = Strings{
 	CatalogSourceSavedToast:           "Updated catalog source",
 	CatalogQueueWaitingUser:           "Waiting for executable or conflict confirmation...",
 	CatalogGitHubTokenLabel:           "GitHub API Token (Optional)",
-	CatalogGitHubTokenDesc:            "Optional read-only Personal Access Token to raise GitHub Release update check rate limit from 60/hr to 5000/hr",
+	CatalogGitHubTokenDesc:            "Optional read-only Personal Access Token to raise GitHub Release update check rate limit from 60/hr to 5000/hr (encrypted with Windows DPAPI on disk)",
 	CatalogGitHubTokenPlaceholder:     "e.g. ghp_xxxx or github_pat_xxxx (leave blank for anonymous)",
 	CatalogGitHubTokenSaved:           "Saved GitHub API Token",
+	CatalogGitHubTokenShow:            "Show",
+	CatalogGitHubTokenHide:            "Hide",
 	CatalogIncludePrereleaseOpt:       "Include prerelease versions when checking updates",
 	CatalogUpdateFoundWithHashFmt:     "Found v%s (checksum hash matched automatically)",
 	CatalogCheckStandaloneBtn:         "Check Standalone Updates",

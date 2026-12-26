@@ -120,6 +120,56 @@ func TestSingleInstanceLockPreventsSecondInstance(t *testing.T) {
 	}
 
 	// 2. 第一个实例存活期间，第二个实例应立即被拒绝并退出
+	// 若宿主沙箱环境禁用本地 AF_UNIX 监听，则首实例无法接收转发连接，次实例会持续阻塞等待首实例释放文件锁。
+	ipcBlocked := strings.Contains(stderr1.String(), "cannot hand their command line over")
+	if ipcBlocked {
+		cmd2 := exec.Command(os.Args[0], "-test.run=^TestSingleInstanceHelperProcess$")
+		cmd2.Env = append(os.Environ(),
+			envSingleInstanceHelper+"=1",
+			envSingleInstanceName+"="+appName,
+		)
+		stdin2, err := cmd2.StdinPipe()
+		if err != nil {
+			t.Fatalf("stdin2 pipe: %v", err)
+		}
+		stdout2, err := cmd2.StdoutPipe()
+		if err != nil {
+			t.Fatalf("stdout2 pipe: %v", err)
+		}
+		stderr2 := &bytes.Buffer{}
+		cmd2.Stderr = stderr2
+		if err := cmd2.Start(); err != nil {
+			t.Fatalf("start second helper: %v", err)
+		}
+		t.Cleanup(func() {
+			if cmd2.Process != nil {
+				_ = cmd2.Process.Kill()
+			}
+		})
+		line2Ch := make(chan string, 1)
+		go func() {
+			line, _ := bufio.NewReader(stdout2).ReadString('\n')
+			line2Ch <- strings.TrimSpace(line)
+		}()
+		select {
+		case got := <-line2Ch:
+			t.Fatalf("second instance should stay blocked while first holds lock, got %q", got)
+		case <-time.After(300 * time.Millisecond):
+		}
+		// 释放第一个实例后，等待中的第二个实例应顺利接管单实例锁
+		waitCmdWithTimeout(t, cmd1, stdin1, stderr1)
+		select {
+		case got := <-line2Ch:
+			if got != "LOCKED" {
+				t.Fatalf("expected second instance to output LOCKED after first exit, got %q", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for second instance to acquire lock after first exit (stderr=%s)", stderr2.String())
+		}
+		waitCmdWithTimeout(t, cmd2, stdin2, stderr2)
+		return
+	}
+
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel2()
 	cmd2 := exec.CommandContext(ctx2, os.Args[0], "-test.run=^TestSingleInstanceHelperProcess$")
@@ -129,7 +179,7 @@ func TestSingleInstanceLockPreventsSecondInstance(t *testing.T) {
 	)
 	out2, err2 := cmd2.CombinedOutput()
 	if err2 != nil {
-		t.Fatalf("expected second instance to exit cleanly with REJECTED, err=%v, output=%q", err2, string(out2))
+		t.Fatalf("expected second instance to exit cleanly with REJECTED, err=%v, output=%q, firstStderr=%q", err2, string(out2), stderr1.String())
 	}
 	if !strings.Contains(string(out2), "REJECTED") || strings.Contains(string(out2), "LOCKED") {
 		t.Fatalf("expected second instance output REJECTED, got %q", string(out2))

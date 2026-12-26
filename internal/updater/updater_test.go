@@ -2,6 +2,8 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -601,5 +603,108 @@ func TestCompareVersionsMultiSegment(t *testing.T) {
 	}
 	if !IsSameVersion("1.4.1.0", "v1.4.1") {
 		t.Fatalf("expected 1.4.1.0 and v1.4.1 to be equal")
+	}
+}
+
+func TestParseSHA256Checksum(t *testing.T) {
+	hashA := strings.Repeat("a", 64)
+	hashB := strings.Repeat("b", 64)
+
+	multi := "# comment\n" +
+		hashA + "  carrydock-v1.0.0+120.zip\r\n" +
+		hashB + " *other.zip\n"
+	got, err := ParseSHA256Checksum(multi, "carrydock-v1.0.0+120.zip")
+	if err != nil || got != hashA {
+		t.Fatalf("GNU format got (%q, %v), want %q", got, err, hashA)
+	}
+
+	bsd := "SHA256 (carrydock-v1.0.0+120.zip) = " + strings.ToUpper(hashA) + "\n"
+	got, err = ParseSHA256Checksum(bsd, "carrydock-v1.0.0+120.zip")
+	if err != nil || got != hashA {
+		t.Fatalf("BSD format got (%q, %v), want %q", got, err, hashA)
+	}
+
+	bare := "\uFEFF" + hashB + "\r\n"
+	got, err = ParseSHA256Checksum(bare, "carrydock-v1.0.0+120.zip")
+	if err != nil || got != hashB {
+		t.Fatalf("bare format got (%q, %v), want %q", got, err, hashB)
+	}
+
+	if _, err := ParseSHA256Checksum(multi, "nonexistent.zip"); err == nil {
+		t.Fatal("expected error when asset is absent from checksum file")
+	}
+}
+
+func TestReleaseInfoPicksChecksumAssetAndDownloadAndVerifyUpdate(t *testing.T) {
+	zipPayload := []byte("fake-carrydock-zip-payload")
+	sum := sha256.Sum256(zipPayload)
+	validHex := hex.EncodeToString(sum[:])
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{
+				"tag_name": "v99.9.0+999",
+				"name": "v99.9.0+999",
+				"assets": [
+					{"name": "SHA256SUMS.txt", "browser_download_url": "` + srv.URL + `/dl/SHA256SUMS.txt"},
+					{"name": "carrydock-v99.9.0+999.zip", "browser_download_url": "` + srv.URL + `/dl/carrydock-v99.9.0+999.zip"}
+				]
+			}]`))
+		case "/dl/carrydock-v99.9.0+999.zip":
+			_, _ = w.Write(zipPayload)
+		case "/dl/SHA256SUMS.txt":
+			_, _ = w.Write([]byte(validHex + "  carrydock-v99.9.0+999.zip\n"))
+		case "/dl/BAD_SHA256SUMS.txt":
+			_, _ = w.Write([]byte(strings.Repeat("0", 64) + "  carrydock-v99.9.0+999.zip\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	svc := NewServiceWithEndpoint(srv.URL+"/releases", srv.Client())
+	res, err := svc.CheckForUpdateDetail(context.Background(), false)
+	if err != nil {
+		t.Fatalf("CheckForUpdateDetail failed: %v", err)
+	}
+	if res.Latest == nil {
+		t.Fatal("expected Latest release info")
+	}
+	if res.Latest.AssetName != "carrydock-v99.9.0+999.zip" {
+		t.Fatalf("AssetName = %q, want carrydock-v99.9.0+999.zip", res.Latest.AssetName)
+	}
+	if res.Latest.ChecksumName != "SHA256SUMS.txt" || res.Latest.ChecksumURL == "" {
+		t.Fatalf("expected SHA256SUMS.txt checksum asset, got (%q, %q)", res.Latest.ChecksumName, res.Latest.ChecksumURL)
+	}
+
+	// 1. 合法校验值应通过并保留下载文件
+	goodPath := filepath.Join(t.TempDir(), "good.zip")
+	if err := svc.DownloadAndVerifyUpdate(context.Background(), *res.Latest, goodPath, nil); err != nil {
+		t.Fatalf("DownloadAndVerifyUpdate(valid) failed: %v", err)
+	}
+	if _, err := os.Stat(goodPath); err != nil {
+		t.Fatalf("expected verified zip to exist: %v", err)
+	}
+
+	// 2. 校验值不匹配应报错并删除污染文件
+	badInfo := *res.Latest
+	badInfo.ChecksumURL = srv.URL + "/dl/BAD_SHA256SUMS.txt"
+	badPath := filepath.Join(t.TempDir(), "bad.zip")
+	if err := svc.DownloadAndVerifyUpdate(context.Background(), badInfo, badPath, nil); err == nil {
+		t.Fatal("expected mismatch error for tampered checksum")
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("expected tampered download to be deleted, stat err=%v", err)
+	}
+
+	// 3. 旧版发行版未附带校验文件时兼容放行
+	legacyInfo := *res.Latest
+	legacyInfo.ChecksumURL = ""
+	legacyPath := filepath.Join(t.TempDir(), "legacy.zip")
+	if err := svc.DownloadAndVerifyUpdate(context.Background(), legacyInfo, legacyPath, nil); err != nil {
+		t.Fatalf("DownloadAndVerifyUpdate(no checksum) failed: %v", err)
 	}
 }

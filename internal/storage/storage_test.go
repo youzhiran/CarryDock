@@ -3,6 +3,7 @@ package storage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +46,105 @@ func TestJSONStorageDoesNotPoisonCacheOrWipeOnCorruptRead(t *testing.T) {
 	}
 	if v, ok := reloaded.GetString("language"); !ok || v != "zh_CN" {
 		t.Fatalf("expected language persisted, got (%q, %v)", v, ok)
+	}
+}
+
+func TestJSONStorageRollingBackupsAndAutoRecovery(t *testing.T) {
+	baseDir := t.TempDir()
+	store := NewAtBaseDir(baseDir)
+
+	// 连续写入 4 次，验证生成 3 份滚动备份 (.bak.1 最新 -> .bak.3 最旧)
+	for _, v := range []string{"v1", "v2", "v3", "v4"} {
+		if err := store.Set("step", v); err != nil {
+			t.Fatalf("Set(%s) failed: %v", v, err)
+		}
+	}
+
+	baks := store.BackupPaths()
+	if len(baks) != DefaultBackupCount {
+		t.Fatalf("expected %d rolling backups, got %d (%v)", DefaultBackupCount, len(baks), baks)
+	}
+
+	// 验证 .bak.1 为 v3，.bak.3 为 v1
+	raw1, err := os.ReadFile(BackupPath(store.FilePath(), 1))
+	if err != nil || !strings.Contains(string(raw1), `"v3"`) {
+		t.Fatalf("expected .bak.1 to contain v3, got %q (err=%v)", string(raw1), err)
+	}
+	raw3, err := os.ReadFile(BackupPath(store.FilePath(), 3))
+	if err != nil || !strings.Contains(string(raw3), `"v1"`) {
+		t.Fatalf("expected .bak.3 to contain v1, got %q (err=%v)", string(raw3), err)
+	}
+
+	// 模拟主文件与 .bak.1 同时损坏，应跳过损坏的 .bak.1 自动从 .bak.2 (v2) 恢复
+	if err := os.WriteFile(store.FilePath(), []byte(`{"step": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(BackupPath(store.FilePath(), 1), []byte(`corrupt-bak-1`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh := NewAtBaseDir(baseDir)
+	got, ok := fresh.GetString("step")
+	if !ok || got != "v2" {
+		t.Fatalf("expected auto-recovery from .bak.2 (v2), got (%q, %v)", got, ok)
+	}
+
+	// 验证已留存 .corrupt.* 现场副本
+	entries, err := os.ReadDir(filepath.Dir(store.FilePath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCorruptCopy := false
+	for _, ent := range entries {
+		if strings.Contains(ent.Name(), ".corrupt.") {
+			foundCorruptCopy = true
+			break
+		}
+	}
+	if !foundCorruptCopy {
+		t.Fatal("expected corrupted config snapshot (.corrupt.*) to be preserved")
+	}
+
+	// 显式调用 RecoverFromBackup 应可恢复并返回所用备份路径
+	if err := os.WriteFile(store.FilePath(), []byte(`{bad`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	used, err := fresh.RecoverFromBackup()
+	if err != nil || used == "" {
+		t.Fatalf("RecoverFromBackup failed: used=%q err=%v", used, err)
+	}
+}
+
+func TestJSONStorageTypedGettersAndSetBatch(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	store := NewAtDir(dataDir)
+	if store.BaseDir() != filepath.Dir(dataDir) {
+		t.Fatalf("BaseDir = %q, want %q", store.BaseDir(), filepath.Dir(dataDir))
+	}
+
+	if err := store.SetBatch(map[string]any{
+		"flag":  true,
+		"count": 42,
+		"exts":  []string{"exe", "bat"},
+		"temp":  "remove-me",
+	}); err != nil {
+		t.Fatalf("SetBatch failed: %v", err)
+	}
+	if err := store.Set("temp", nil); err != nil {
+		t.Fatalf("Set(nil) delete failed: %v", err)
+	}
+
+	reloaded := NewAtDir(dataDir)
+	if v, ok := reloaded.GetBool("flag"); !ok || !v {
+		t.Fatalf("GetBool = (%v, %v)", v, ok)
+	}
+	if v, ok := reloaded.GetInt("count"); !ok || v != 42 {
+		t.Fatalf("GetInt = (%d, %v)", v, ok)
+	}
+	if v, ok := reloaded.GetStringSlice("exts"); !ok || len(v) != 2 || v[0] != "exe" || v[1] != "bat" {
+		t.Fatalf("GetStringSlice = (%v, %v)", v, ok)
+	}
+	if _, ok := reloaded.GetRaw("temp"); ok {
+		t.Fatal("expected deleted key 'temp' to be absent")
 	}
 }

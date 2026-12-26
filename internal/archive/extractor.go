@@ -5,13 +5,16 @@ import (
 	"archive/zip"
 	"compress/bzip2"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"carrydock/internal/logger"
@@ -19,6 +22,49 @@ import (
 	"github.com/ulikunitz/xz"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
+
+const (
+	defaultMaxExtractTotalBytes int64 = 8 << 30 // 8 GiB
+	defaultMaxExtractFileBytes  int64 = 4 << 30 // 4 GiB
+	defaultMaxExtractFiles      int   = 50000
+	defaultSevenZipTimeout            = 30 * time.Minute
+)
+
+// ExtractLimits 定义归档解压的安全上限，用于防范压缩炸弹与异常耗时解压。
+// 任意字段 <= 0 时自动采用默认安全值。
+type ExtractLimits struct {
+	MaxTotalBytes   int64
+	MaxFileBytes    int64
+	MaxFiles        int
+	SevenZipTimeout time.Duration
+}
+
+// DefaultExtractLimits 返回默认解压安全限制。
+func DefaultExtractLimits() ExtractLimits {
+	return ExtractLimits{
+		MaxTotalBytes:   defaultMaxExtractTotalBytes,
+		MaxFileBytes:    defaultMaxExtractFileBytes,
+		MaxFiles:        defaultMaxExtractFiles,
+		SevenZipTimeout: defaultSevenZipTimeout,
+	}
+}
+
+func normalizeExtractLimits(l ExtractLimits) ExtractLimits {
+	def := DefaultExtractLimits()
+	if l.MaxTotalBytes <= 0 {
+		l.MaxTotalBytes = def.MaxTotalBytes
+	}
+	if l.MaxFileBytes <= 0 {
+		l.MaxFileBytes = def.MaxFileBytes
+	}
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = def.MaxFiles
+	}
+	if l.SevenZipTimeout <= 0 {
+		l.SevenZipTimeout = def.SevenZipTimeout
+	}
+	return l
+}
 
 // Format 表示受支持的归档压缩格式。
 type Format int
@@ -125,8 +171,21 @@ func StripArchiveExtension(path string) string {
 	return strings.TrimSuffix(base, ext)
 }
 
-// Extract 将归档文件解压到 destination 目录，内置路径穿越防护与中文文件名编码兼容。
+// Extract 将归档文件解压到 destination 目录，内置路径穿越防护、解压大小/文件数上限与中文文件名编码兼容。
 func Extract(archivePath, destination string, format Format) error {
+	return ExtractWithContext(context.Background(), archivePath, destination, format, DefaultExtractLimits())
+}
+
+// ExtractWithContext 支持取消上下文与自定义解压安全限制的归档解压入口。
+func ExtractWithContext(ctx context.Context, archivePath, destination string, format Format, limits ExtractLimits) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	limits = normalizeExtractLimits(limits)
+
 	if format == FormatUnknown {
 		format = DetectFormat(archivePath)
 	}
@@ -139,32 +198,74 @@ func Extract(archivePath, destination string, format Format) error {
 
 	switch format {
 	case FormatZip:
-		return extractZip(archivePath, destination)
+		return extractZip(ctx, archivePath, destination, limits)
 	case FormatTar, FormatTarGz, FormatTarBz2, FormatTarXz:
-		return extractTarBased(archivePath, destination, format)
+		return extractTarBased(ctx, archivePath, destination, format, limits)
 	case FormatGz, FormatBz2, FormatXz:
-		return extractSingleCompressed(archivePath, destination, format)
+		return extractSingleCompressed(ctx, archivePath, destination, format, limits)
 	case FormatRar:
-		return extractWith7z(archivePath, destination, "RAR")
+		return extractWith7z(ctx, archivePath, destination, "RAR", limits.SevenZipTimeout)
 	case FormatSevenZip:
-		return extractWith7z(archivePath, destination, "7Z")
+		return extractWith7z(ctx, archivePath, destination, "7Z", limits.SevenZipTimeout)
 	case FormatSFX:
-		return extractWith7z(archivePath, destination, "SFX")
+		return extractWith7z(ctx, archivePath, destination, "SFX", limits.SevenZipTimeout)
 	default:
 		return fmt.Errorf("不支持的归档格式: %s", format)
 	}
 }
 
-func extractZip(archivePath, destination string) error {
+func copyFileWithLimits(targetPath string, src io.Reader, maxFileBytes, remainingTotal int64) (int64, error) {
+	if remainingTotal < 0 {
+		remainingTotal = 0
+	}
+	limit := maxFileBytes
+	if remainingTotal < limit {
+		limit = remainingTotal
+	}
+	out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	written, copyErr := io.Copy(out, io.LimitReader(src, limit+1))
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(targetPath)
+		return written, copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(targetPath)
+		return written, closeErr
+	}
+	if written > limit {
+		_ = os.Remove(targetPath)
+		if remainingTotal < maxFileBytes {
+			return written, fmt.Errorf("归档总解压体积超过安全限制（剩余额度 %d 字节），已中止解压", remainingTotal)
+		}
+		return written, fmt.Errorf("归档单文件解压体积超过安全限制（上限 %d 字节），已中止解压", maxFileBytes)
+	}
+	return written, nil
+}
+
+func extractZip(ctx context.Context, archivePath, destination string, limits ExtractLimits) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("打开 ZIP 失败: %w", err)
 	}
 	defer zr.Close()
 
+	var totalBytes int64
+	var fileCount int
+
 	for _, f := range zr.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := resolveZipEntryName(f)
 		if name == "" {
+			continue
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			logger.Warn("检测到 ZIP 符号链接条目，已跳过: %s", name)
 			continue
 		}
 		targetPath, ok := SafeJoin(destination, name)
@@ -178,36 +279,33 @@ func extractZip(archivePath, destination string) error {
 			}
 			continue
 		}
+		fileCount++
+		if fileCount > limits.MaxFiles {
+			return fmt.Errorf("归档文件数量超过安全限制（上限 %d 个），已中止解压", limits.MaxFiles)
+		}
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 			return err
 		}
-		if err := copyZipEntry(f, targetPath); err != nil {
+		written, err := copyZipEntry(f, targetPath, limits.MaxFileBytes, limits.MaxTotalBytes-totalBytes)
+		if err != nil {
 			return err
 		}
+		totalBytes += written
 	}
 	return nil
 }
 
-func copyZipEntry(f *zip.File, targetPath string) error {
+func copyZipEntry(f *zip.File, targetPath string, maxFileBytes, remainingTotal int64) (int64, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rc.Close()
 
-	out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, rc)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	return closeErr
+	return copyFileWithLimits(targetPath, rc, maxFileBytes, remainingTotal)
 }
 
-func extractTarBased(archivePath, destination string, format Format) error {
+func extractTarBased(ctx context.Context, archivePath, destination string, format Format, limits ExtractLimits) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -234,8 +332,14 @@ func extractTarBased(archivePath, destination string, format Format) error {
 		reader = xr
 	}
 
+	var totalBytes int64
+	var fileCount int
+
 	tr := tar.NewReader(reader)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -257,28 +361,30 @@ func extractTarBased(archivePath, destination string, format Format) error {
 			if err := os.MkdirAll(targetPath, 0o755); err != nil {
 				return err
 			}
+		case tar.TypeSymlink, tar.TypeLink:
+			logger.Warn("检测到 TAR 链接条目，已跳过: %s", name)
 		case tar.TypeReg, tar.TypeRegA:
+			fileCount++
+			if fileCount > limits.MaxFiles {
+				return fmt.Errorf("归档文件数量超过安全限制（上限 %d 个），已中止解压", limits.MaxFiles)
+			}
 			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 				return err
 			}
-			out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			written, err := copyFileWithLimits(targetPath, tr, limits.MaxFileBytes, limits.MaxTotalBytes-totalBytes)
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(out, tr)
-			closeErr := out.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
+			totalBytes += written
 		}
 	}
 	return nil
 }
 
-func extractSingleCompressed(archivePath, destination string, format Format) error {
+func extractSingleCompressed(ctx context.Context, archivePath, destination string, format Format, limits ExtractLimits) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -312,16 +418,8 @@ func extractSingleCompressed(archivePath, destination string, format Format) err
 	if !ok {
 		return fmt.Errorf("检测到非法输出文件名: %s", outName)
 	}
-	out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, reader)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	return closeErr
+	_, err = copyFileWithLimits(targetPath, reader, limits.MaxFileBytes, limits.MaxTotalBytes)
+	return err
 }
 
 // CreateZipFromDirectory 将整个目录流式压缩为 ZIP 文件（包含顶层目录名，UTF-8 编码）。
@@ -561,16 +659,45 @@ func Diagnose7Zip() (foundPath string, report string) {
 	return foundPath, sb.String()
 }
 
-func extractWith7z(archivePath, destination, formatLabel string) error {
+func build7zExtractArgs(archivePath, destination string) ([]string, error) {
+	absArchive, err := filepath.Abs(filepath.Clean(archivePath))
+	if err != nil {
+		return nil, fmt.Errorf("解析归档绝对路径失败: %w", err)
+	}
+	absDest, err := filepath.Abs(filepath.Clean(destination))
+	if err != nil {
+		return nil, fmt.Errorf("解析目标目录绝对路径失败: %w", err)
+	}
+	// 使用绝对路径与 `--` 分隔符，防止以 `-` 或 `@` 开头的特殊文件名被 7-Zip 误解析为参数或列表文件
+	return []string{"x", "-y", "-o" + absDest, "--", absArchive}, nil
+}
+
+func extractWith7z(ctx context.Context, archivePath, destination, formatLabel string, timeout time.Duration) error {
 	sevenZip := Find7ZipPath()
 	if sevenZip == "" {
 		return fmt.Errorf("无法解压 %s 文件，未找到 7-Zip 安装。请先安装 7-Zip（https://www.7-zip.org/）。", formatLabel)
 	}
+	args, err := build7zExtractArgs(archivePath, destination)
+	if err != nil {
+		return err
+	}
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	logger.Info("使用 7-Zip 解压 (%s): %s -> %s", sevenZip, archivePath, destination)
-	cmd := exec.Command(sevenZip, "x", archivePath, "-o"+destination, "-y")
+	cmd := exec.CommandContext(runCtx, sevenZip, args...)
 	winutil.HideConsole(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("7-Zip 解压超时（超过 %v）", timeout)
+		}
+		if errors.Is(runCtx.Err(), context.Canceled) {
+			return context.Canceled
+		}
 		return fmt.Errorf("7-Zip 解压失败: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil

@@ -294,34 +294,35 @@ type App struct {
 	backupScrollState    *ui.ScrollState
 
 	// 设置页表单状态
-	setUseRelativePaths      *ui.Signal[bool]
-	setInstallPath           *ui.Signal[string]
-	setSavedInstallPath      string
-	setArchivePath           *ui.Signal[string]
-	setSavedArchivePath      string
-	setConfigFilePath        string
-	setRemoveNested          *ui.Signal[bool]
-	setSavedRemoveNested     bool
-	setRetainCatalogArchives *ui.Signal[bool]
-	setCatalogGitHubMirror   *ui.Signal[string]
-	setCatalogGitHubToken    *ui.Signal[string]
-	setMaxDepth              int
-	setSavedMaxDepth         int
-	setExts                  []string
-	setSavedExts             []string
-	setFontFamily            string
-	setLanguage              string
-	setSavedLanguage         string
-	setFileLogging           *ui.Signal[bool]
-	setLogFilePath           string
-	setLogLevel              string
-	logLevelSaveMu           sync.Mutex
-	logLevelSaveSeq          atomic.Uint64
-	setCheckUpdateOnStartup  *ui.Signal[bool]
-	setCheckPrerelease       *ui.Signal[bool]
-	settingsSection          *ui.Signal[settingsSectionID]
-	settingsPrevPage         pageID
-	setScrollState           *ui.ScrollState
+	setUseRelativePaths         *ui.Signal[bool]
+	setInstallPath              *ui.Signal[string]
+	setSavedInstallPath         string
+	setArchivePath              *ui.Signal[string]
+	setSavedArchivePath         string
+	setConfigFilePath           string
+	setRemoveNested             *ui.Signal[bool]
+	setSavedRemoveNested        bool
+	setRetainCatalogArchives    *ui.Signal[bool]
+	setCatalogGitHubMirror      *ui.Signal[string]
+	setCatalogGitHubToken       *ui.Signal[string]
+	setCatalogGitHubTokenMasked *ui.Signal[bool]
+	setMaxDepth                 int
+	setSavedMaxDepth            int
+	setExts                     []string
+	setSavedExts                []string
+	setFontFamily               string
+	setLanguage                 string
+	setSavedLanguage            string
+	setFileLogging              *ui.Signal[bool]
+	setLogFilePath              string
+	setLogLevel                 string
+	logLevelSaveMu              sync.Mutex
+	logLevelSaveSeq             atomic.Uint64
+	setCheckUpdateOnStartup     *ui.Signal[bool]
+	setCheckPrerelease          *ui.Signal[bool]
+	settingsSection             *ui.Signal[settingsSectionID]
+	settingsPrevPage            pageID
+	setScrollState              *ui.ScrollState
 
 	// 5 连击版本解锁开发者选项
 	versionTapCount int

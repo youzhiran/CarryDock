@@ -218,6 +218,9 @@ func TestScanExternalFolderModesAndSafetyGuards(t *testing.T) {
 }
 
 func TestExternalRealToolboxReadOnly(t *testing.T) {
+	if os.Getenv("CARRYDOCK_REAL_TOOLBOX_TEST") != "1" {
+		t.Skip("set CARRYDOCK_REAL_TOOLBOX_TEST=1 to run local real toolbox smoke test")
+	}
 	const realToolboxDir = `C:\图吧工具箱\图吧工具箱202608`
 	if !dirExists(realToolboxDir) {
 		t.Skipf("real test folder %s not present on this machine", realToolboxDir)

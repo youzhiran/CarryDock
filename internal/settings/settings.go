@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"carrydock/internal/logger"
 	"carrydock/internal/storage"
+	"carrydock/internal/winutil"
 )
 
 const (
@@ -1103,15 +1105,36 @@ func (s *Service) SaveCatalogGitHubMirror(mirror string) error {
 }
 
 // GetCatalogGitHubToken 返回用户可选配置的 GitHub API Token（用于提升 Release 更新检测限额）。
+// 若配置以 Windows DPAPI 密文存储则自动解密；解密失败（例如便携盘迁移至其他设备/用户）时安全返回空字符串并记录告警。
 func (s *Service) GetCatalogGitHubToken() string {
 	v, ok := s.store.GetString(KeyCatalogGitHubToken)
 	if !ok {
 		return DefaultCatalogGitHubToken
 	}
-	return strings.TrimSpace(v)
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return ""
+	}
+	if winutil.IsProtectedSecret(trimmed) {
+		plain, err := winutil.UnprotectSecret(trimmed)
+		if err != nil {
+			logger.Warn("无法解密已保存的 GitHub API Token（可能来自其他 Windows 用户或设备），将按匿名访问处理: %v", err)
+			return ""
+		}
+		return strings.TrimSpace(plain)
+	}
+	return trimmed
 }
 
-// SaveCatalogGitHubToken 保存用户配置的 GitHub API Token。
+// SaveCatalogGitHubToken 保存用户配置的 GitHub API Token（在 Windows 上使用当前用户 DPAPI 加密后落盘）。
 func (s *Service) SaveCatalogGitHubToken(token string) error {
-	return s.store.Set(KeyCatalogGitHubToken, strings.TrimSpace(token))
+	trimmed := strings.TrimSpace(token)
+	if trimmed == "" {
+		return s.store.Set(KeyCatalogGitHubToken, "")
+	}
+	protected, err := winutil.ProtectSecret(trimmed)
+	if err != nil {
+		return err
+	}
+	return s.store.Set(KeyCatalogGitHubToken, protected)
 }
