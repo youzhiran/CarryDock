@@ -33,8 +33,8 @@
 
 ## 核心功能
 
-- **软件库、Scoop 兼容与装机清单**：
-  - 内置原生软件库（支持 CarryDock 原生 `.cdpkg.json` / 源索引、Scoop Bucket 与离线 `.sps` 源），支持分类侧边栏筛选、按体积/名称/状态排序、拼音首字母检索与批量并发预下载安装。
+- **软件库（实验室）、Scoop 兼容与装机清单**：
+  - 可在「设置 → 实验室」中启用原生软件库（默认关闭，支持 CarryDock 原生 `.cdpkg.json` / 源索引、Scoop Bucket 与离线 `.sps` 源），支持分类侧边栏筛选、按体积/名称/状态排序、拼音首字母检索与批量并发预下载安装。
   - 支持单包 `update.githubRelease` 远程版本探测（自动匹配同 Release 下的 SHA256/SHA512 校验文件并预览更新日志 Markdown），可选配置 GitHub 镜像加速与 Windows DPAPI 加密存储的 GitHub API Token。
   - 支持将已安装软件库应用导出为 `*.cdbundle.json` 装机清单并一键批量恢复。
 - **归档托管与外部目录纳管**：

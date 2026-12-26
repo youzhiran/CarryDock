@@ -33,8 +33,8 @@ An all-in-one portable software manager for Windows, supporting archive-backed h
 
 ## Key Features
 
-- **Software Catalog, Scoop Compatibility & Install Bundles**:
-  - Built-in portable app catalog supporting CarryDock native `.cdpkg.json` sources, Scoop buckets, and offline `.sps` packs, with category rail filtering, size/name/status sorting, Pinyin initial search, and bounded concurrent pre-downloading for batch queues.
+- **Software Catalog (Labs), Scoop Compatibility & Install Bundles**:
+  - Opt-in native portable app catalog in **Settings → Labs** (off by default), supporting CarryDock native `.cdpkg.json` sources, Scoop buckets, and offline `.sps` packs, with category rail filtering, size/name/status sorting, Pinyin initial search, and bounded concurrent pre-downloading for batch queues.
   - Automatic GitHub Releases update detection (`update.githubRelease`) with companion SHA256/SHA512 checksum matching, Markdown release notes preview, configurable GitHub mirror acceleration, and Windows DPAPI-encrypted GitHub API token storage.
   - Export installed catalog apps to a portable `*.cdbundle.json` install bundle and restore them in one click on a new machine.
 - **Archive-Backed Hosting & Read-Only External Folders**:
